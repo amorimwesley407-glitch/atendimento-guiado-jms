@@ -1,0 +1,405 @@
+// Árvore de decisão do atendimento guiado.
+// Cada tela: id, num, etapa (0 Início · 1 Identificação · 2 Contrato · 3 Motivo · 4 Procedimento · 5 Finalização),
+// area, titulo, fala, tipo (opcional, para telas com dados do IXC), info, opcoes [{label, desc, next}],
+// checks (todos obrigatórios), campos, botao, next (quando não há opções).
+// Para mudar um procedimento, edite este arquivo — não é preciso mexer no restante do código.
+
+window.ETAPAS = ['Início', 'Identificação', 'Contrato', 'Motivo', 'Procedimento', 'Finalização'];
+
+window.FLUXO = {
+  s01: {
+    num: '01', etapa: 0, area: 'Início', titulo: 'Iniciar atendimento',
+    fala: 'Olá! Sou {atendente}, da JMS Telecom. Tudo bem? Como posso ajudar você?',
+    opcoesTitulo: 'Quem está entrando em contato?',
+    opcoes: [
+      { label: 'Já sou cliente', desc: 'Localizar cadastro existente', next: 's02' },
+      { label: 'Quero contratar', desc: 'Iniciar atendimento comercial', next: 'pendente_comercial' },
+      { label: 'Atendimento ativo', desc: 'Cobrança, pós-venda ou retorno programado', next: 'pendente_ativo' },
+      { label: 'Não consegui identificar', desc: 'Acolher e encaminhar sem expor dados', next: 's45' },
+    ],
+    botao: 'Avançar',
+  },
+
+  s02: {
+    num: '02', etapa: 1, area: 'Identificação', titulo: 'Identificação do cliente', tipo: 'identificacao',
+    fala: 'Para localizar seu contrato com segurança, pode me informar seu nome e confirmar o CPF ou CNPJ do titular?',
+    botao: 'Próximo', next: 's03',
+  },
+
+  s03: {
+    num: '03', etapa: 2, area: 'Contrato', titulo: 'Análise automática do contrato', tipo: 'resumo',
+    fala: 'Agradeço, {primeiroNome}. Vou consultar seu contrato e a situação dos serviços para ajudar da melhor forma.',
+    botao: 'Próximo', next: 's04',
+  },
+
+  s04: {
+    num: '04', etapa: 3, area: 'Motivo', titulo: 'Identifique a necessidade', tipo: 'motivo',
+    fala: 'Me conte o que está acontecendo ou o que você precisa. Vou acompanhar com você até encontrarmos uma solução.',
+    produtos: [
+      { label: 'Internet', desc: 'Serviço de banda larga' },
+      { label: 'Telefonia móvel', desc: 'Chip / serviço móvel' },
+      { label: 'TV / Streaming', desc: 'Aplicativos e serviços' },
+      { label: 'Outros', desc: 'Outro produto ou contrato' },
+    ],
+    opcoesTitulo: 'Motivo do contato',
+    opcoes: [
+      { label: 'Suporte técnico', desc: 'Diagnóstico', next: 's05' },
+      { label: 'Financeiro', desc: 'Boleto, cobrança, pagamento', next: 's29' },
+      { label: 'Alteração / mudança', desc: 'Plano, endereço, suspensão', next: 'pendente_contratos' },
+      { label: 'Cancelamento', desc: 'Encerrar contrato', next: 'pendente_cancelamento' },
+      { label: 'Contratação', desc: 'Novos serviços', next: 'pendente_comercial' },
+      { label: 'Informações / reclamação', desc: 'Central ou encaminhamento', next: 's45' },
+    ],
+    botao: 'Iniciar procedimento',
+  },
+
+  // ---------------- SUPORTE TÉCNICO ----------------
+  s05: {
+    num: '05', etapa: 4, area: 'Suporte técnico', titulo: 'Qual é o problema?',
+    fala: 'Entendi. Para direcionar os testes, qual dessas situações descreve melhor o que está acontecendo?',
+    opcoesTitulo: 'Selecione a situação',
+    salvarComo: 'situacao',
+    opcoes: [
+      { valor: 'sem_conexao', label: 'Sem conexão', desc: 'Internet não funciona', next: 's06' },
+      { valor: 'lentidao', label: 'Lentidão', desc: 'Conexão funciona, mas está lenta', next: 's06' },
+      { valor: 'quedas', label: 'Quedas / oscilações', desc: 'Desconecta e volta', next: 's06' },
+      { valor: 'velocidade', label: 'Teste de velocidade', desc: 'Resultado abaixo do esperado', next: 's06' },
+      { valor: 'jogos', label: 'Jogos', desc: 'Travamentos ou latência', next: 's06' },
+      { valor: 'tv', label: 'TV / aplicativo', desc: 'Falha em serviço específico', next: 's06' },
+      { valor: 'wifi', label: 'Senha ou nome do Wi-Fi', desc: 'Alterar rede', next: 's16' },
+      { valor: 'outro', label: 'Outro problema', desc: 'Analisar e encaminhar', next: 's45' },
+    ],
+    botao: 'Executar análise',
+  },
+
+  s06: {
+    num: '06', etapa: 4, area: 'Suporte técnico', titulo: 'Diagnóstico automático', tipo: 'diagnostico',
+    fala: 'Vou verificar sua conexão e se existe alguma ocorrência que possa estar afetando o serviço.',
+    opcoesTitulo: 'Resultado sugerido pelo sistema',
+    opcoes: [
+      { valor: 'ocorrencia', label: 'Ocorrência de rede', desc: 'Direcionar para informação e acompanhamento', next: 's07' },
+      { valor: 'restricao', label: 'Restrição financeira', desc: 'Explicar e direcionar ao financeiro', next: 's29' },
+      { valor: 'offline', label: 'Sem sinal / sessão offline', desc: 'Identificar causa e verificar equipamento', next: 's08' },
+      {
+        valor: 'conectado', label: 'Conectado ou instável', desc: 'Executar testes do sintoma selecionado',
+        next: (st) => ({ sem_conexao: 's08', lentidao: 's10', quedas: 's13', velocidade: 's12', jogos: 's14', tv: 's15' }[st.situacao] || 's10'),
+      },
+      { valor: 'optica', label: 'Falha óptica / sem telemetria', desc: 'Avaliar causa; não presumir funcionamento', next: 's08' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s07: {
+    num: '07', etapa: 4, area: 'Suporte técnico', titulo: 'Ocorrência de rede identificada',
+    fala: 'Identificamos uma ocorrência na sua região. Nossa equipe já está acompanhando. Vou registrar seu contato e manter você informado sobre a normalização.',
+    aviso: 'Nesta versão, confira a ocorrência no IXC (OS de estrutura / logins afetados). A consulta automática entra na próxima etapa.',
+    campos: [{ id: 'ocorrencia', label: 'Ocorrência / região', placeholder: 'Ex.: Osasco setor 03 — em tratamento' }],
+    checks: ['Protocolo vinculado à ocorrência', 'Canal para receber atualização confirmado'],
+    opcoesTitulo: 'Próxima ação',
+    opcoes: [
+      { label: 'Acompanhar ocorrência', desc: 'Criar retorno e avisar após normalização', next: 's45' },
+      { label: 'Sintoma diferente da ocorrência', desc: 'Retomar diagnóstico individual', next: 's10' },
+    ],
+    botao: 'Registrar acompanhamento',
+  },
+
+  s08: {
+    num: '08', etapa: 4, area: 'Suporte técnico', titulo: 'Sem conexão — identificar a causa', tipo: 'semConexao',
+    fala: 'Pode verificar se o equipamento está ligado à tomada e me informar quais luzes estão acesas ou piscando?',
+    opcoesTitulo: 'O que foi observado?',
+    opcoes: [
+      { label: 'Sem nenhuma luz', desc: 'Verificar tomada e fonte sem abrir o aparelho', next: 's09' },
+      { label: 'Luz LOS vermelha / piscando', desc: 'Verificar cabo visualmente, sem desconectar a fibra', next: 's17' },
+      { label: 'Luzes normais, sem internet', desc: 'Verificar reinício e conexão', next: 's09' },
+      { label: 'Não consegue verificar', desc: 'Encaminhar com relato e contexto', next: 's45' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s09: {
+    num: '09', etapa: 4, area: 'Suporte técnico', titulo: 'Reiniciar e testar o equipamento',
+    fala: 'Se estiver tudo seguro, desligue o equipamento da tomada por 30 segundos e ligue novamente. Aguarde as luzes estabilizarem. Vou acompanhar por aqui.',
+    checks: ['Cliente confirmou o reinício', 'Conexão conferida novamente (botão "Atualizar dados" no resumo)'],
+    opcoesTitulo: 'A conexão voltou?',
+    opcoes: [
+      { label: 'Sim, voltou a funcionar', desc: 'Confirmar com teste real do cliente', next: 's18' },
+      { label: 'Não voltou', desc: 'Agendar reparo com causa registrada', next: 's17' },
+      { label: 'Não foi possível executar', desc: 'Registrar motivo e seguir com avaliação', next: 's45' },
+    ],
+    botao: 'Registrar resultado',
+  },
+
+  s10: {
+    num: '10', etapa: 4, area: 'Suporte técnico', titulo: 'Identificar onde ocorre o problema',
+    fala: 'Isso acontece em todos os aparelhos, apenas em um deles ou somente em um aplicativo? Em qual horário costuma acontecer?',
+    campos: [{ id: 'dispositivo', label: 'Dispositivo / horário', placeholder: 'Ex.: TV e celular · à noite' }],
+    opcoesTitulo: 'Abrangência e tipo de falha',
+    opcoes: [
+      { label: 'Todos os dispositivos', desc: 'Investigar conexão e uso', next: 's12' },
+      { label: 'Somente Wi-Fi / cômodo distante', desc: 'Diagnosticar cobertura Wi-Fi', next: 's11' },
+      { label: 'Somente via cabo ou teste de velocidade', desc: 'Verificar equipamento e teste', next: 's12' },
+      { label: 'Quedas reais da conexão', desc: 'Identificar causa das desconexões', next: 's13' },
+      { label: 'Somente jogo', desc: 'Diagnóstico de jogos', next: 's14' },
+      { label: 'Somente TV ou aplicativo', desc: 'Comparar outros serviços', next: 's15' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s11: {
+    num: '11', etapa: 4, area: 'Suporte técnico', titulo: 'Diagnóstico de Wi-Fi',
+    fala: 'Você está conectado à sua própria rede? Pode testar próximo ao roteador e me dizer se o funcionamento melhora?',
+    aviso: 'Telemetria do roteador (sinal, canal, dispositivos) depende do ACS e entra numa próxima etapa.',
+    checks: ['Rede correta, bandas e sinal verificados', 'Nome sem caracteres problemáticos; Wi-Fi visível', 'IPv6 conforme perfil; repetidor e compatibilidade verificados'],
+    checksOpcionais: true,
+    opcoesTitulo: 'Resultado',
+    opcoes: [
+      { label: 'Melhorou próximo ao roteador', desc: 'Avaliar cobertura ou ponto adicional', next: 's18' },
+      { label: 'Continua ruim / teste possível por cabo', desc: 'Executar teste controlado', next: 's12' },
+      { label: 'Falha não resolvida / acesso indisponível', desc: 'Agendar avaliação técnica', next: 's17' },
+      { label: 'Normalizou após ajuste', desc: 'Confirmar resolução', next: 's18' },
+    ],
+    botao: 'Registrar resultado',
+  },
+
+  s12: {
+    num: '12', etapa: 4, area: 'Suporte técnico', titulo: 'Teste de velocidade controlado',
+    fala: 'Vamos fazer um teste em um aparelho compatível, preferencialmente ligado por cabo, sem downloads em andamento. Pode me informar o resultado?',
+    info: (st) => [['Plano contratado', st.resumo?.contrato?.plano || '—']],
+    campos: [
+      { id: 'meio', label: 'Meio de conexão', placeholder: 'Cabo Ethernet / Wi-Fi próximo' },
+      { id: 'aparelho', label: 'Dispositivo e capacidade', placeholder: 'Ex.: Notebook · porta gigabit' },
+      { id: 'resultado_teste', label: 'Download / upload medidos', placeholder: 'Ex.: 580 / 290 Mbps' },
+    ],
+    opcoesTitulo: 'Resultado do teste',
+    opcoes: [
+      { label: 'Compatível com o serviço', desc: 'Explicar e validar funcionamento', next: 's18' },
+      { label: 'Abaixo do esperado', desc: 'Registrar evidências e agendar avaliação', next: 's17' },
+      { label: 'Teste inviável / aparelho limitado', desc: 'Orientar, documentar e avaliar alternativa', next: 's45' },
+    ],
+    botao: 'Registrar teste',
+  },
+
+  s13: {
+    num: '13', etapa: 4, area: 'Suporte técnico', titulo: 'Quedas e oscilações', tipo: 'quedas',
+    fala: 'Quando acontece, todos os dispositivos perdem a internet ou apenas o Wi-Fi de algum aparelho? Vou comparar com os registros da conexão.',
+    opcoesTitulo: 'O que o diagnóstico indica?',
+    opcoes: [
+      { label: 'Queda da sessão / sinal óptico', desc: 'Investigar falha física ou rede; abrir OS', next: 's17' },
+      { label: 'Sessão estável / Wi-Fi instável', desc: 'Revisar cobertura e configurações', next: 's11' },
+      { label: 'Eventos de energia ou reinício', desc: 'Verificar equipamento e alimentação', next: 's09' },
+      { label: 'Sem evidência suficiente', desc: 'Registrar horários e encaminhar', next: 's45' },
+    ],
+    botao: 'Registrar diagnóstico',
+  },
+
+  s14: {
+    num: '14', etapa: 4, area: 'Suporte técnico', titulo: 'Problema com jogos',
+    fala: 'Em qual jogo e dispositivo isso acontece? Você percebe travamento, atraso nos comandos ou perda da conexão?',
+    campos: [
+      { id: 'jogo', label: 'Jogo / servidor', placeholder: 'Nome e região do servidor' },
+      { id: 'disp_jogo', label: 'Dispositivo e tipo de conexão', placeholder: 'PC / console / celular · cabo ou Wi-Fi' },
+      { id: 'sintoma_jogo', label: 'Horário / sintoma', placeholder: 'Latência, perda, travamento' },
+      { id: 'comparacao', label: 'Outros jogos e aplicativos', placeholder: 'Resultado da comparação' },
+    ],
+    opcoesTitulo: 'Próximo teste',
+    opcoes: [
+      { label: 'Wi-Fi / celular', desc: 'Testar por cabo quando possível ou próximo na banda 5 GHz', next: 's11' },
+      { label: 'Cabo / problema em vários serviços', desc: 'Teste de conexão e velocidade', next: 's12' },
+      { label: 'Cabo / problema apenas no jogo', desc: 'Encaminhar detalhes ao TI/NOC', next: 's45' },
+      { label: 'Teste normalizou', desc: 'Confirmar com cliente', next: 's18' },
+    ],
+    botao: 'Registrar evidências',
+  },
+
+  s15: {
+    num: '15', etapa: 4, area: 'Suporte técnico', titulo: 'TV, IPTV e aplicativos',
+    fala: 'Vamos verificar se outros aplicativos, como vídeos ou navegação, funcionam no mesmo aparelho. Assim conseguimos identificar se a falha é da conexão ou do serviço.',
+    campos: [
+      { id: 'app', label: 'Aplicativo / dispositivo', placeholder: 'Nome e equipamento' },
+      { id: 'erro_app', label: 'Mensagem de erro', placeholder: 'Registrar se existir' },
+    ],
+    opcoesTitulo: 'Outros aplicativos funcionam?',
+    opcoes: [
+      { label: 'Sim, apenas este falha', desc: 'Orientar suporte do serviço; oferecer ajuda', next: 's46' },
+      { label: 'Não, outros também falham', desc: 'Retomar diagnóstico da internet', next: 's10' },
+      { label: 'Fornecedor aponta falha de internet', desc: 'Registrar evidência; avaliar visita ou suporte conjunto', next: 's17' },
+      { label: 'Voltou a funcionar', desc: 'Confirmar resolução', next: 's18' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s16: {
+    num: '16', etapa: 4, area: 'Suporte técnico', titulo: 'Alterar nome ou senha do Wi-Fi',
+    fala: 'Posso ajudar nessa alteração. Os aparelhos poderão precisar se conectar novamente após a mudança. Vamos confirmar os dados e fazer com segurança.',
+    aviso: 'Nesta versão a alteração é feita manualmente no ACS/roteador. Não registre a nova senha aqui — envie ao cliente só por canal seguro.',
+    campos: [{ id: 'nova_rede', label: 'Novo nome da rede', placeholder: 'Sem acentos' }],
+    checks: ['Identidade e autorização do titular validadas'],
+    opcoesTitulo: 'Ação',
+    opcoes: [
+      { label: 'Alteração aplicada com autorização', desc: 'Confirmar reconexão e compartilhar por canal seguro', next: 's18' },
+      { label: 'Sem acesso remoto', desc: 'Agendar visita técnica ou orientar procedimento autorizado', next: 's17' },
+    ],
+    botao: 'Registrar configuração',
+  },
+
+  s17: {
+    num: '17', etapa: 4, area: 'Suporte técnico', titulo: 'Agendar visita técnica',
+    fala: 'Ainda não conseguimos resolver à distância. Vou agendar uma visita para nossa equipe investigar e solucionar o problema. Qual período fica melhor para você?',
+    aviso: 'Nesta versão, crie a OS no IXC e informe o número abaixo. A criação automática da OS entra na etapa 2.',
+    info: (st) => [
+      ['Tipo / causa provável', 'Reparo · falha ainda não resolvida'],
+      ['Endereço', st.resumo?.contrato?.endereco || '—'],
+    ],
+    campos: [
+      { id: 'os_numero', label: 'Número da OS criada no IXC', placeholder: 'Ex.: 123456' },
+      { id: 'os_janela', label: 'Data e janela agendada', placeholder: 'Ex.: 22/12 · manhã' },
+    ],
+    checks: ['Cliente confirmou o período e o acesso ao local', 'OS criada com relato, testes e responsável'],
+    botao: 'Confirmar visita', next: 's46', resultadoSugerido: 'Encaminhado / agendado',
+  },
+
+  s18: {
+    num: '18', etapa: 4, area: 'Suporte técnico', titulo: 'Confirmar se o problema foi resolvido',
+    fala: 'Pode testar agora da forma que estava usando quando ocorreu o problema? Quero confirmar com você se está funcionando normalmente.',
+    opcoesTitulo: 'Resultado confirmado pelo cliente',
+    opcoes: [
+      { label: 'Sim, funciona normalmente', desc: 'Registrar solução e finalizar', next: 's46', resultado: 'Resolvido e confirmado' },
+      { label: 'Melhorou, mas ainda apresenta falha', desc: 'Retomar diagnóstico do sintoma', next: 's10' },
+      { label: 'Não foi resolvido', desc: 'Agendar visita ou encaminhar', next: 's17' },
+      { label: 'Não conseguiu testar', desc: 'Criar acompanhamento, sem marcar como resolvido', next: 's45' },
+    ],
+    botao: 'Registrar resultado',
+  },
+
+  // ---------------- FINANCEIRO ----------------
+  s29: {
+    num: '29', etapa: 4, area: 'Financeiro', titulo: 'Identificar a solicitação financeira', tipo: 'financeiro',
+    fala: 'Vou conferir as informações do seu contrato e ajudar com o pagamento ou a dúvida financeira que você tiver.',
+    opcoesTitulo: 'Selecione o motivo',
+    opcoes: [
+      { label: 'Segunda via / Pix', desc: 'Selecionar boleto e enviar', next: 's30' },
+      { label: 'Pagamento já realizado', desc: 'Conferir comprovante e baixa', next: 's31' },
+      { label: 'Negociação de valores', desc: 'Analisar histórico e opções', next: 's32' },
+      { label: 'Desconto por indisponibilidade', desc: 'Conferir ocorrência e calcular crédito', next: 's33' },
+      { label: 'Dificuldade para acessar fatura', desc: 'Orientar central do cliente', next: 's28' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s30: {
+    num: '30', etapa: 4, area: 'Financeiro', titulo: 'Enviar segunda via e orientar Pix', tipo: 'segundaVia',
+    fala: 'Encontrei a fatura. Vou enviar por aqui. Você pode pagar pelo Pix copia e cola, pelo aplicativo do seu banco — confira se o recebedor é a JMS antes de confirmar.',
+    checks: ['Boleto vigente ou Pix oficial enviado ao cliente', 'Cliente confirmou recebimento', 'Orientação de autoatendimento oferecida'],
+    botao: 'Concluir envio', next: 's46', resultadoSugerido: 'Pedido concluído',
+  },
+
+  s31: {
+    num: '31', etapa: 4, area: 'Financeiro', titulo: 'Conferir pagamento e comprovante', tipo: 'financeiroInfo',
+    fala: 'Vou conferir o pagamento para evitar qualquer cobrança indevida. Pode enviar o comprovante por aqui, por favor?',
+    campos: [{ id: 'comprovante', label: 'Valor, data e identificação do comprovante', placeholder: 'Ex.: R$ 119,90 · 18/12 · Pix' }],
+    opcoesTitulo: 'Resultado',
+    opcoes: [
+      { label: 'Baixa confirmada', desc: 'Informar normalização ou prazo real', next: 's46' },
+      { label: 'Aguardando compensação', desc: 'Informar prazo registrado e criar acompanhamento', next: 's45' },
+      { label: 'Inconsistência no pagamento', desc: 'Ex.: Pix para chave errada — encaminhar conciliação ao financeiro', next: 's45' },
+    ],
+    botao: 'Registrar resultado',
+  },
+
+  s32: {
+    num: '32', etapa: 4, area: 'Financeiro', titulo: 'Analisar e negociar débitos', tipo: 'financeiroInfo',
+    fala: 'Quero entender sua situação e verificar uma alternativa que ajude você a regularizar os valores. Vou conferir o histórico antes de apresentar uma proposta.',
+    campos: [{ id: 'proposta', label: 'Valor e prazo negociado', placeholder: 'Condição autorizada' }],
+    opcoesTitulo: 'Cliente concorda?',
+    opcoes: [
+      { label: 'Sim', desc: 'Registrar aceite e enviar cobrança atualizada', next: 's46' },
+      { label: 'Não / fora da autonomia', desc: 'Encaminhar para aprovação do responsável', next: 's45' },
+    ],
+    botao: 'Registrar negociação',
+  },
+
+  s33: {
+    num: '33', etapa: 4, area: 'Financeiro', titulo: 'Crédito por indisponibilidade',
+    fala: 'Vou verificar o período em que o serviço ficou indisponível e apurar o crédito aplicável para que a cobrança esteja correta.',
+    campos: [
+      { id: 'periodo', label: 'Período informado pelo cliente', placeholder: 'Início e fim' },
+      { id: 'evidencia', label: 'Evidência de interrupção / OS', placeholder: 'Dados do sistema' },
+    ],
+    opcoesTitulo: 'Resultado',
+    opcoes: [
+      { label: 'Crédito confirmado', desc: 'Aplicar ou encaminhar autorização; enviar fatura', next: 's45' },
+      { label: 'Divergência de informações', desc: 'Abrir análise sem desconsiderar o relato', next: 's45' },
+    ],
+    botao: 'Registrar apuração',
+  },
+
+  s28: {
+    num: '28', etapa: 4, area: 'Central do cliente', titulo: 'Acesso e autoatendimento',
+    fala: 'Você pode consultar seus boletos, pagamentos e solicitar atendimento pela Central do Cliente. Vou enviar o acesso oficial e, se quiser, acompanhar seu primeiro acesso.',
+    checks: ['Link oficial do site ou aplicativo enviado', 'Acesso confirmado ou recuperação segura de senha orientada'],
+    opcoesTitulo: 'O cliente conseguiu acessar?',
+    opcoes: [
+      { label: 'Sim', desc: 'Registrar orientação e finalizar', next: 's46', resultado: 'Pedido concluído' },
+      { label: 'Não', desc: 'Ajudar na recuperação ou encaminhar', next: 's45' },
+    ],
+    botao: 'Registrar orientação',
+  },
+
+  // ---------------- ENCAMINHAMENTO E FINALIZAÇÃO ----------------
+  s45: {
+    num: '45', etapa: 4, area: 'Acompanhamento', titulo: 'Registrar encaminhamento ou retorno',
+    fala: 'Vou registrar tudo o que verificamos e encaminhar para a equipe responsável. Você não precisará repetir o relato. Vou informar o protocolo e a próxima atualização prevista.',
+    campos: [
+      { id: 'responsavel', label: 'Responsável', placeholder: 'TI/NOC · técnico · financeiro · comercial · supervisor' },
+      { id: 'proxima_acao', label: 'Próxima ação e prazo real', placeholder: 'Ex.: retorno até 22/12 às 14h' },
+      { id: 'canal', label: 'Canal de atualização', placeholder: 'Confirmar com o cliente' },
+    ],
+    checks: ['Tarefa ou OS criada com responsável', 'Cliente informado do protocolo e próximo passo'],
+    botao: 'Salvar e acompanhar', next: 's46', resultadoSugerido: 'Encaminhado / agendado',
+  },
+
+  s46: {
+    num: '46', etapa: 5, area: 'Finalização', titulo: 'Encerrar o atendimento', tipo: 'finalizacao',
+    fala: 'Antes de concluir, ficou alguma dúvida ou existe mais alguma coisa em que eu possa ajudar? Obrigado por falar com a JMS. Estamos à disposição.',
+    opcoesTitulo: 'Resultado obrigatório',
+    opcoes: [
+      { label: 'Resolvido e confirmado', desc: 'Finalizar como resolvido', next: null },
+      { label: 'Encaminhado / agendado', desc: 'Manter tarefa de acompanhamento aberta', next: null },
+      { label: 'Pedido concluído', desc: 'Venda, envio, cancelamento ou solicitação registrada', next: null },
+      { label: 'Cliente trouxe outra necessidade', desc: 'Voltar à identificação do motivo', next: 's04' },
+    ],
+    checks: ['Resumo registrado no IXC/Opa e protocolo enviado ao cliente'],
+    botao: 'Finalizar atendimento',
+  },
+
+  // ---------------- FLUXOS DAS PRÓXIMAS ETAPAS ----------------
+  pendente_comercial: {
+    num: '19', etapa: 4, area: 'Comercial', titulo: 'Atendimento comercial',
+    fala: 'Que bom que entrou em contato! Pode me informar seu nome e endereço completo? Vou verificar se temos cobertura para atender você.',
+    aviso: 'O fluxo comercial guiado (viabilidade, planos, cadastro e agendamento) entra na etapa 3. Por enquanto, siga o procedimento atual e registre abaixo.',
+    campos: [{ id: 'comercial', label: 'Resumo do atendimento comercial', placeholder: 'Endereço, interesse, resultado' }],
+    botao: 'Continuar', next: 's46',
+  },
+  pendente_ativo: {
+    num: '40', etapa: 4, area: 'Atendimento ativo', titulo: 'Atendimento programado',
+    fala: 'Olá! Sou {atendente}, da JMS. Estou entrando em contato para acompanhar seu serviço. Posso confirmar com quem estou falando?',
+    aviso: 'Confirme a identidade antes de revelar qualquer detalhe do contrato ou de faturas. Os fluxos de cobrança e pós-venda entram na etapa 3.',
+    checks: ['Identidade confirmada antes de revelar detalhes do contrato'],
+    botao: 'Identificar cliente', next: 's02',
+  },
+  pendente_contratos: {
+    num: '26', etapa: 4, area: 'Contratos', titulo: 'Solicitação contratual',
+    fala: 'Vou verificar as condições do seu contrato e orientar você sobre as opções disponíveis, sem realizar alteração sem sua confirmação.',
+    aviso: 'Mudança de endereço, alteração de plano e suspensão entram na etapa 3. Por enquanto, registre e encaminhe.',
+    campos: [{ id: 'contratual', label: 'O que o cliente deseja', placeholder: 'Ex.: mudança para Rua X, 50 em janeiro' }],
+    botao: 'Encaminhar', next: 's45',
+  },
+  pendente_cancelamento: {
+    num: '42', etapa: 4, area: 'Retenção / cancelamento', titulo: 'Entender o pedido de cancelamento',
+    fala: 'Entendo sua solicitação. Vou ajudar com o cancelamento. Se você quiser, pode me contar o motivo para que eu verifique se consigo oferecer alguma solução.',
+    aviso: 'O motivo é opcional e o pedido não pode ser dificultado. O fluxo completo de cancelamento entra na etapa 3.',
+    campos: [{ id: 'motivo_cancel', label: 'Motivo informado (opcional)', placeholder: 'Falha técnica, mudança, preço, outro' }],
+    checks: ['Pedido registrado sem insistência e protocolo informado'],
+    botao: 'Registrar pedido', next: 's46', resultadoSugerido: 'Pedido concluído',
+  },
+};

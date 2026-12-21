@@ -1,0 +1,436 @@
+// Regras de negócio: monta os dados que as telas do atendimento guiado precisam.
+const config = require('./env');
+const fonte = config.usarIxc ? require('./ixc') : require('./mock');
+
+const STATUS_CONTRATO = { P: 'Pré-contrato', A: 'Ativo', I: 'Inativo', N: 'Negativado', D: 'Desistiu' };
+const STATUS_INTERNET = {
+  A: 'Ativo', D: 'Desativado', CM: 'Bloqueio manual', CA: 'Bloqueio automático',
+  FA: 'Financeiro em atraso', AA: 'Aguardando assinatura',
+};
+const STATUS_OS = {
+  A: 'Aberta', AN: 'Em análise', EN: 'Encaminhada', AS: 'Assumida', AG: 'Agendada',
+  DS: 'Em deslocamento', EX: 'Em execução', F: 'Finalizada', RAG: 'Aguardando reagendamento',
+};
+
+const soDigitos = (s) => String(s || '').replace(/\D/g, '');
+
+function formatarDocumento(d) {
+  if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  return d;
+}
+
+function dataIso(diasAtras) {
+  const d = new Date();
+  d.setDate(d.getDate() - diasAtras);
+  return d.toISOString().slice(0, 10) + ' 00:00:00';
+}
+
+function hojeIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+
+// ---- Leitura da fibra (regras herdadas do mcp-isp, já validadas no IXC da JMS) ----
+const CAMPOS_RX = ['sinal_rx', 'rx', 'rx_power', 'rxpower', 'potencia_rx', 'sinal_onu', 'sinal_olt', 'sinal', 'sinal_ultimo_atendimento'];
+const CAMPOS_TX = ['sinal_tx', 'tx', 'tx_power', 'txpower', 'potencia_tx'];
+const CAMPOS_QUEDA = ['causa_ultima_queda', 'motivo_desconexao', 'motivo_ultima_desconexao', 'disconnect_reason', 'last_down_cause', 'causa_offline', 'motivo_offline', 'ultimo_evento_onu'];
+
+function normalizarDbm(v) {
+  if (v === undefined || v === null || v === '') return null;
+  let n = Number(String(v).replace(',', '.'));
+  if (!Number.isFinite(n)) return null;
+  if (Math.abs(n) > 1000) n /= 100;
+  else if (Math.abs(n) > 100) n /= 10;
+  if (n === 0) return null; // o IXC usa 0 quando não há leitura válida
+  return n >= -60 && n <= 20 ? Math.round(n * 100) / 100 : null;
+}
+
+const primeiroDbm = (r, campos) => { for (const c of campos) { const v = normalizarDbm(r?.[c]); if (v !== null) return v; } return null; };
+// "-" e "0" no IXC significam "sem informação"
+const primeiroTexto = (r, campos) => { for (const c of campos) { const v = String(r?.[c] ?? '').trim(); if (v && !/^[-0]+$/.test(v)) return v.slice(0, 160); } return null; };
+
+function classificarQueda(causa) {
+  const v = String(causa || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (!v) return null;
+  if (/dying[\s_-]*gasp|power[\s_-]*(off|fail)|queda de energia|sem energia/.test(v)) return { tipo: 'DYING_GASP', texto: 'Dying Gasp · perda de energia na ONU' };
+  if (/\blosi?\b|loss of signal|signal lost|perda de sinal|sem sinal/.test(v)) return { tipo: 'LOS', texto: 'LOS/LOSi · possível perda de sinal óptico' };
+  return { tipo: 'OUTRO', texto: causa };
+}
+
+const CAMPOS_DATA_SINAL = ['data_sinal', 'data_ultima_leitura', 'ultima_leitura', 'data_leitura_sinal', 'ultima_atualizacao', 'data_atualizacao'];
+
+// Aceita "aaaa-mm-dd hh:mm:ss" e "dd/mm/aaaa hh:mm:ss"; devolve ISO ou null
+function interpretarData(valor) {
+  const raw = String(valor ?? '').trim();
+  if (!raw || /^0{4}-0{2}-0{2}/.test(raw) || /^0{2}\/0{2}\/0{4}/.test(raw)) return null;
+  const norm = raw.includes('/') ? raw.replace(/^(\d{2})\/(\d{2})\/(\d{4})/, '$3-$2-$1') : raw;
+  const t = new Date(norm.replace(' ', 'T'));
+  return isNaN(t) ? null : t;
+}
+
+function dataDaLeitura(f) {
+  for (const c of CAMPOS_DATA_SINAL) {
+    const t = interpretarData(f?.[c]);
+    if (t) return { campo: c, data: t, texto: String(f[c]) };
+  }
+  return null;
+}
+
+function leituraRecente(t) {
+  if (!t) return false;
+  const idade = Date.now() - t.getTime();
+  return idade >= -3600 * 1000 && idade <= config.leituraFibraMaxHoras * 3600 * 1000;
+}
+
+const estaOnline = (l) => ['s', 'sim', 'online', '1', 'true', 'conectado'].includes(String(l.online ?? l.status_online ?? l.conectado ?? '').toLowerCase());
+
+async function fibraDoLogin(loginId, contratoId) {
+  for (const [campo, valor] of [['id_login', loginId], ['id_contrato', contratoId]]) {
+    if (!valor) continue;
+    const r = await fonte.listar('radpop_radio_cliente_fibra', {
+      qtype: `radpop_radio_cliente_fibra.${campo}`, query: valor, oper: '=', rp: 2,
+    });
+    if (r.registros.length === 1) return r.registros[0];
+  }
+  return null;
+}
+
+function mapCliente(c) {
+  return {
+    id: c.id,
+    nome: c.razao || c.fantasia || '',
+    documento: c.cnpj_cpf || '',
+    telefone: c.telefone_celular || c.whatsapp || c.fone || '',
+    email: c.email || '',
+    endereco: [c.endereco, c.numero].filter(Boolean).join(', ') + (c.complemento ? ` — ${c.complemento}` : ''),
+    bairro: c.bairro || '',
+    cidade: c.cidade || '',
+    ativo: c.ativo,
+  };
+}
+
+function mapContrato(c) {
+  return {
+    id: c.id,
+    idCliente: c.id_cliente,
+    plano: c.contrato || '',
+    status: c.status,
+    statusTexto: STATUS_CONTRATO[c.status] || c.status || '—',
+    statusInternet: c.status_internet,
+    statusInternetTexto: STATUS_INTERNET[c.status_internet] || c.status_internet || '—',
+    dataAtivacao: c.data_ativacao || '',
+    endereco: [c.endereco, c.numero].filter(Boolean).join(', '),
+    bairro: c.bairro || '',
+  };
+}
+
+function mesesDesde(data) {
+  if (!data || data.startsWith('0000')) return null;
+  const d = new Date(data);
+  if (isNaN(d)) return null;
+  const agora = new Date();
+  return (agora.getFullYear() - d.getFullYear()) * 12 + (agora.getMonth() - d.getMonth());
+}
+
+async function buscarClientes(termo) {
+  const digitos = soDigitos(termo);
+  if (!digitos) return [];
+  const encontrados = new Map();
+
+  // Documento: o IXC costuma guardar formatado; tenta as duas formas
+  if (digitos.length === 11 || digitos.length === 14) {
+    for (const valor of [formatarDocumento(digitos), digitos]) {
+      const r = await fonte.listar('cliente', { qtype: 'cliente.cnpj_cpf', query: valor, oper: '=', rp: 20 });
+      r.registros.forEach((c) => encontrados.set(c.id, c));
+      if (encontrados.size) break;
+    }
+  }
+
+  // Número do contrato
+  if (!encontrados.size && digitos.length <= 9) {
+    const rc = await fonte.listar('cliente_contrato', { qtype: 'cliente_contrato.id', query: digitos, oper: '=', rp: 1 });
+    const contrato = rc.registros[0];
+    if (contrato) {
+      const r = await fonte.listar('cliente', { qtype: 'cliente.id', query: contrato.id_cliente, oper: '=', rp: 1 });
+      r.registros.forEach((c) => encontrados.set(c.id, c));
+    }
+  }
+
+  return [...encontrados.values()].map(mapCliente);
+}
+
+async function contratosDoCliente(idCliente) {
+  const r = await fonte.listar('cliente_contrato', {
+    qtype: 'cliente_contrato.id_cliente', query: idCliente, oper: '=', rp: 50,
+  });
+  return r.registros.map(mapContrato);
+}
+
+async function financeiroDoContrato(idContrato, idCliente) {
+  const consulta = {
+    qtype: 'fn_areceber.id_contrato', query: idContrato, oper: '=', rp: 200,
+    sortname: 'fn_areceber.data_vencimento', sortorder: 'desc',
+  };
+  let registros = (await fonte.listar('fn_areceber', consulta)).registros;
+
+  // Alguns boletos ficam ligados só ao cliente (sem contrato). Busca também por cliente
+  // e mantém os do contrato atual ou sem contrato.
+  if (idCliente) {
+    const porCliente = await fonte.listar('fn_areceber', { ...consulta, qtype: 'fn_areceber.id_cliente', query: idCliente });
+    const ids = new Set(registros.map((b) => b.id));
+    for (const b of porCliente.registros) {
+      const doContrato = !b.id_contrato || ['0', ''].includes(String(b.id_contrato)) || String(b.id_contrato) === String(idContrato);
+      if (doContrato && !ids.has(b.id)) registros.push(b);
+    }
+  }
+
+  const hoje = hojeIso();
+  const statusEncontrados = {};
+  registros.forEach((b) => { statusEncontrados[b.status] = (statusEncontrados[b.status] || 0) + 1; });
+
+  const todos = registros
+    .filter((b) => b.status !== 'C')
+    .map((b) => {
+      const valorAberto = Number(b.valor_aberto ?? b.valor ?? 0);
+      const pago = b.status === 'R' || (b.status !== 'A' && valorAberto === 0);
+      return {
+        id: b.id,
+        vencimento: b.data_vencimento,
+        valor: Number(b.valor || 0),
+        valorAberto,
+        status: b.status,
+        pago,
+        dataPagamento: b.pagamento_data || b.data_pagamento || b.baixa_data || '',
+        valorPago: Number(b.pagamento_valor || b.valor_recebido || 0) || null,
+        statusTexto: pago ? 'Pago' : b.status === 'A' ? (b.data_vencimento < hoje ? 'Vencido' : 'A vencer') : b.status === 'P' ? 'Pago parcialmente' : b.status,
+        linhaDigitavel: b.linha_digitavel || '',
+      };
+    })
+    .sort((x, y) => String(y.vencimento).localeCompare(String(x.vencimento)));
+  const abertos = todos.filter((b) => !b.pago && (b.status === 'A' || b.status === 'P')).sort((x, y) => x.vencimento.localeCompare(y.vencimento));
+  const pagos = todos.filter((b) => b.pago);
+  return {
+    abertos,
+    vencidos: abertos.filter((b) => b.vencimento < hoje),
+    ultimosPagos: pagos.slice(0, 3),
+    totalRegistros: registros.length,
+    statusEncontrados,
+  };
+}
+
+async function conexaoDoContrato(idContrato, idCliente) {
+  let rl = await fonte.listar('radusuarios', {
+    qtype: 'radusuarios.id_contrato', query: idContrato, oper: '=', rp: 10,
+  });
+  // Fallback: alguns cadastros só ligam o login ao cliente
+  if (!rl.registros.length && idCliente) {
+    const porCliente = await fonte.listar('radusuarios', { qtype: 'radusuarios.id_cliente', query: idCliente, oper: '=', rp: 20 });
+    rl = { registros: porCliente.registros.filter((l) => !l.id_contrato || String(l.id_contrato) === String(idContrato) || porCliente.registros.length === 1) };
+  }
+  const logins = [];
+  for (const l of rl.registros) {
+    const item = {
+      id: l.id,
+      login: l.login,
+      online: estaOnline(l),
+      ip: l.ip || '',
+      mac: l.mac || l.onu_mac || '',
+      ultimaConexao: l.ultima_conexao_inicial || '',
+      ultimaDesconexao: l.ultima_conexao_final || '',
+      fibra: null,
+      desconexoes30d: null,
+      ultimosEventos: [],
+    };
+
+    try {
+      const f = await fibraDoLogin(l.id, idContrato);
+      if (f) {
+        const dl = dataDaLeitura(f);
+        const recente = leituraRecente(dl?.data);
+        const causa = primeiroTexto(f, CAMPOS_QUEDA);
+        const rxLido = primeiroDbm(f, CAMPOS_RX);
+        const txLido = primeiroDbm(f, CAMPOS_TX);
+        item.fibra = {
+          id: f.id,
+          // Só a leitura recente entra no diagnóstico; a antiga é exibida como referência
+          rx: recente ? rxLido : null,
+          tx: recente ? txLido : null,
+          rxUltimo: rxLido,
+          txUltimo: txLido,
+          leituraRecente: recente,
+          dataLeitura: dl ? dl.data.toISOString() : '',
+          dataLeituraCampo: dl ? dl.campo : null,
+          causaQueda: causa,
+          classificacaoQueda: classificarQueda(causa),
+          onu: f.mac || f.onu_tipo || '',
+        };
+        const rx = item.fibra.rx;
+        const tx = item.fibra.tx;
+        item.fibra.status = rx == null ? 'atencao'
+          : (rx < config.rxCritico || rx > config.rxMaximo || (tx != null && tx <= config.txCritico)) ? 'ruim'
+          : (rx < config.rxMinimoOk || rx > config.rxMaximoOk) ? 'atencao' : 'bom';
+      }
+    } catch (e) {
+      item.erroFibra = e.message;
+    }
+
+    try {
+      const ra = await fonte.listar('radacct', {
+        qtype: 'radacct.username', query: l.login, oper: '=', rp: 500,
+        sortname: 'radacct.radacctid', sortorder: 'desc',
+        grid: [{ TB: 'radacct.acctstarttime', OP: '>=', P: dataIso(30) }],
+      });
+      item.desconexoes30d = ra.total || ra.registros.length;
+      item.ultimosEventos = ra.registros.slice(0, 5).map((s) => ({
+        inicio: s.acctstarttime, fim: s.acctstoptime, causa: s.acctterminatecause || '',
+      }));
+    } catch (e) {
+      item.erroConexoes = e.message;
+    }
+
+    logins.push(item);
+  }
+  return logins;
+}
+
+const cacheAssuntos = new Map();
+async function nomeAssunto(idAssunto) {
+  if (!idAssunto || String(idAssunto) === '0') return null;
+  if (cacheAssuntos.has(idAssunto)) return cacheAssuntos.get(idAssunto);
+  try {
+    const r = await fonte.listar('su_oss_assunto', { qtype: 'su_oss_assunto.id', query: idAssunto, oper: '=', rp: 1 });
+    const nome = r.registros[0]?.assunto || null;
+    cacheAssuntos.set(idAssunto, nome);
+    return nome;
+  } catch {
+    return null;
+  }
+}
+
+function diasDesde(data) {
+  const t = interpretarData(data);
+  if (!t) return null;
+  return Math.max(0, Math.floor((Date.now() - t.getTime()) / 86400000));
+}
+
+async function osAbertasDoCliente(idCliente) {
+  const r = await fonte.listar('su_oss_chamado', {
+    qtype: 'su_oss_chamado.id_cliente', query: idCliente, oper: '=', rp: 20,
+    sortname: 'su_oss_chamado.id', sortorder: 'desc',
+    grid: [{ TB: 'su_oss_chamado.status', OP: '!=', P: 'F' }],
+  });
+  return Promise.all(r.registros.map(async (o) => {
+    const abertura = o.data_abertura || o.data_cadastro || '';
+    const agenda = o.data_agenda && !/^0{4}/.test(o.data_agenda) ? o.data_agenda : '';
+    return {
+      id: o.id,
+      status: o.status,
+      statusTexto: STATUS_OS[o.status] || o.status,
+      assunto: (await nomeAssunto(o.id_assunto)) || (o.id_assunto && o.id_assunto !== '0' ? `Assunto #${o.id_assunto}` : 'Sem assunto'),
+      descricao: String(o.mensagem || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+      abertura,
+      diasAberta: diasDesde(abertura),
+      agenda,
+      idLogin: o.id_login || null,
+    };
+  }));
+}
+
+function diagnosticar({ contrato, conexao, financeiro }) {
+  const alertas = [];
+  const login = conexao[0];
+
+  if (['CA', 'FA', 'CM'].includes(contrato.statusInternet) || contrato.status === 'N') {
+    return { sugestao: 'restricao', motivo: `Acesso com restrição: ${contrato.statusInternetTexto}`, alertas };
+  }
+  if (!login) {
+    return { sugestao: 'offline', motivo: 'Nenhum login vinculado ao contrato', alertas };
+  }
+  const rx = login.fibra?.rx;
+  if (rx != null && !isNaN(rx)) {
+    if (rx < config.rxCritico || rx > config.rxMaximo) {
+      return { sugestao: 'optica', motivo: `Potência RX fora do padrão (${rx} dBm)`, alertas };
+    }
+    const tx = login.fibra?.tx;
+    if (tx != null && tx <= config.txCritico) {
+      return { sugestao: 'optica', motivo: `Sinal recebido na OLT crítico (TX ${tx} dBm)`, alertas };
+    }
+    if (rx < config.rxMinimoOk || rx > config.rxMaximoOk) alertas.push(`Potência RX fora do padrão JMS (${rx} dBm; padrão ${config.rxMaximoOk} a ${config.rxMinimoOk})`);
+  }
+  if (login.fibra && !login.fibra.leituraRecente) alertas.push('Leitura óptica antiga ou ausente — não presumir sinal bom');
+  if (!login.online) {
+    const q = login.fibra?.classificacaoQueda;
+    if (q?.tipo === 'LOS') return { sugestao: 'optica', motivo: `Sessão offline · ${q.texto}`, alertas };
+    if (q?.tipo === 'DYING_GASP') return { sugestao: 'offline', motivo: `Sessão offline · ${q.texto} — verificar tomada e fonte`, alertas };
+    if (login.fibra && (rx == null || isNaN(rx))) {
+      return { sugestao: 'optica', motivo: 'Sessão offline e sem leitura de potência', alertas };
+    }
+    return { sugestao: 'offline', motivo: 'Sessão PPPoE offline', alertas };
+  }
+  if (login.desconexoes30d != null && login.desconexoes30d > config.alertaDesconexoes30d) {
+    alertas.push(`${login.desconexoes30d} sessões nos últimos 30 dias (acima do alerta)`);
+  }
+  if (financeiro.vencidos.length) alertas.push(`${financeiro.vencidos.length} boleto(s) vencido(s)`);
+  return { sugestao: 'conectado', motivo: 'Conexão online', alertas };
+}
+
+async function resumoDoContrato(idContrato) {
+  const rc = await fonte.listar('cliente_contrato', { qtype: 'cliente_contrato.id', query: idContrato, oper: '=', rp: 1 });
+  const bruto = rc.registros[0];
+  if (!bruto) throw Object.assign(new Error('Contrato não encontrado'), { status: 404 });
+  const contrato = mapContrato(bruto);
+  contrato.mesesDeContrato = mesesDesde(contrato.dataAtivacao);
+
+  const avisos = [];
+  const seguro = async (nome, fn, padrao) => {
+    try { return await fn(); } catch (e) { avisos.push(`${nome}: ${e.message}`); return padrao; }
+  };
+
+  const [financeiro, conexao, os] = await Promise.all([
+    seguro('Financeiro', () => financeiroDoContrato(idContrato, contrato.idCliente), { abertos: [], vencidos: [], ultimosPagos: [] }),
+    seguro('Conexão', () => conexaoDoContrato(idContrato, contrato.idCliente), []),
+    seguro('Ordens de serviço', () => osAbertasDoCliente(contrato.idCliente), []),
+  ]);
+
+  return {
+    contrato,
+    financeiro,
+    conexao,
+    os,
+    diagnostico: diagnosticar({ contrato, conexao, financeiro }),
+    avisos,
+    consultadoEm: new Date().toISOString(),
+  };
+}
+
+async function pixDoBoleto(idAreceber) {
+  const r = await fonte.getPix(idAreceber);
+  // Formatos variam entre versões do IXC: procura o "copia e cola" no retorno
+  const procurar = (o) => {
+    if (!o || typeof o !== 'object') return null;
+    for (const [k, v] of Object.entries(o)) {
+      if (typeof v === 'string' && /^000201/.test(v)) return v;
+      if (typeof v === 'object') { const x = procurar(v); if (x) return x; }
+    }
+    return null;
+  };
+  const codigo = procurar(r);
+  if (!codigo) {
+    const msg = (r && (r.message || r.mensagem)) || 'O IXC não devolveu um código Pix para este boleto';
+    throw new Error(msg);
+  }
+  return { copiaECola: codigo };
+}
+
+async function pdfDoBoleto(idAreceber) {
+  const r = await fonte.getBoletoBase64(idAreceber);
+  const b64 = typeof r === 'string' ? r : (r?.base64 || r?.arquivo || '');
+  if (!b64 || b64.length < 50) throw new Error((r && r.message) || 'O IXC não devolveu o PDF do boleto');
+  return Buffer.from(b64.replace(/^data:application\/pdf;base64,/, ''), 'base64');
+}
+
+module.exports = {
+  buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
+  pixDoBoleto, pdfDoBoleto, fonte,
+};

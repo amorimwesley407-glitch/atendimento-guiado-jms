@@ -1,0 +1,627 @@
+/* Atendimento Guiado JMS — motor das telas (sem frameworks). */
+(function () {
+  'use strict';
+
+  const FLUXO = window.FLUXO;
+  const ETAPAS = window.ETAPAS;
+  const app = document.getElementById('app');
+
+  // ---------- utilidades ----------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const dataBr = (s) => {
+    if (!s || s.startsWith('0000')) return '—';
+    const [d, h] = String(s).split(' ');
+    const [a, m, dd] = d.split('-');
+    return `${dd}/${m}/${a}${h ? ' ' + h.slice(0, 5) : ''}`;
+  };
+  const dataHoraBr = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return isNaN(d) ? dataBr(iso) : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+  const textoPotencia = (f) => {
+    if (!f) return 'Sem cadastro de fibra no IXC';
+    if (f.leituraRecente) return `${f.rx ?? '—'} / ${f.tx ?? '—'} dBm`;
+    if (f.rxUltimo == null && f.txUltimo == null) return 'Sem leitura registrada no IXC';
+    return `${f.rxUltimo ?? '—'} / ${f.txUltimo ?? '—'} dBm · leitura antiga (${dataHoraBr(f.dataLeitura)})`;
+  };
+  const textoOS = (o) => `<b>${esc(o.id)} · ${esc(o.assunto)}</b><br><small>${esc(o.statusTexto)} · aberta em ${esc(dataBr(o.abertura))}${o.diasAberta == null ? '' : o.diasAberta === 0 ? ' (hoje)' : ` (há ${o.diasAberta} dia${o.diasAberta === 1 ? '' : 's'})`}${o.agenda ? ` · agenda ${esc(dataBr(o.agenda))}` : ''}</small>`;
+  const textoPagos = (fin) => fin.ultimosPagos.length
+    ? fin.ultimosPagos.map((b) => `Venc. ${esc(dataBr(b.vencimento))}${b.dataPagamento ? ` · pago em ${esc(dataBr(b.dataPagamento))}` : ''}`).join('<br>')
+    : 'Nenhum pagamento encontrado neste contrato';
+  const textoSessoes = (l) => l?.desconexoes30d == null ? '—'
+    : `${l.desconexoes30d} conexão(ões) PPPoE<br><small>Cada nova conexão indica que o equipamento caiu e reconectou (ou foi reiniciado)</small>`;
+  const primeiroNome = (n) => String(n || '').trim().split(/\s+/)[0] || '';
+  const mascararDoc = (d) => {
+    const x = String(d || '');
+    const dig = x.replace(/\D/g, '');
+    if (dig.length === 11) return `***.${dig.slice(3, 6)}.${dig.slice(6, 9)}-**`;
+    if (dig.length === 14) return `**.***.${dig.slice(5, 8)}/${dig.slice(8, 12)}-**`;
+    return '***';
+  };
+  const mascararNome = (n) => {
+    const p = String(n || '').trim().split(/\s+/);
+    return p.length > 1 ? `${p[0]} ${p.slice(1).map((x) => x[0] + '.').join(' ')}` : p[0] || '';
+  };
+
+  function guardar(chave, valor) { try { localStorage.setItem(chave, valor); } catch (e) { /* sem armazenamento */ } }
+  function ler(chave) { try { return localStorage.getItem(chave); } catch (e) { return null; } }
+
+  async function api(caminho) {
+    const r = await fetch(caminho, { headers: { Accept: 'application/json' } });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(dados.erro || `Erro ${r.status}`);
+    return dados;
+  }
+
+  async function copiar(texto, botao) {
+    try {
+      await navigator.clipboard.writeText(texto);
+    } catch (e) {
+      const t = document.createElement('textarea');
+      t.value = texto; document.body.appendChild(t); t.select();
+      document.execCommand('copy'); t.remove();
+    }
+    if (botao) {
+      const antes = botao.textContent;
+      botao.textContent = 'Copiado ✓';
+      botao.classList.add('ok');
+      setTimeout(() => { botao.textContent = antes; botao.classList.remove('ok'); }, 1400);
+    }
+  }
+
+  // ---------- estado ----------
+  function estadoInicial() {
+    return {
+      tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
+      busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
+      identidadeValidada: false, resumo: null, carregando: false, erro: null,
+      relato: '', produto: null, situacao: null, boletoId: null, pix: {}, registro: [],
+      resultado: null, inicio: new Date(), finalizado: false,
+    };
+  }
+  let st = estadoInicial();
+  let modo = { modo: '...', ixcConfigurado: false };
+
+  const tela = () => FLUXO[st.tela];
+  const falaDe = (t) => {
+    const txt = typeof t.fala === 'function' ? t.fala(st) : t.fala || '';
+    return txt
+      .replace(/\{atendente\}/g, ler('jms_atendente') || '[nome do atendente]')
+      .replace(/\{primeiroNome\}/g, primeiroNome(st.cliente?.nome) || 'cliente')
+      .replace(/\{nome\}/g, st.cliente?.nome || '[nome]');
+  };
+
+  // ---------- regras de avanço ----------
+  function checksObrigatorios(t) { return t.checks && !t.checksOpcionais ? t.checks : []; }
+
+  function podeAvancar() {
+    const t = tela();
+    if (st.carregando) return [false, 'Aguarde a consulta…'];
+    if (t.tipo === 'identificacao') {
+      if (!st.cliente) return [false, 'Localize o cadastro do cliente.'];
+      if (!st.identidadeValidada) return [false, 'Valide a identidade antes de exibir dados.'];
+      if (!st.contrato) return [false, 'Selecione o contrato.'];
+      return [true, 'Identidade validada. Prossiga.'];
+    }
+    if (t.tipo === 'resumo' && !st.resumo) return [false, 'Aguarde a análise do contrato.'];
+    if (t.tipo === 'motivo') {
+      if (!st.relato.trim()) return [false, 'Descreva o relato do cliente.'];
+      if (!st.produto) return [false, 'Selecione o produto relacionado.'];
+    }
+    if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
+    if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
+    const obrig = checksObrigatorios(t);
+    const marcados = st.checks[st.tela] || [];
+    if (obrig.length && obrig.some((_, i) => !marcados[i])) return [false, 'Conclua as verificações antes de avançar.'];
+    return [true, t.tipo === 'resumo' ? 'Confira os dados e prossiga.' : 'Tudo certo. Pode avançar.'];
+  }
+
+  function proximaTela() {
+    const t = tela();
+    let next = t.next;
+    if (t.opcoes) {
+      const op = t.opcoes[st.selecao[st.tela]];
+      next = op.next;
+      if (t.salvarComo) st[t.salvarComo] = op.valor;
+      if (op.resultado) st.resultado = op.resultado;
+    }
+    if (t.resultadoSugerido && !st.resultado) st.resultado = t.resultadoSugerido;
+    return typeof next === 'function' ? next(st) : next;
+  }
+
+  function registrarPasso() {
+    const t = tela();
+    const passo = { num: t.num, titulo: t.titulo, escolha: null, campos: [], checks: [] };
+    if (t.opcoes && st.selecao[st.tela] != null) passo.escolha = t.opcoes[st.selecao[st.tela]].label;
+    (t.campos || []).forEach((c) => { const v = st.campos[c.id]; if (v) passo.campos.push(`${c.label}: ${v}`); });
+    (t.checks || []).forEach((c, i) => { if ((st.checks[st.tela] || [])[i]) passo.checks.push(c); });
+    if (t.tipo === 'motivo') passo.campos.push(`Produto: ${st.produto}`, `Relato: ${st.relato}`);
+    if (t.tipo === 'segundaVia' && st.boletoId) passo.campos.push(`Boleto: ${st.boletoId}`);
+    st.registro = st.registro.filter((p) => p.num !== t.num);
+    st.registro.push(passo);
+  }
+
+  function avancar() {
+    const [ok] = podeAvancar();
+    if (!ok) return;
+    registrarPasso();
+    const t = tela();
+    const next = proximaTela();
+    if (t.tipo === 'finalizacao' && !next) {
+      st.resultado = t.opcoes[st.selecao[st.tela]].label;
+      st.finalizado = true;
+      return render();
+    }
+    if (!next || !FLUXO[next]) return;
+    st.historico.push(st.tela);
+    st.tela = next;
+    if (FLUXO[next].tipo === 'finalizacao' && st.resultado) {
+      const idx = FLUXO[next].opcoes.findIndex((o) => o.label === st.resultado);
+      if (idx >= 0) st.selecao[next] = idx;
+    }
+    render();
+    window.scrollTo(0, 0);
+    carregarSeNecessario();
+  }
+
+  function voltar() {
+    if (!st.historico.length) return;
+    st.tela = st.historico.pop();
+    render();
+  }
+
+  function novoAtendimento() {
+    st = estadoInicial();
+    render();
+  }
+
+  // ---------- carregamento de dados ----------
+  async function carregarResumo(forcar) {
+    if (!st.contrato) return;
+    if (st.resumo && !forcar) return;
+    st.carregando = true; st.erro = null; render();
+    try {
+      st.resumo = await api(`/api/contratos/${st.contrato.id}/resumo`);
+      // pré-seleciona a sugestão do diagnóstico
+      const idx = FLUXO.s06.opcoes.findIndex((o) => o.valor === st.resumo.diagnostico.sugestao);
+      if (idx >= 0 && st.selecao.s06 == null) st.selecao.s06 = idx;
+    } catch (e) {
+      st.erro = e.message;
+    }
+    st.carregando = false; render();
+  }
+
+  function carregarSeNecessario() {
+    const t = tela();
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia'].includes(t.tipo)) carregarResumo(false);
+  }
+
+  async function buscarCliente() {
+    const termo = st.busca.trim();
+    if (!termo) return;
+    Object.assign(st, { carregando: true, erro: null, clientes: null, cliente: null, contratos: null, contrato: null, identidadeValidada: false, resumo: null });
+    render();
+    try {
+      const r = await api(`/api/clientes?busca=${encodeURIComponent(termo)}`);
+      st.clientes = r.clientes;
+      if (r.clientes.length === 1) await selecionarCliente(0, false);
+    } catch (e) { st.erro = e.message; }
+    st.carregando = false; render();
+  }
+
+  async function selecionarCliente(i, renderizar = true) {
+    st.cliente = st.clientes[i];
+    st.contratos = null; st.contrato = null; st.resumo = null; st.identidadeValidada = false;
+    if (renderizar) { st.carregando = true; render(); }
+    try {
+      const r = await api(`/api/clientes/${st.cliente.id}/contratos`);
+      st.contratos = r.contratos;
+      if (r.contratos.length === 1) st.contrato = r.contratos[0];
+    } catch (e) { st.erro = e.message; }
+    if (renderizar) { st.carregando = false; render(); }
+  }
+
+  async function pegarPix(id, botao) {
+    try {
+      if (!st.pix[id]) {
+        botao.textContent = 'Gerando…';
+        st.pix[id] = (await api(`/api/boletos/${id}/pix`)).copiaECola;
+      }
+      await copiar(st.pix[id], botao);
+      setTimeout(render, 1500);
+    } catch (e) {
+      botao.textContent = 'Copiar Pix';
+      alert('Não foi possível obter o Pix: ' + e.message);
+    }
+  }
+
+  // ---------- componentes ----------
+  function linhas(rows) {
+    return `<dl class="linhas">${rows.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls || ''}">${v}</dd></div>`).join('')}</dl>`;
+  }
+
+  function opcoesHtml(t, chave = st.tela, sugerida = null) {
+    if (!t.opcoes) return '';
+    return `<div class="painel"><h3>${esc(t.opcoesTitulo || 'Opções')}</h3><div class="opcoes ${t.opcoes.length > 6 ? 'duas' : ''}">
+      ${t.opcoes.map((o, i) => `
+        <button class="opcao ${st.selecao[chave] === i ? 'sel' : ''}" data-acao="opcao" data-i="${i}">
+          <span class="radio"></span>
+          <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(o.desc || '')}</small></span>
+        </button>`).join('')}
+    </div></div>`;
+  }
+
+  function checksHtml(t) {
+    if (!t.checks) return '';
+    const m = st.checks[st.tela] || [];
+    return `<div class="painel"><h3>${t.checksOpcionais ? 'Verificar e ajustar se necessário' : 'Verificações'}</h3>
+      ${t.checks.map((c, i) => `<label class="check"><input type="checkbox" data-acao="check" data-i="${i}" ${m[i] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}
+    </div>`;
+  }
+
+  function camposHtml(t) {
+    if (!t.campos) return '';
+    return `<div class="painel"><h3>Registro</h3>
+      ${t.campos.map((c) => `<label class="campo"><span>${esc(c.label)}</span>
+        <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}"></label>`).join('')}
+    </div>`;
+  }
+
+  function avisoHtml(t) {
+    return t.aviso ? `<div class="aviso">${esc(t.aviso)}</div>` : '';
+  }
+
+  function infoHtml(t) {
+    if (!t.info) return '';
+    const rows = typeof t.info === 'function' ? t.info(st) : t.info;
+    return `<div class="painel"><h3>Dados</h3>${linhas(rows.map(([k, v]) => [k, esc(v)]))}</div>`;
+  }
+
+  function carregandoHtml(msg = 'Consultando o IXC…') {
+    return `<div class="painel carregando"><span class="spin"></span> ${esc(msg)}</div>`;
+  }
+
+  function erroHtml() {
+    return st.erro ? `<div class="erro"><b>Erro na consulta:</b> ${esc(st.erro)}</div>` : '';
+  }
+
+  function avisosResumo() {
+    const a = st.resumo?.avisos || [];
+    return a.length ? `<div class="aviso">Algumas consultas falharam e os dados podem estar incompletos:<br>${a.map(esc).join('<br>')}</div>` : '';
+  }
+
+  // ---------- painéis com dados do IXC ----------
+  function painelContrato() {
+    const r = st.resumo; const c = r.contrato;
+    const login = r.conexao[0];
+    const fin = r.financeiro;
+    const rx = login?.fibra?.rx;
+    const corRx = login?.fibra?.status || '';
+    return `
+      <div class="painel"><h3>Resumo do contrato <button class="mini" data-acao="atualizar">↻ Atualizar dados</button></h3>
+        ${linhas([
+          ['Contrato', esc(`${c.id} · ${c.plano}`)],
+          ['Status do contrato', esc(c.statusTexto), c.status === 'A' ? 'bom' : 'atencao'],
+          ['Status de acesso', esc(c.statusInternetTexto), c.statusInternet === 'A' ? 'bom' : 'ruim'],
+          ['Tempo de contrato', c.mesesDeContrato != null ? `${c.mesesDeContrato} meses` : '—'],
+          ['Endereço', esc(c.endereco || '—')],
+        ])}
+      </div>
+      <div class="painel"><h3>Financeiro e conexão</h3>
+        ${linhas([
+          ['Boletos em aberto', `${fin.abertos.length}${fin.vencidos.length ? ` · <b>${fin.vencidos.length} vencido(s)</b>` : ''}`, fin.vencidos.length ? 'ruim' : 'bom'],
+          ['Últimos pagamentos', textoPagos(fin)],
+          ['Conexão / login', login ? `${login.online ? 'Online' : 'Offline'} · ${esc(login.login)}` : 'Sem login vinculado', login?.online ? 'bom' : 'ruim'],
+          ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra)), corRx],
+          ['Data da leitura óptica', esc(login?.fibra?.dataLeitura ? dataHoraBr(login.fibra.dataLeitura) : 'Não informada pelo IXC')],
+          ['Conexões nos últimos 30 dias', textoSessoes(login), login?.desconexoes30d > 20 ? 'ruim' : ''],
+          ['OS em andamento', r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', r.os.length ? 'atencao' : ''],
+        ])}
+      </div>`;
+  }
+
+  function painelConsultas() {
+    const r = st.resumo; const login = r.conexao[0];
+    return `<div class="painel"><h3>Consultas automáticas <button class="mini" data-acao="atualizar">↻</button></h3>
+      ${linhas([
+        ['Ocorrência na região', 'Verificar no IXC (etapa 2)', 'atencao'],
+        ['Status financeiro', r.financeiro.vencidos.length ? `${r.financeiro.vencidos.length} vencido(s)` : 'Em dia', r.financeiro.vencidos.length ? 'ruim' : 'bom'],
+        ['Acesso', esc(r.contrato.statusInternetTexto), r.contrato.statusInternet === 'A' ? 'bom' : 'ruim'],
+        ['Sessão PPPoE', login ? (login.online ? 'Online' : 'Offline') : '—', login?.online ? 'bom' : 'ruim'],
+        ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra)), login?.fibra?.status || ''],
+        ['Causa da última queda (ONU)', esc(login?.fibra?.classificacaoQueda?.texto || 'Não informada pelo IXC')],
+        ['Conexões nos últimos 30 dias', textoSessoes(login)],
+        ['OS em andamento', r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', r.os.length ? 'atencao' : ''],
+      ])}
+      <p class="motivo-diag"><b>Leitura do sistema:</b> ${esc(r.diagnostico.motivo)}</p>
+      ${r.diagnostico.alertas.map((a) => `<p class="alerta">⚠ ${esc(a)}</p>`).join('')}
+    </div>`;
+  }
+
+  function painelUltimoEvento() {
+    const login = st.resumo.conexao[0];
+    const ev = login?.ultimosEventos?.[0];
+    return `<div class="painel"><h3>Último evento detectado</h3>
+      ${linhas([
+        ['Conexão', login ? (login.online ? 'Online' : 'Offline') : '—', login?.online ? 'bom' : 'ruim'],
+        ['Última desconexão', esc(dataBr(login?.ultimaDesconexao || ev?.fim))],
+        ['Motivo na ONU', esc(login?.fibra?.classificacaoQueda?.texto || 'Não informado pelo IXC'), login?.fibra?.classificacaoQueda ? 'ruim' : ''],
+        ['Causa da sessão (RADIUS)', esc(ev?.causa || '—')],
+        ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra))],
+      ])}
+    </div>`;
+  }
+
+  function painelQuedas() {
+    const login = st.resumo.conexao[0];
+    const evs = login?.ultimosEventos || [];
+    return `<div class="painel"><h3>Histórico de conexão</h3>
+      ${linhas([
+        ['Conexões nos últimos 30 dias', textoSessoes(login)],
+        ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra))],
+      ])}
+      <table class="tabela"><thead><tr><th>Início</th><th>Fim</th><th>Causa</th></tr></thead><tbody>
+        ${evs.length ? evs.map((e) => `<tr><td>${esc(dataBr(e.inicio))}</td><td>${esc(dataBr(e.fim))}</td><td>${esc(e.causa)}</td></tr>`).join('') : '<tr><td colspan="3">Sem registros</td></tr>'}
+      </tbody></table>
+      <p class="dica">Lost-Carrier: perda de comunicação · User-Request: sessão encerrada pelo equipamento · Cruze os horários com o relato.</p>
+    </div>`;
+  }
+
+  function tabelaBoletos(selecionavel) {
+    const fin = st.resumo.financeiro;
+    if (!fin.abertos.length) return '<p class="dica">Nenhum boleto em aberto.</p>';
+    return `<table class="tabela"><thead><tr>${selecionavel ? '<th></th>' : ''}<th>Vencimento</th><th>Valor</th><th>Situação</th>${selecionavel ? '<th>Ações</th>' : ''}</tr></thead><tbody>
+      ${fin.abertos.map((b) => `<tr class="${st.boletoId === b.id ? 'sel' : ''}">
+        ${selecionavel ? `<td><input type="radio" name="boleto" data-acao="boleto" data-id="${esc(b.id)}" ${st.boletoId === b.id ? 'checked' : ''}></td>` : ''}
+        <td>${esc(dataBr(b.vencimento))}</td><td>${brl(b.valorAberto)}</td>
+        <td class="${b.statusTexto === 'Vencido' ? 'ruim' : ''}">${esc(b.statusTexto)}</td>
+        ${selecionavel ? `<td class="acoes">
+          <button class="mini" data-acao="pix" data-id="${esc(b.id)}">${st.pix[b.id] ? 'Copiar Pix' : 'Gerar e copiar Pix'}</button>
+          ${b.linhaDigitavel ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(b.linhaDigitavel)}">Copiar linha digitável</button>` : ''}
+          <a class="mini" href="/api/boletos/${esc(b.id)}/pdf" target="_blank" rel="noopener">Abrir PDF</a>
+        </td>` : ''}
+      </tr>`).join('')}
+    </tbody></table>`;
+  }
+
+  function painelFinanceiro() {
+    const r = st.resumo; const fin = r.financeiro;
+    const antigo = fin.abertos[0];
+    return `<div class="painel"><h3>Consulta financeira <button class="mini" data-acao="atualizar">↻</button></h3>
+      ${linhas([
+        ['Boletos em aberto', String(fin.abertos.length), fin.vencidos.length ? 'ruim' : ''],
+        ['Fatura mais antiga', antigo ? `${dataBr(antigo.vencimento)} · ${brl(antigo.valorAberto)}` : '—'],
+        ['Situação do serviço', esc(r.contrato.statusInternetTexto), r.contrato.statusInternet === 'A' ? 'bom' : 'ruim'],
+      ])}
+      ${tabelaBoletos(false)}
+    </div>`;
+  }
+
+  // ---------- corpo de cada tipo de tela ----------
+  function corpo(t) {
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia'].includes(t.tipo);
+    if (precisaResumo && !st.resumo) {
+      return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
+    }
+
+    switch (t.tipo) {
+      case 'identificacao': return corpoIdentificacao();
+      case 'resumo': return `${avisosResumo()}<div class="grade">${painelContrato()}</div>`;
+      case 'motivo': return corpoMotivo(t);
+      case 'diagnostico': return `${avisosResumo()}<div class="grade">${painelConsultas()}${opcoesHtml(t, st.tela, st.resumo.diagnostico.sugestao)}</div>`;
+      case 'semConexao': return `<div class="grade">${painelUltimoEvento()}${opcoesHtml(t)}</div>`;
+      case 'quedas': return `<div class="grade">${painelQuedas()}${opcoesHtml(t)}</div>`;
+      case 'financeiro': return `<div class="grade">${painelFinanceiro()}${opcoesHtml(t)}</div>`;
+      case 'financeiroInfo': return `<div class="grade">${painelFinanceiro()}<div>${camposHtml(t)}${opcoesHtml(t)}</div></div>`;
+      case 'segundaVia': return `<div class="grade"><div class="painel"><h3>Selecionar e enviar</h3>${tabelaBoletos(true)}
+          <p class="dica">O Pix e a linha digitável vão para a área de transferência — cole na conversa do Opa.</p></div>${checksHtml(t)}</div>`;
+      case 'finalizacao': return corpoFinalizacao(t);
+      default: {
+        const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
+        const direita = opcoesHtml(t);
+        return `${avisoHtml(t)}<div class="grade">${esquerda ? `<div>${esquerda}</div>` : ''}${direita || ''}</div>`;
+      }
+    }
+  }
+
+  function corpoIdentificacao() {
+    const val = st.identidadeValidada;
+    let html = `<div class="grade"><div class="painel"><h3>Localizar cadastro</h3>
+      <form class="busca" data-acao="buscar">
+        <input type="text" id="busca" placeholder="CPF, CNPJ ou nº do contrato" value="${esc(st.busca)}" autocomplete="off">
+        <button class="primario" type="submit">Buscar</button>
+      </form>
+      ${erroHtml()}`;
+
+    if (st.carregando && !st.cliente) html += carregandoHtml();
+    if (st.clientes && !st.clientes.length) html += '<p class="dica">Nenhum cadastro encontrado. Confira o documento ou tente o número do contrato.</p>';
+    if (st.clientes && st.clientes.length > 1 && !st.cliente) {
+      html += `<div class="opcoes">${st.clientes.map((c, i) => `<button class="opcao" data-acao="cliente" data-i="${i}"><span class="radio"></span><span><b>${esc(mascararNome(c.nome))}</b><small>${esc(mascararDoc(c.documento))}</small></span></button>`).join('')}</div>`;
+    }
+    if (st.cliente) {
+      const c = st.cliente;
+      html += linhas([
+        ['CPF/CNPJ', esc(val ? c.documento : mascararDoc(c.documento))],
+        ['Nome', esc(val ? c.nome : mascararNome(c.nome))],
+        ['Telefone', esc(val ? c.telefone || '—' : '•••••')],
+        ['Endereço', esc(val ? `${c.endereco}${c.bairro ? ' — ' + c.bairro : ''}` : '•••••')],
+      ]);
+      html += `<label class="check destaque"><input type="checkbox" data-acao="validar" ${val ? 'checked' : ''}> Identidade do solicitante validada (nome + documento conferidos com o cliente)</label>`;
+    }
+    html += '</div>';
+
+    if (st.cliente) {
+      html += '<div class="painel"><h3>Selecionar contrato</h3>';
+      if (!val) html += '<p class="dica">Os contratos aparecem depois da validação de identidade.</p>';
+      else if (!st.contratos) html += carregandoHtml();
+      else if (!st.contratos.length) html += '<p class="dica">Nenhum contrato encontrado para este cliente.</p>';
+      else {
+        html += `<div class="opcoes">${st.contratos.map((ct) => `
+          <button class="opcao ${st.contrato?.id === ct.id ? 'sel' : ''}" data-acao="contrato" data-id="${esc(ct.id)}">
+            <span class="radio"></span><span><b>${esc(ct.id)} · ${esc(ct.plano)}</b>
+            <small>${esc(ct.endereco)} · ${esc(ct.statusTexto)} · acesso ${esc(ct.statusInternetTexto.toLowerCase())}</small></span>
+          </button>`).join('')}</div>`;
+      }
+      html += '</div>';
+    }
+    return html + '</div>';
+  }
+
+  function corpoMotivo(t) {
+    return `<div class="grade"><div>
+        <div class="painel"><h3>Relato do cliente <small>obrigatório</small></h3>
+          <textarea data-acao="relato" rows="4" placeholder="Ex.: A internet fica lenta à noite.">${esc(st.relato)}</textarea>
+        </div>
+        <div class="painel"><h3>Produto relacionado</h3><div class="opcoes duas">
+          ${t.produtos.map((p) => `<button class="opcao ${st.produto === p.label ? 'sel' : ''}" data-acao="produto" data-v="${esc(p.label)}"><span class="radio"></span><span><b>${esc(p.label)}</b><small>${esc(p.desc)}</small></span></button>`).join('')}
+        </div></div>
+      </div>${opcoesHtml(t)}</div>`;
+  }
+
+  function textoResumo() {
+    const agora = new Date();
+    const linhasTxt = [
+      `ATENDIMENTO GUIADO JMS — ${agora.toLocaleDateString('pt-BR')} ${agora.toLocaleTimeString('pt-BR').slice(0, 5)}`,
+      `Atendente: ${ler('jms_atendente') || '—'}`,
+    ];
+    if (st.cliente) linhasTxt.push(`Cliente: ${st.cliente.nome} (${st.cliente.documento}) · ID ${st.cliente.id}`);
+    if (st.contrato) linhasTxt.push(`Contrato: ${st.contrato.id} · ${st.contrato.plano}`);
+    const d = st.resumo?.diagnostico;
+    if (d) linhasTxt.push(`Leitura automática: ${d.motivo}${d.alertas.length ? ' · ' + d.alertas.join(' · ') : ''}`);
+    linhasTxt.push('', 'Etapas:');
+    st.registro.filter((p) => p.num !== '46').forEach((p) => {
+      linhasTxt.push(`- [${p.num}] ${p.titulo}${p.escolha ? ' → ' + p.escolha : ''}`);
+      p.campos.forEach((c) => linhasTxt.push(`    ${c}`));
+      p.checks.forEach((c) => linhasTxt.push(`    ✓ ${c}`));
+    });
+    const sel = st.selecao.s46 != null ? FLUXO.s46.opcoes[st.selecao.s46].label : st.resultado;
+    linhasTxt.push('', `Resultado: ${sel || '—'}`);
+    return linhasTxt.join('\n');
+  }
+
+  function corpoFinalizacao(t) {
+    return `<div class="grade"><div class="painel"><h3>Resumo do atendimento <button class="mini" data-acao="copiar-resumo">Copiar resumo</button></h3>
+        <pre class="resumo-txt">${esc(textoResumo())}</pre>
+        <p class="dica">Cole este resumo no atendimento do Opa e no IXC. O registro automático entra na etapa 2.</p>
+      </div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  // ---------- render ----------
+  function render() {
+    if (st.finalizado) {
+      app.innerHTML = `${cabecalho()}<main class="conteudo"><div class="final">
+        <h1>Atendimento finalizado</h1><p>Resultado: <b>${esc(st.resultado)}</b></p>
+        <pre class="resumo-txt">${esc(textoResumo())}</pre>
+        <div class="acoes-final"><button class="mini" data-acao="copiar-resumo">Copiar resumo</button>
+        <button class="primario" data-acao="novo">Novo atendimento</button></div></div></main>`;
+      return;
+    }
+    const t = tela();
+    const [ok, dica] = podeAvancar();
+    const total = Object.keys(FLUXO).filter((k) => k.startsWith('s')).length;
+    app.innerHTML = `
+      ${cabecalho()}
+      ${stepper(t)}
+      <main class="conteudo">
+        <div class="titulo"><h1>${esc(t.titulo)}</h1>
+          <span class="ref">${st.contrato ? `Contrato ${esc(st.contrato.id)}${st.cliente ? ' · ' + esc(primeiroNome(st.cliente.nome)) : ''}` : ''}</span></div>
+        <div class="fala"><span class="aspas">“</span><div><small>FALA SUGERIDA AO CLIENTE</small><p>${esc(falaDe(t))}</p></div>
+          <button class="mini" data-acao="copiar-fala">Copiar</button></div>
+        ${corpo(t)}
+      </main>
+      <footer class="rodape">
+        <button class="secundario" data-acao="voltar" ${st.historico.length ? '' : 'disabled'}>← Voltar</button>
+        <span class="status ${ok ? 'ok' : ''}">● ${esc(dica)}</span>
+        <span class="num">Tela ${esc(t.num)}</span>
+        <button class="primario" data-acao="avancar" ${ok ? '' : 'disabled'}>${esc(t.botao || 'Próximo')} →</button>
+      </footer>`;
+  }
+
+  function cabecalho() {
+    const nome = ler('jms_atendente') || '';
+    return `<header class="topo"><div class="marca"><span class="logo">//</span> JMS TELECOM <span class="sep"></span> Atendimento guiado</div>
+      <div class="topo-dir">
+        <span class="modo ${modo.modo === 'ixc' ? 'real' : 'mock'}">${modo.modo === 'ixc' ? 'IXC · dados reais' : 'Dados simulados'}</span>
+        <label>Atendente <input type="text" data-acao="atendente" value="${esc(nome)}" placeholder="seu nome"></label>
+        <button class="mini claro" data-acao="novo">Novo atendimento</button>
+      </div></header>`;
+  }
+
+  function stepper(t) {
+    return `<nav class="stepper">${ETAPAS.map((e, i) => `<span class="${i < t.etapa ? 'feito' : i === t.etapa ? 'atual' : ''}">${i < t.etapa ? '✓' : i === t.etapa ? '●' : '○'} ${esc(e)}</span>`).join('<i></i>')}
+      <b class="area">${esc(t.area)}</b></nav>`;
+  }
+
+  // ---------- eventos ----------
+  app.addEventListener('click', (ev) => {
+    const el = ev.target.closest('[data-acao]');
+    if (!el) return;
+    const acao = el.dataset.acao;
+    const t = tela();
+    switch (acao) {
+      case 'opcao': st.selecao[st.tela] = Number(el.dataset.i); render(); break;
+      case 'avancar': avancar(); break;
+      case 'voltar': voltar(); break;
+      case 'novo': if (st.finalizado || st.historico.length === 0 || confirm('Iniciar um novo atendimento? O atual será descartado.')) novoAtendimento(); break;
+      case 'cliente': selecionarCliente(Number(el.dataset.i)); break;
+      case 'contrato': st.contrato = st.contratos.find((c) => c.id === el.dataset.id); st.resumo = null; render(); break;
+      case 'produto': st.produto = el.dataset.v; render(); break;
+      case 'atualizar': carregarResumo(true); break;
+      case 'copiar-fala': copiar(falaDe(t), el); break;
+      case 'copiar-resumo': copiar(textoResumo(), el); break;
+      case 'copiar-texto': copiar(el.dataset.texto, el); break;
+      case 'pix': pegarPix(el.dataset.id, el); break;
+      default: break;
+    }
+  });
+
+  app.addEventListener('change', (ev) => {
+    const el = ev.target;
+    const acao = el.dataset.acao;
+    if (acao === 'check') {
+      const arr = st.checks[st.tela] || [];
+      arr[Number(el.dataset.i)] = el.checked;
+      st.checks[st.tela] = arr;
+      render();
+    } else if (acao === 'validar') {
+      st.identidadeValidada = el.checked;
+      if (!el.checked) { st.contrato = null; st.resumo = null; }
+      render();
+    } else if (acao === 'boleto') {
+      st.boletoId = el.dataset.id; render();
+    } else if (acao === 'atendente') {
+      guardar('jms_atendente', el.value.trim()); render();
+    }
+  });
+
+  app.addEventListener('input', (ev) => {
+    const el = ev.target;
+    const acao = el.dataset.acao;
+    if (acao === 'campo') st.campos[el.dataset.id] = el.value;
+    else if (acao === 'relato') {
+      const antes = !!st.relato.trim();
+      st.relato = el.value;
+      if (antes !== !!st.relato.trim()) atualizarRodape();
+    } else if (el.id === 'busca') st.busca = el.value;
+  });
+
+  app.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (ev.target.dataset.acao === 'buscar') buscarCliente();
+  });
+
+  // Atualiza só o rodapé (evita perder o foco do campo de texto)
+  function atualizarRodape() {
+    const [ok, dica] = podeAvancar();
+    const b = app.querySelector('[data-acao="avancar"]');
+    const s = app.querySelector('.rodape .status');
+    if (b) b.disabled = !ok;
+    if (s) { s.textContent = '● ' + dica; s.classList.toggle('ok', ok); }
+  }
+
+  // ---------- início ----------
+  api('/api/status').then((m) => { modo = m; render(); }).catch(() => render());
+  render();
+})();

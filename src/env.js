@@ -1,0 +1,66 @@
+// Carrega o arquivo .env sem dependências externas.
+const fs = require('fs');
+const path = require('path');
+
+const ARQUIVO_ENV = path.join(__dirname, '..', '.env');
+const infoEnv = { arquivo: ARQUIVO_ENV, encontrado: false, chavesLidas: [], aviso: null };
+
+function carregarEnv(arquivo = ARQUIVO_ENV) {
+  if (!fs.existsSync(arquivo)) {
+    infoEnv.aviso = 'Arquivo .env não encontrado — usando modo simulado';
+    return;
+  }
+  infoEnv.encontrado = true;
+  const bruto = fs.readFileSync(arquivo);
+  // Bloco de Notas pode salvar em UTF-16 ("Unicode"): detecta e converte
+  let texto;
+  if (bruto[0] === 0xff && bruto[1] === 0xfe) texto = bruto.slice(2).toString('utf16le');
+  else if (bruto[0] === 0xfe && bruto[1] === 0xff) { infoEnv.aviso = '.env salvo em UTF-16 BE — salve como UTF-8'; return; }
+  else texto = bruto.toString('utf8');
+  texto = texto.replace(/^\uFEFF/, ''); // remove BOM do UTF-8
+  const linhas = texto.split(/\r?\n/);
+  for (const linha of linhas) {
+    const l = linha.trim();
+    if (!l || l.startsWith('#')) continue;
+    const i = l.indexOf('=');
+    if (i === -1) continue;
+    const chave = l.slice(0, i).trim();
+    let valor = l.slice(i + 1).trim();
+    if ((valor.startsWith('"') && valor.endsWith('"')) || (valor.startsWith("'") && valor.endsWith("'"))) {
+      valor = valor.slice(1, -1);
+    }
+    // O .env tem prioridade sobre variáveis do Windows com o mesmo nome
+    process.env[chave] = valor;
+    infoEnv.chavesLidas.push(chave);
+  }
+}
+
+carregarEnv();
+
+const config = {
+  modo: (process.env.MODO || 'mock').toLowerCase(),
+  porta: Number(process.env.PORTA || 3000),
+  // Aceita IXC_URL ou IXC_BASE_URL (mesmo nome do projeto mcp-isp), com ou sem /webservice/v1
+  ixcUrl: (process.env.IXC_URL || process.env.IXC_BASE_URL || '').replace(/\/+$/, '').replace(/\/webservice\/v1$/i, ''),
+  ixcUsuarioId: process.env.IXC_USUARIO_ID || '',
+  ixcToken: process.env.IXC_TOKEN || '',
+  ixcIgnorarSsl: (process.env.IXC_IGNORAR_SSL || 'false').toLowerCase() === 'true',
+  debugApi: (process.env.DEBUG_API || 'false').toLowerCase() === 'true',
+  // Limites de potência óptica (dBm) usados no diagnóstico automático
+  // Padrão JMS (mesmo do mcp-isp): RX entre -17 e -25 dBm
+  rxMinimoOk: Number(process.env.RX_MINIMO_OK || -25),
+  rxMaximoOk: Number(process.env.RX_MAXIMO_OK || -17),
+  rxCritico: Number(process.env.RX_CRITICO || -28),
+  rxMaximo: Number(process.env.RX_MAXIMO || -8),
+  // O IXC da JMS coleta o sinal uma vez por dia (madrugada): 48 h cobre o dia inteiro
+  leituraFibraMaxHoras: Number(process.env.IXC_FIBER_MAX_AGE_HOURS || 48),
+  // TX = sinal da ONU recebido na OLT; a partir deste valor é crítico (padrão do mcp-isp)
+  txCritico: Number(process.env.TX_CRITICO || -29),
+  alertaDesconexoes30d: Number(process.env.ALERTA_DESCONEXOES_30D || 20),
+};
+
+config.ixcConfigurado = Boolean(config.ixcUrl && config.ixcToken);
+config.usarIxc = config.modo === 'ixc';
+config.infoEnv = infoEnv;
+
+module.exports = config;

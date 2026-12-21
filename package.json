@@ -1,0 +1,13 @@
+{
+  "name": "atendimento-guiado-jms",
+  "version": "0.1.0",
+  "description": "Painel de atendimento guiado da JMS Telecom integrado ao IXC Provedor",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

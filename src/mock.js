@@ -1,0 +1,128 @@
+// Dados simulados no mesmo formato (nomes de campos) que o IXC devolve.
+// Usados quando MODO=mock no .env.
+
+const hoje = new Date();
+const dia = (n) => {
+  const d = new Date(hoje);
+  d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const dataHora = (n, h = '20:15:00') => `${dia(n)} ${h}`;
+
+const clientes = [
+  {
+    id: '1501', razao: 'Mariana Souza', fantasia: '', cnpj_cpf: '123.456.789-00', tipo_pessoa: 'F',
+    fone: '(11) 3333-4444', telefone_celular: '(11) 98888-7777', whatsapp: '(11) 98888-7777',
+    email: 'mariana@example.com', endereco: 'Rua das Flores', numero: '120', complemento: '',
+    bairro: 'Centro', cep: '06010-000', cidade: 'Osasco/SP', ativo: 'S',
+  },
+  {
+    id: '1502', razao: 'Carlos Pereira', fantasia: '', cnpj_cpf: '987.654.321-00', tipo_pessoa: 'F',
+    fone: '', telefone_celular: '(11) 97777-1111', whatsapp: '(11) 97777-1111',
+    email: 'carlos@example.com', endereco: 'Av. Brasil', numero: '900', complemento: 'Ap 12',
+    bairro: 'Km 18', cep: '06190-000', cidade: 'Osasco/SP', ativo: 'S',
+  },
+];
+
+const contratos = [
+  { id: '1234', id_cliente: '1501', contrato: 'Internet 600 Mega', status: 'A', status_internet: 'A', data_ativacao: '2025-06-10', endereco: 'Rua das Flores', numero: '120', bairro: 'Centro' },
+  { id: '1235', id_cliente: '1501', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'A', data_ativacao: '2026-02-01', endereco: 'Rua das Acácias', numero: '85', bairro: 'Jardim' },
+  { id: '2001', id_cliente: '1502', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'FA', data_ativacao: '2024-11-20', endereco: 'Av. Brasil', numero: '900', bairro: 'Km 18' },
+];
+
+const logins = [
+  { id: '3001', id_cliente: '1501', id_contrato: '1234', login: 'mariana.souza', online: 'S', ip: '100.64.10.21', mac: 'AA:BB:CC:00:11:22', ativo: 'S', ultima_conexao_inicial: dataHora(-2, '08:01:10') },
+  { id: '3002', id_cliente: '1501', id_contrato: '1235', login: 'mariana.acacias', online: 'N', ip: '', mac: 'AA:BB:CC:00:11:33', ativo: 'S', ultima_conexao_final: dataHora(0, '07:42:00') },
+  { id: '3003', id_cliente: '1502', id_contrato: '2001', login: 'carlos.pereira', online: 'S', ip: '100.64.10.40', mac: 'AA:BB:CC:00:22:44', ativo: 'S', ultima_conexao_inicial: dataHora(-1, '10:00:00') },
+];
+
+const fibra = [
+  { id: '4001', id_login: '3001', sinal_rx: '-19.39', sinal_tx: '-21.37', causa_ultima_queda: '-', mac: 'ZTEG00112233', data_sinal: dataHora(0, '09:00:00') },
+  { id: '4002', id_login: '3002', sinal_rx: '0', sinal_tx: '0', mac: 'ZTEG00112244', data_sinal: dataHora(-1, '07:40:00'), causa_ultima_queda: 'LOSi' },
+  { id: '4003', id_login: '3003', sinal_rx: '-28.60', sinal_tx: '-30.10', mac: 'ZTEG00112255', data_sinal: dataHora(0, '09:00:00') },
+];
+
+function sessoes(username, quantidade, causa) {
+  return Array.from({ length: quantidade }, (_, i) => ({
+    radacctid: `${username}-${i}`,
+    username,
+    acctstarttime: dataHora(-i - 1, '19:30:00'),
+    acctstoptime: dataHora(-i - 1, '21:05:00'),
+    acctterminatecause: i % 3 === 0 ? 'User-Request' : causa,
+  }));
+}
+
+const radacct = [
+  ...sessoes('mariana.souza', 8, 'Lost-Carrier'),
+  ...sessoes('mariana.acacias', 38, 'Lost-Carrier'),
+  ...sessoes('carlos.pereira', 3, 'User-Request'),
+];
+
+const areceber = [
+  { id: '9001', id_contrato: '1234', id_cliente: '1501', data_vencimento: dia(-60), valor: '119.90', valor_aberto: '0.00', status: 'R', linha_digitavel: '', pagamento_data: dia(-58) },
+  { id: '9002', id_contrato: '1234', id_cliente: '1501', data_vencimento: dia(-30), valor: '119.90', valor_aberto: '0.00', status: 'R', linha_digitavel: '' },
+  { id: '9003', id_contrato: '1234', id_cliente: '1501', data_vencimento: dia(8), valor: '119.90', valor_aberto: '119.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 1 00000000011990' },
+  { id: '9101', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-35), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 2 00000000009990' },
+  { id: '9102', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-5), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 3 00000000009990' },
+];
+
+const os = [
+  { id: '7001', id_cliente: '1501', id_login: '3002', id_assunto: '12', status: 'AG', mensagem: 'Sem conexão — verificar fibra', data_abertura: dataHora(0, '08:10:00'), data_agenda: dataHora(1, '09:00:00') },
+  { id: '7002', id_cliente: '1501', id_login: '3001', id_assunto: '20', status: 'A', mensagem: 'Cliente pediu ponto adicional de Wi-Fi', data_abertura: dataHora(-9, '14:00:00'), data_agenda: '0000-00-00 00:00:00' },
+];
+
+const assuntos = [{ id: '12', assunto: 'Reparo - sem conexão' }, { id: '20', assunto: 'Visita técnica - Wi-Fi' }];
+
+const tabelas = {
+  su_oss_assunto: assuntos,
+  cliente: clientes,
+  cliente_contrato: contratos,
+  radusuarios: logins,
+  radpop_radio_cliente_fibra: fibra,
+  radacct,
+  fn_areceber: areceber,
+  su_oss_chamado: os,
+};
+
+function comparar(valor, oper, alvo) {
+  const v = String(valor ?? '');
+  const a = String(alvo ?? '');
+  switch (oper) {
+    case '=': return v === a;
+    case '!=': return v !== a;
+    case '>=': return v >= a;
+    case '<=': return v <= a;
+    case '>': return v > a;
+    case '<': return v < a;
+    case 'L': return v.toLowerCase().includes(a.toLowerCase());
+    default: return v === a;
+  }
+}
+
+async function listar(tabela, { qtype, query, oper = '=', grid = [], rp = 100 } = {}) {
+  const base = tabelas[tabela] || [];
+  const campo = (qtype || `${tabela}.id`).split('.').pop();
+  let res = base.filter((r) => comparar(r[campo], oper, query));
+  for (const g of grid) {
+    const c = g.TB.split('.').pop();
+    res = res.filter((r) => comparar(r[c], g.OP, g.P));
+  }
+  return { total: res.length, registros: res.slice(0, Number(rp)) };
+}
+
+async function getPix(idAreceber) {
+  const b = areceber.find((x) => x.id === String(idAreceber));
+  if (!b) throw new Error('Boleto não encontrado (mock)');
+  return {
+    type: 'success',
+    pix: { qrCode: { qrcode: `00020101021226MOCKPIXJMS${b.id}5204000053039865406${b.valor_aberto}5802BR5915JMS TELECOM6006OSASCO62070503***6304ABCD` } },
+  };
+}
+
+async function getBoletoBase64() {
+  // PDF mínimo de exemplo
+  const pdf = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 120]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj 4 0 obj<</Length 58>>stream\nBT /F1 14 Tf 20 60 Td (Boleto de exemplo - modo mock) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF';
+  return Buffer.from(pdf).toString('base64');
+}
+
+module.exports = { listar, getPix, getBoletoBase64 };

@@ -1,0 +1,154 @@
+// Atendimento Guiado JMS — servidor local (Node.js 18+, sem dependências).
+// Uso: node server.js   →   http://localhost:3000
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const config = require('./src/env');
+const servicos = require('./src/servicos');
+
+const PUBLICO = path.join(__dirname, 'public');
+const INICIO = new Date().toLocaleString('pt-BR');
+const TIPOS = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+};
+
+// Tabelas que o modo de depuração pode listar (somente leitura)
+const TABELAS_DEBUG = ['cliente', 'cliente_contrato', 'radusuarios', 'radpop_radio_cliente_fibra', 'radacct', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto'];
+
+function json(res, status, dados) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(dados));
+}
+
+function log(...a) {
+  console.log(new Date().toLocaleTimeString('pt-BR'), ...a);
+}
+
+const rotas = [
+  ['GET', /^\/api\/status$/, async () => ({
+    modo: config.usarIxc ? 'ixc' : 'mock',
+    ixcConfigurado: config.ixcConfigurado,
+    ixcUrl: config.usarIxc ? config.ixcUrl : null,
+    debug: config.debugApi,
+    pid: process.pid,
+    iniciadoEm: INICIO,
+    env: {
+      arquivo: config.infoEnv.arquivo,
+      encontrado: config.infoEnv.encontrado,
+      modoLido: config.modo,
+      chavesLidas: config.infoEnv.chavesLidas,
+      ixcUrlPreenchido: Boolean(config.ixcUrl),
+      ixcTokenPreenchido: Boolean(config.ixcToken),
+      aviso: config.infoEnv.aviso,
+    },
+  })],
+
+  ['GET', /^\/api\/teste-conexao$/, async () => {
+    const inicio = Date.now();
+    const r = await servicos.fonte.listar('cliente', { qtype: 'cliente.id', query: '1', oper: '>=', rp: 1 });
+    return { ok: true, modo: config.usarIxc ? 'ixc' : 'mock', totalClientes: r.total, tempoMs: Date.now() - inicio };
+  }],
+
+  ['GET', /^\/api\/clientes$/, async (q) => {
+    const termo = q.get('busca') || '';
+    if (termo.replace(/\D/g, '').length < 3) throw Object.assign(new Error('Informe CPF/CNPJ ou número do contrato'), { status: 400 });
+    return { clientes: await servicos.buscarClientes(termo) };
+  }],
+
+  ['GET', /^\/api\/clientes\/(\d+)\/contratos$/, async (q, m) => ({ contratos: await servicos.contratosDoCliente(m[1]) })],
+
+  ['GET', /^\/api\/contratos\/(\d+)\/resumo$/, async (q, m) => servicos.resumoDoContrato(m[1])],
+
+  ['GET', /^\/api\/contratos\/(\d+)\/financeiro$/, async (q, m) => servicos.financeiroDoContrato(m[1], q.get('cliente'))],
+
+  ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m) => servicos.pixDoBoleto(m[1])],
+
+  ['GET', /^\/api\/debug\/([a-z_]+)$/, async (q, m) => {
+    if (!config.debugApi) throw Object.assign(new Error('Modo de depuração desligado (DEBUG_API=false)'), { status: 403 });
+    const tabela = m[1];
+    if (!TABELAS_DEBUG.includes(tabela)) throw Object.assign(new Error('Tabela não permitida'), { status: 400 });
+    const campo = q.get('campo') || 'id';
+    return servicos.fonte.listar(tabela, {
+      qtype: `${tabela}.${campo}`, query: q.get('valor') || '', oper: q.get('oper') || '=', rp: Math.min(Number(q.get('rp') || 5), 50),
+    });
+  }],
+];
+
+async function tratarApi(req, res, url) {
+  // Boleto em PDF (resposta binária)
+  const mPdf = url.pathname.match(/^\/api\/boletos\/(\d+)\/pdf$/);
+  if (req.method === 'GET' && mPdf) {
+    try {
+      const pdf = await servicos.pdfDoBoleto(mPdf[1]);
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="boleto-${mPdf[1]}.pdf"` });
+      return res.end(pdf);
+    } catch (e) {
+      log('ERRO', url.pathname, e.message);
+      return json(res, 502, { erro: e.message });
+    }
+  }
+
+  for (const [metodo, padrao, fn] of rotas) {
+    const m = url.pathname.match(padrao);
+    if (m && req.method === metodo) {
+      try {
+        const dados = await fn(url.searchParams, m);
+        return json(res, 200, dados);
+      } catch (e) {
+        log('ERRO', url.pathname, e.message);
+        return json(res, e.status || 502, { erro: e.message });
+      }
+    }
+  }
+  json(res, 404, { erro: 'Rota não encontrada' });
+}
+
+function servirArquivo(res, url) {
+  let caminho = decodeURIComponent(url.pathname);
+  if (caminho === '/') caminho = '/index.html';
+  const arquivo = path.normalize(path.join(PUBLICO, caminho));
+  if (!arquivo.startsWith(PUBLICO)) { res.writeHead(403); return res.end(); }
+  fs.readFile(arquivo, (err, dados) => {
+    if (err) { res.writeHead(404); return res.end('Não encontrado'); }
+    res.writeHead(200, { 'Content-Type': TIPOS[path.extname(arquivo)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    res.end(dados);
+  });
+}
+
+const servidor = http.createServer((req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (url.pathname.startsWith('/api/')) {
+    log(req.method, url.pathname + (url.search || ''));
+    return tratarApi(req, res, url);
+  }
+  servirArquivo(res, url);
+});
+
+servidor.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') {
+    console.log('');
+    console.log(`  ERRO: a porta ${config.porta} já está em uso — provavelmente o painel já está aberto em outra janela.`);
+    console.log('  Feche as outras janelas pretas do painel (ou finalize "node.exe" no Gerenciador de Tarefas)');
+    console.log('  e rode o iniciar.bat de novo. Enquanto isso, quem responde é a instância ANTIGA.');
+    console.log('');
+  } else {
+    console.log('  ERRO ao iniciar o servidor:', e.message);
+  }
+  process.exit(1);
+});
+
+// Escuta só na própria máquina: ninguém da rede acessa o painel nem o token.
+servidor.listen(config.porta, '127.0.0.1', () => {
+  console.log('');
+  console.log('  Atendimento Guiado JMS');
+  console.log(`  Painel:  http://localhost:${config.porta}`);
+  console.log(`  Modo:    ${config.usarIxc ? 'IXC (dados reais) — ' + config.ixcUrl : 'MOCK (dados simulados)'}`);
+  console.log(`  .env:    ${config.infoEnv.encontrado ? config.infoEnv.arquivo : 'NÃO ENCONTRADO'} · MODO lido = "${config.modo}"`);
+  if (config.infoEnv.aviso) console.log(`  ATENÇÃO: ${config.infoEnv.aviso}`);
+  if (config.usarIxc && !config.ixcConfigurado) {
+    console.log('  ATENÇÃO: MODO=ixc mas IXC_URL/IXC_TOKEN não estão preenchidos no .env');
+  }
+  if (config.ixcIgnorarSsl) console.log('  ATENÇÃO: verificação de certificado SSL do IXC desligada (IXC_IGNORAR_SSL=true)');
+  console.log('');
+});
