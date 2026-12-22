@@ -164,3 +164,9 @@ textarea { resize: vertical; }
 .situacao.vaga { background: #e3f4da; color: #22600d; }
 .situacao.ocupada { background: #fdecea; color: #8a1f12; }
 .situacao.propria { background: var(--azul-fala); color: #174f7c; }
+.popup { border: 0; border-radius: 12px; padding: 0; width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 48px); color: var(--texto); box-shadow: 0 20px 60px rgba(19, 43, 71, .35); }
+.popup::backdrop { background: rgba(19, 43, 71, .55); }
+.popup > * { margin-left: 20px; margin-right: 20px; }
+.popup > :last-child { margin-bottom: 20px; }
+.popup-topo { position: sticky; top: 0; margin: 0; padding: 14px 20px; background: #fff; border-bottom: 1px solid var(--borda); display: flex; align-items: center; justify-content: space-between; z-index: 1; }
+.popup-topo h3 { margin: 0; }

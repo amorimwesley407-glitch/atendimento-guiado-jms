@@ -726,7 +726,7 @@
     const linha = (n, x) => {
       const bloqueada = portaDeOutro(n);
       const selo = !x ? '<span class="situacao vaga">✓ Disponível</span>' : bloqueada ? '<span class="situacao ocupada">✕ Indisponível</span>' : '<span class="situacao propria">Deste login</span>';
-      return `<tr class="${a.porta === n ? 'sel' : ''}"><td><b>${n}</b></td><td>${selo}</td><td>${esc(x?.idContrato || '')}</td><td>${esc(x?.statusContrato || '')}</td>
+      return `<tr class="${a.porta === n && !bloqueada ? 'sel' : ''}"><td><b>${n}</b></td><td>${selo}</td><td>${esc(x?.idContrato || '')}</td><td>${esc(x?.statusContrato || '')}</td>
         <td>${esc(x?.idLogin || '')}</td><td>${esc(x?.login || '')}</td><td>${esc(x ? x.onu || 'sem ONU' : '')}</td>
         <td>${bloqueada ? '' : `<button class="mini ${a.porta === n ? 'ok' : ''}" data-acao="aut-porta" data-p="${n}">${a.porta === n ? 'Selecionada ✓' : 'Selecionar'}</button>`}</td></tr>`;
     };
@@ -739,8 +739,8 @@
   // Botão "Listar portas": se a caixa foi digitada mas não buscada, busca antes
   function listarPortas() {
     const { aut } = st;
-    if (aut.caixa) { aut.verPortas = !aut.verPortas; return render(); }
     aut.verPortas = true;
+    if (aut.caixa) return render();
     if (aut.textoCaixa.trim()) return digitarCaixa(aut.textoCaixa.trim());
     render();
     app.querySelector('[data-acao="aut-texto"][data-id="caixa"]').focus();
@@ -784,9 +784,13 @@
       const cx = a.caixa;
       let porta = '';
       if (a.verPortas && !cx) porta = a.achadas ? '' : '<p class="dica">Digite a caixa acima para listar as portas.</p>';
-      else if (cx && !a.ocupadas) porta = '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>';
-      else if (cx && a.ocupadas.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
-      else if (cx && a.verPortas) porta = tabelaPortas();
+      else if (cx && !a.verPortas && a.ocupadas?.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
+      if (cx && a.verPortas) {
+        porta = `<dialog class="popup" aria-label="Portas da caixa"><div class="popup-topo"><h3>Portas da caixa</h3>
+          <button class="mini" type="button" data-acao="aut-fechar-portas">Fechar ✕</button></div>
+          ${!a.ocupadas ? '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>'
+    : a.ocupadas.erro ? `<div class="erro">${esc(a.ocupadas.erro)}</div>` : tabelaPortas()}</dialog>`;
+      }
       let achadas = '';
       if (a.achadas === 'buscando') achadas = '<p class="carregando"><span class="spin"></span> Procurando a caixa…</p>';
       else if (a.achadas?.erro) achadas = `<div class="erro">${esc(a.achadas.erro)}</div>`;
@@ -818,7 +822,7 @@
         ${alertas.length ? `<div class="aviso sob">${alertas.map(esc).join('<br>')}</div>` : ''}
         <div class="campo"><span>Porta da caixa</span><div class="busca">
           <input type="text" inputmode="numeric" maxlength="3" data-acao="aut-campo" data-id="porta" value="${esc(a.porta)}" placeholder="Número da porta" aria-label="Porta da caixa">
-          <button class="secundario" type="button" data-acao="aut-listar">${a.verPortas && cx ? 'Ocultar lista' : 'Listar portas'}</button></div></div>
+          <button class="secundario" type="button" data-acao="aut-listar">Listar portas</button></div></div>
         ${a.porta && portaDeOutro(a.porta) ? `<div class="erro">A porta ${esc(a.porta)} já está ocupada. Escolha outra.</div>` : ''}
         ${porta}</div>`;
     }
@@ -897,6 +901,7 @@
     salvarRascunho();
     if (st.tarefa !== 'atendimento') {
       app.innerHTML = cabecalho() + (st.tarefa ? telaTarefa() : telaMenu());
+      app.querySelector('dialog')?.showModal();
       return;
     }
     if (st.finalizado) {
@@ -969,7 +974,8 @@
       case 'aut-login': buscarLogin(st.aut.textoLogin, el.dataset.id); break;
       case 'aut-caixa': escolherCaixa(st.aut.achadas.find((c) => c.id === el.dataset.id)); break;
       case 'aut-listar': listarPortas(); break;
-      case 'aut-porta': Object.assign(st.aut, { porta: el.dataset.p, conferir: false }); render(); break;
+      case 'aut-porta': Object.assign(st.aut, { porta: el.dataset.p, verPortas: false, conferir: false }); render(); break;
+      case 'aut-fechar-portas': st.aut.verPortas = false; render(); break;
       case 'conferir-autorizacao': st.aut.conferir = true; render(); break;
       case 'copiar-autorizacao': copiar(linhasAutorizacao().map(([k, v]) => `${k}: ${v}`).join('\n'), el); break;
       case 'recarregar-lista': carregarLista(); break;
@@ -1030,6 +1036,15 @@
     } else if (el.id === 'busca') st.busca = el.value;
     salvarRascunho();
   });
+
+  // Popup de portas: Esc ou clique fora também fecham
+  function fecharPortas() {
+    if (!st.aut?.verPortas) return;
+    st.aut.verPortas = false;
+    render();
+  }
+  app.addEventListener('cancel', (ev) => { ev.preventDefault(); fecharPortas(); }, true);
+  app.addEventListener('mousedown', (ev) => { if (ev.target.matches('dialog')) fecharPortas(); });
 
   app.addEventListener('submit', (ev) => {
     ev.preventDefault();
