@@ -51,6 +51,15 @@ const fibra = [
 // O login 3001 já tem ONU instalada (caso de troca de equipamento)
 Object.assign(fibra[0], { id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '139', porta_ftth: '7' });
 
+// Donos das portas vizinhas, para a lista de portas da caixa
+[['4101', 'estela.assis', 'A'], ['4102', 'fly.anhanguera', 'A'], ['4103', 'rua.acacias', 'A'], ['4104', 'opus.medical', 'P']].forEach(([id, login, status]) => {
+  logins.push({ id: `9${id}`, id_cliente: '1502', id_contrato: `8${id}`, login, online: 'S', ativo: 'S' });
+  contratos.push({ id: `8${id}`, id_cliente: '0', contrato: 'Internet 400 Mega', status, status_internet: 'A' });
+  fibra.find((f) => f.id === id).nome = login;
+});
+// Login com porta reservada na caixa, ainda sem ONU
+logins.push({ id: '94199', id_cliente: '1502', id_contrato: '84101', login: 'reserva.sem.onu', online: 'N', ativo: 'S', id_caixa_ftth: '138', ftth_porta: '6' });
+
 const projetos = [{ id: '3', nome: 'Osasco Centro' }, { id: '5', nome: 'Osasco Norte' }];
 const perfis = [
   { id: '21', nome: 'Huawei - Router PPPoE', fabricante_modelo: 'HUAWEI', comando: 'nao-precisa-sair' },

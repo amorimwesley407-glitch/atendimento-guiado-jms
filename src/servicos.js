@@ -515,13 +515,33 @@ async function buscarCaixas(termo) {
   return { caixas: [...new Map(achadas.map((c) => [c.id, c])).values()] };
 }
 
+// Quem ocupa cada porta da caixa: pelas ONUs cadastradas e pelos logins com porta reservada
 async function portasOcupadas(idCaixa) {
-  const r = await fonte.listar('radpop_radio_cliente_fibra', {
-    qtype: 'radpop_radio_cliente_fibra.id_caixa_ftth', query: idCaixa, oper: '=', rp: 256,
-  });
-  return {
-    ocupadas: r.registros.filter((x) => idOuNull(x.porta_ftth)).map((x) => ({ porta: String(x.porta_ftth), idLogin: idOuNull(x.id_login) })),
-  };
+  const [onus, reservas] = await Promise.all([
+    fonte.listar('radpop_radio_cliente_fibra', { qtype: 'radpop_radio_cliente_fibra.id_caixa_ftth', query: idCaixa, oper: '=', rp: 256 }),
+    // Nem toda versão do IXC tem a caixa no login: se falhar, vale só o cadastro das ONUs
+    fonte.listar('radusuarios', { qtype: 'radusuarios.id_caixa_ftth', query: idCaixa, oper: '=', rp: 256 }).catch(() => ({ registros: [] })),
+  ]);
+  const ocupadas = onus.registros.filter((x) => idOuNull(x.porta_ftth)).map((x) => ({
+    porta: String(x.porta_ftth), idLogin: idOuNull(x.id_login), idContrato: idOuNull(x.id_contrato), onu: x.nome || x.mac || `cadastro #${x.id}`,
+  }));
+  for (const l of reservas.registros) {
+    if (String(l.id_caixa_ftth) !== String(idCaixa) || !idOuNull(l.ftth_porta)) continue;
+    if (ocupadas.some((x) => x.idLogin === String(l.id))) continue;
+    ocupadas.push({ porta: String(l.ftth_porta), idLogin: String(l.id), idContrato: idOuNull(l.id_contrato), login: l.login, onu: null });
+  }
+  // Nome do login e situação do contrato; se uma consulta falhar, a porta continua ocupada
+  const um = async (tabela, id) => (id ? (await fonte.listar(tabela, { query: id, oper: '=', rp: 1 }).catch(() => ({ registros: [] }))).registros[0] : null);
+  await Promise.all(ocupadas.map(async (x) => {
+    if (!x.login) {
+      const l = await um('radusuarios', x.idLogin);
+      x.login = l?.login || null;
+      x.idContrato = x.idContrato || idOuNull(l?.id_contrato);
+    }
+    const c = await um('cliente_contrato', x.idContrato);
+    x.statusContrato = c ? STATUS_CONTRATO[c.status] || c.status : null;
+  }));
+  return { ocupadas };
 }
 
 // Busca pelo login PPPoE. Igual ao digitado: já devolve cliente, contrato e ONU atual.

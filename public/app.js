@@ -639,7 +639,7 @@
   // ---------- formulário de autorização (só leitura: ainda não grava) ----------
   async function abrirAutorizacao(id) {
     const onu = st.lista.dados.onus.find((o) => String(o.id) === id);
-    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, projetoManual: '', textoLogin: '', login: null, logins: null, conferir: false };
+    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, projetoManual: '', textoLogin: '', login: null, logins: null, conferir: false };
     st.aut = aut;
     render();
     window.scrollTo(0, 0);
@@ -714,8 +714,37 @@
     render();
   }
 
-  const ocupante = (n) => (Array.isArray(st.aut.ocupadas) && st.aut.ocupadas.find((x) => Number(x.porta) === Number(n))) || null;
-  const portaDeOutro = (n) => { const x = ocupante(n); return !!x && !(st.aut.login && x.idLogin === st.aut.login.id); };
+  const ocupantes = (n) => (Array.isArray(st.aut.ocupadas) ? st.aut.ocupadas.filter((x) => Number(x.porta) === Number(n)) : []);
+  const portaDeOutro = (n) => ocupantes(n).some((x) => !(st.aut.login && x.idLogin === st.aut.login.id));
+
+  function tabelaPortas() {
+    const a = st.aut; const cx = a.caixa;
+    // Mostra também portas ocupadas acima da capacidade cadastrada
+    const total = Math.max(cx.capacidade || 16, ...a.ocupadas.map((x) => Number(x.porta) || 0));
+    const portas = Array.from({ length: total }, (_, i) => String(i + 1));
+    const vagas = portas.filter((n) => !ocupantes(n).length).length;
+    const linha = (n, x) => {
+      const bloqueada = portaDeOutro(n);
+      const selo = !x ? '<span class="situacao vaga">✓ Disponível</span>' : bloqueada ? '<span class="situacao ocupada">✕ Indisponível</span>' : '<span class="situacao propria">Deste login</span>';
+      return `<tr class="${a.porta === n ? 'sel' : ''}"><td><b>${n}</b></td><td>${selo}</td><td>${esc(x?.idContrato || '')}</td><td>${esc(x?.statusContrato || '')}</td>
+        <td>${esc(x?.idLogin || '')}</td><td>${esc(x?.login || '')}</td><td>${esc(x ? x.onu || 'sem ONU' : '')}</td>
+        <td>${bloqueada ? '' : `<button class="mini ${a.porta === n ? 'ok' : ''}" data-acao="aut-porta" data-p="${n}">${a.porta === n ? 'Selecionada ✓' : 'Selecionar'}</button>`}</td></tr>`;
+    };
+    return `<p class="vagas"><b>${vagas} de ${total}</b> portas vagas em ${esc(cx.nome)}</p>
+      <div class="rolagem"><table class="tabela portas"><thead><tr><th>Porta</th><th>Status</th><th>ID contrato</th><th>Status contrato</th><th>ID login</th><th>Login</th><th>ONU</th><th></th></tr></thead><tbody>
+      ${portas.map((n) => (ocupantes(n).length ? ocupantes(n).map((x) => linha(n, x)).join('') : linha(n, null))).join('')}</tbody></table></div>
+      ${cx.capacidade ? '' : '<p class="dica">O IXC não informa a capacidade desta caixa; mostrando 16. Confira quantas portas ela tem.</p>'}`;
+  }
+
+  // Botão "Listar portas": se a caixa foi digitada mas não buscada, busca antes
+  function listarPortas() {
+    const { aut } = st;
+    if (aut.caixa) { aut.verPortas = !aut.verPortas; return render(); }
+    aut.verPortas = true;
+    if (aut.textoCaixa.trim()) return digitarCaixa(aut.textoCaixa.trim());
+    render();
+    app.querySelector('[data-acao="aut-texto"][data-id="caixa"]').focus();
+  }
 
   function faltaNaAutorizacao() {
     const a = st.aut;
@@ -753,18 +782,11 @@
       const baseVlan = v ? `Sugerida: VLAN ${v.valor}, usada por ${v.qtd} de ${o.vizinhas} ONUs desta PON.${o.vlans.length > 1 ? ` Também em uso: ${o.vlans.slice(1, 5).map((x) => `${x.valor} (${x.qtd})`).join(', ')}.` : ''}`
         : 'Sem sugestão: nenhuma ONU desta PON tem VLAN gravada no IXC. Preencha à mão.';
       const cx = a.caixa;
-      let porta = '<p class="dica">Busque a caixa acima para ver quais portas estão livres.</p>';
-      if (cx && !a.ocupadas) porta = '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>';
+      let porta = '';
+      if (a.verPortas && !cx) porta = a.achadas ? '' : '<p class="dica">Digite a caixa acima para listar as portas.</p>';
+      else if (cx && !a.ocupadas) porta = '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>';
       else if (cx && a.ocupadas.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
-      else if (cx) {
-        // Mostra também portas ocupadas acima da capacidade cadastrada
-        const total = Math.max(cx.capacidade || 16, ...a.ocupadas.map((x) => Number(x.porta) || 0));
-        porta = `<div class="portas">${Array.from({ length: total }, (_, i) => String(i + 1)).map((n) => {
-          const ocupada = portaDeOutro(n);
-          const doLogin = !ocupada && ocupante(n);
-          return `<button class="porta ${a.porta === n ? 'sel' : ''}" data-acao="aut-porta" data-p="${n}" ${ocupada ? 'disabled' : ''}><b>${n}</b><small>${ocupada ? 'ocupada' : doLogin ? 'deste login' : 'livre'}</small></button>`;
-        }).join('')}</div>${cx.capacidade ? '' : '<p class="dica">O IXC não informa a capacidade desta caixa. Confira quantas portas ela tem.</p>'}`;
-      }
+      else if (cx && a.verPortas) porta = tabelaPortas();
       let achadas = '';
       if (a.achadas === 'buscando') achadas = '<p class="carregando"><span class="spin"></span> Procurando a caixa…</p>';
       else if (a.achadas?.erro) achadas = `<div class="erro">${esc(a.achadas.erro)}</div>`;
@@ -794,7 +816,9 @@
           <button class="secundario" type="submit">Buscar</button></form></div>
         ${cx ? `<p class="dica sob">Caixa encontrada: código ${esc(cx.id)}.</p>` : achadas}
         ${alertas.length ? `<div class="aviso sob">${alertas.map(esc).join('<br>')}</div>` : ''}
-        <label class="campo"><span>Porta da caixa</span><input type="text" inputmode="numeric" maxlength="3" data-acao="aut-campo" data-id="porta" value="${esc(a.porta)}" placeholder="Número da porta"></label>
+        <div class="campo"><span>Porta da caixa</span><div class="busca">
+          <input type="text" inputmode="numeric" maxlength="3" data-acao="aut-campo" data-id="porta" value="${esc(a.porta)}" placeholder="Número da porta" aria-label="Porta da caixa">
+          <button class="secundario" type="button" data-acao="aut-listar">${a.verPortas && cx ? 'Ocultar lista' : 'Listar portas'}</button></div></div>
         ${a.porta && portaDeOutro(a.porta) ? `<div class="erro">A porta ${esc(a.porta)} já está ocupada. Escolha outra.</div>` : ''}
         ${porta}</div>`;
     }
@@ -944,6 +968,7 @@
       case 'fechar-autorizar': st.aut = null; render(); break;
       case 'aut-login': buscarLogin(st.aut.textoLogin, el.dataset.id); break;
       case 'aut-caixa': escolherCaixa(st.aut.achadas.find((c) => c.id === el.dataset.id)); break;
+      case 'aut-listar': listarPortas(); break;
       case 'aut-porta': Object.assign(st.aut, { porta: el.dataset.p, conferir: false }); render(); break;
       case 'conferir-autorizacao': st.aut.conferir = true; render(); break;
       case 'copiar-autorizacao': copiar(linhasAutorizacao().map(([k, v]) => `${k}: ${v}`).join('\n'), el); break;
