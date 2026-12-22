@@ -664,7 +664,55 @@
       : semAcento(c.nome).includes(t)));
   }
 
+  // Ignora traço, espaço e acento: "cb01sp01" acha "CB01-SP01"
+  const compacto = (t) => semAcento(t).replace(/[^a-z0-9]/g, '');
+  const MAX_SUGESTOES = 12;
+  let esperaCaixa = null;
+
+  function sugerirCaixas(lista, texto) {
+    const t = compacto(texto);
+    if (!t) return [];
+    return lista.filter((c) => c.id.startsWith(t) || compacto(c.nome).includes(t))
+      .sort((x, y) => compacto(y.nome).startsWith(t) - compacto(x.nome).startsWith(t) || x.nome.localeCompare(y.nome, 'pt-BR', { numeric: true }));
+  }
+
+  // Desenha só a lista, sem redesenhar a tela, para não tirar o cursor do campo
+  function mostrarSugestoes(lista, aviso = '') {
+    const caixa = app.querySelector('.sugestoes');
+    if (!caixa) return;
+    st.aut.sugestoes = lista.slice(0, MAX_SUGESTOES);
+    st.aut.marcada = -1;
+    caixa.innerHTML = st.aut.sugestoes.map((c) => `<button type="button" class="sugestao" role="option" tabindex="-1" data-acao="aut-sugestao" data-id="${esc(c.id)}"><b>${esc(c.nome)}</b><small>código ${esc(c.id)}</small></button>`).join('')
+      + (lista.length > MAX_SUGESTOES ? `<p>Mais ${lista.length - MAX_SUGESTOES}. Continue digitando para filtrar.</p>` : '') + (aviso ? `<p>${esc(aviso)}</p>` : '');
+    caixa.hidden = !caixa.innerHTML;
+  }
+
+  function digitandoCaixa() {
+    const { aut } = st;
+    const texto = aut.textoCaixa.trim();
+    clearTimeout(esperaCaixa);
+    app.querySelector('.caixa-achada')?.remove();
+    const lista = sugerirCaixas(aut.opcoes.caixas, texto);
+    if (lista.length || texto.length < 2) return mostrarSugestoes(lista);
+    // Nada nesta OLT: procura nas outras, depois de uma pausa na digitação
+    mostrarSugestoes([], 'Procurando…');
+    esperaCaixa = setTimeout(async () => {
+      let achadas = []; let aviso = 'Nenhuma caixa com esse nome.';
+      try { ({ caixas: achadas } = await api(`/api/caixas?busca=${encodeURIComponent(texto)}`)); } catch (e) { aviso = e.message; }
+      if (st.aut === aut && aut.textoCaixa.trim() === texto && !aut.caixa) mostrarSugestoes(achadas, achadas.length ? '' : aviso);
+    }, 350);
+  }
+
+  function marcarSugestao(passo) {
+    const itens = [...app.querySelectorAll('.sugestao')];
+    if (!itens.length) return;
+    st.aut.marcada = (st.aut.marcada + passo + itens.length + (st.aut.marcada < 0 && passo < 0 ? 1 : 0)) % itens.length;
+    itens.forEach((b, i) => { b.classList.toggle('marcada', i === st.aut.marcada); b.setAttribute('aria-selected', i === st.aut.marcada); });
+    itens[st.aut.marcada].scrollIntoView({ block: 'nearest' });
+  }
+
   async function digitarCaixa(texto) {
+    clearTimeout(esperaCaixa);
     const { aut } = st;
     Object.assign(aut, { textoCaixa: texto, caixa: null, achadas: null, ocupadas: null, conferir: false });
     if (!texto) return render();
@@ -824,10 +872,11 @@
       const l0 = a.login;
       rede = `${o.avisos.length ? `<div class="aviso">${o.avisos.map(esc).join('<br>')}</div>` : ''}
         <div class="painel"><h3>Preencha</h3>
-        <div class="campo"><span>Caixa FTTH</span><form class="busca" data-acao="buscar-caixa">
-          <input type="text" data-acao="aut-texto" data-id="caixa" value="${esc(a.textoCaixa)}" placeholder="Código ou nome da caixa" aria-label="Caixa FTTH" autocomplete="off">
-          <button class="secundario" type="submit">Buscar</button></form></div>
-        ${cx ? `<p class="dica sob">Caixa encontrada: código ${esc(cx.id)}.</p>` : achadas}
+        <div class="campo com-sugestoes"><span>Caixa FTTH</span><form class="busca" data-acao="buscar-caixa">
+          <input type="text" data-acao="aut-texto" data-id="caixa" value="${esc(a.textoCaixa)}" placeholder="Comece a digitar, ex.: CB01-SP01" aria-label="Caixa FTTH" autocomplete="off">
+          <button class="secundario" type="submit">Buscar</button></form>
+          <div class="sugestoes" role="listbox" aria-label="Caixas encontradas" hidden></div></div>
+        ${cx ? `<p class="dica sob caixa-achada">Caixa encontrada: código ${esc(cx.id)}.</p>` : achadas}
         ${alertas.length ? `<div class="aviso sob">${alertas.map(esc).join('<br>')}</div>` : ''}
         <div class="campo"><span>Porta FTTH</span><div class="busca">
           <input type="text" inputmode="numeric" maxlength="3" data-acao="aut-campo" data-id="porta" value="${esc(a.porta)}" placeholder="Número da porta" aria-label="Porta FTTH">
@@ -999,6 +1048,7 @@
       case 'autorizar': abrirAutorizacao(el.dataset.id); break;
       case 'fechar-autorizar': st.aut = null; render(); break;
       case 'aut-login': buscarLogin(st.aut.textoLogin, el.dataset.id); break;
+      case 'aut-sugestao': escolherCaixa(st.aut.sugestoes.find((c) => c.id === el.dataset.id)); break;
       case 'aut-caixa': escolherCaixa(st.aut.achadas.find((c) => c.id === el.dataset.id)); break;
       case 'aut-editar': st.aut.editar = !st.aut.editar; render(); break;
       case 'aut-listar': listarPortas(); break;
@@ -1055,7 +1105,10 @@
     else if (acao === 'aut-texto') {
       // Texto mudou: o que estava escolhido deixa de valer até buscar de novo
       if (el.dataset.id === 'login') Object.assign(st.aut, { textoLogin: el.value, login: null, conferir: false });
-      else Object.assign(st.aut, { textoCaixa: el.value, caixa: null, ocupadas: null, conferir: false });
+      else {
+        Object.assign(st.aut, { textoCaixa: el.value, caixa: null, ocupadas: null, conferir: false });
+        digitandoCaixa();
+      }
     }
     else if (acao === 'relato') {
       const antes = !!st.relato.trim();
@@ -1073,6 +1126,20 @@
   }
   app.addEventListener('cancel', (ev) => { ev.preventDefault(); fecharPortas(); }, true);
   app.addEventListener('mousedown', (ev) => { if (ev.target.matches('dialog')) fecharPortas(); });
+
+  // Setas e Enter na lista de caixas; Esc ou clique fora escondem
+  app.addEventListener('keydown', (ev) => {
+    if (!ev.target.matches('[data-acao="aut-texto"][data-id="caixa"]')) return;
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); marcarSugestao(ev.key === 'ArrowDown' ? 1 : -1); }
+    else if (ev.key === 'Escape' || ev.key === 'Tab') mostrarSugestoes([]);
+    else if (ev.key === 'Enter' && st.aut.marcada >= 0 && st.aut.sugestoes?.[st.aut.marcada] && !app.querySelector('.sugestoes').hidden) {
+      ev.preventDefault();
+      escolherCaixa(st.aut.sugestoes[st.aut.marcada]);
+    }
+  });
+  document.addEventListener('mousedown', (ev) => {
+    if (st.aut && !ev.target.closest('.com-sugestoes')) mostrarSugestoes([]);
+  });
 
   app.addEventListener('submit', (ev) => {
     ev.preventDefault();

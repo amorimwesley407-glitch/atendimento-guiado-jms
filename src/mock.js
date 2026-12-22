@@ -74,6 +74,9 @@ const caixas = [
   { id: '201', id_projeto: '3', descricao: 'CTO 201 - Km 18', capacidade: '8', id_transmissor: '2' },
 ];
 
+// Caixas com o padrão de nome da JMS
+for (let cb = 1; cb <= 3; cb++) for (let sp = 1; sp <= 8; sp++) caixas.push({ id: String(500 + cb * 10 + sp), id_projeto: '3', descricao: `CB0${cb}-SP0${sp}`, capacidade: '8', id_transmissor: '1' });
+
 function sessoes(username, quantidade, causa) {
   return Array.from({ length: quantidade }, (_, i) => ({
     radacctid: `${username}-${i}`,
