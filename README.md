@@ -71,6 +71,17 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 - O servidor escuta apenas em `127.0.0.1`: outras máquinas da rede não acessam.
 - Dados do cliente ficam mascarados até o atendente marcar "identidade validada".
 
+- A janela preta não mostra CPF, CNPJ nem telefone: os parâmetros das consultas
+  aparecem como `***`.
+- O rascunho do atendimento (para sobreviver ao F5) fica só na aba do navegador.
+  Some ao fechar a aba, ao iniciar um novo atendimento ou depois de 12 h.
+
+## Ao editar os fluxos
+
+O painel confere o `public/flows.js` ao iniciar e a cada vez que a página abre.
+Opção apontando para tela inexistente, número de tela repetido ou erro de
+digitação aparecem na janela preta e no topo do painel.
+
 ## Estrutura
 
 ```
@@ -79,6 +90,7 @@ src/env.js         leitura do .env
 src/ixc.js         cliente da API do IXC (Basic + header ixcsoft:listar)
 src/mock.js        dados simulados no formato do IXC
 src/servicos.js    regras: busca, resumo do contrato, diagnóstico, Pix, boleto
+src/validar-fluxo.js  confere a árvore de decisão
 public/flows.js    ÁRVORE DE DECISÃO (telas, falas, opções) — edite aqui os procedimentos
 public/app.js      motor das telas
 public/styles.css  visual

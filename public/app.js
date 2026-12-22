@@ -5,6 +5,10 @@
   const FLUXO = window.FLUXO;
   const ETAPAS = window.ETAPAS;
   const app = document.getElementById('app');
+  if (!FLUXO || !ETAPAS) {
+    app.innerHTML = '<main class="conteudo"><div class="erro"><b>O arquivo public/flows.js está com erro e não abriu.</b> Veja a linha indicada na janela preta do painel, corrija e recarregue a página.</div></main>';
+    return;
+  }
 
   // ---------- utilidades ----------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -84,6 +88,48 @@
   let st = estadoInicial();
   let modo = { modo: '...', ixcConfigurado: false };
 
+  // ---------- rascunho (sobrevive ao F5) ----------
+  // sessionStorage: fica só nesta aba e some quando ela é fechada, porque contém dados do cliente.
+  const CHAVE_RASCUNHO = 'jms_rascunho';
+  const VALIDADE_RASCUNHO = 12 * 3600 * 1000;
+  let podeSalvar = false; // só depois de saber o modo e tentar recuperar o rascunho anterior
+  let recuperado = false;
+
+  // Muda quando o flows.js muda: as opções são guardadas pela posição e ficariam trocadas
+  const versaoFluxo = (() => {
+    const txt = JSON.stringify(FLUXO, (k, v) => (typeof v === 'function' ? String(v) : v));
+    let h = 0;
+    for (let i = 0; i < txt.length; i++) h = (h * 31 + txt.charCodeAt(i)) | 0;
+    return h;
+  })();
+
+  function apagarRascunho() { try { sessionStorage.removeItem(CHAVE_RASCUNHO); } catch (e) { /* sem armazenamento */ } }
+
+  function salvarRascunho() {
+    if (!podeSalvar) return;
+    if (st.tela === 's01' && !st.historico.length) return apagarRascunho();
+    // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
+    const { resumo, pix, clientes, carregando, erro, ...dados } = st;
+    try {
+      sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
+        salvoEm: Date.now(), modo: modo.modo, versaoFluxo, tinhaResumo: !!resumo, dados,
+      }));
+    } catch (e) { /* sem armazenamento */ }
+  }
+
+  function recuperarRascunho() {
+    let r = null;
+    try { r = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO)); } catch (e) { /* inválido */ }
+    if (!r) return;
+    const valido = r.dados && r.modo === modo.modo && r.versaoFluxo === versaoFluxo
+      && Date.now() - r.salvoEm < VALIDADE_RASCUNHO && FLUXO[r.dados.tela];
+    if (!valido) return apagarRascunho();
+    st = { ...estadoInicial(), ...r.dados };
+    if (st.cliente && !st.contratos) { st.cliente = null; st.identidadeValidada = false; } // recarregou no meio da busca
+    recuperado = true;
+    if (r.tinhaResumo && !st.finalizado) carregarResumo(false);
+  }
+
   const tela = () => FLUXO[st.tela];
   const falaDe = (t) => {
     const txt = typeof t.fala === 'function' ? t.fala(st) : t.fala || '';
@@ -151,10 +197,14 @@
     const next = proximaTela();
     if (t.tipo === 'finalizacao' && !next) {
       st.resultado = t.opcoes[st.selecao[st.tela]].label;
+      st.textoFinal = textoResumo();
       st.finalizado = true;
       return render();
     }
-    if (!next || !FLUXO[next]) return;
+    if (!next || !FLUXO[next]) {
+      alert(`Esta opção aponta para uma tela que não existe (${next || 'sem destino'}). Avise o responsável pelo arquivo flows.js.`);
+      return;
+    }
     st.historico.push(st.tela);
     st.tela = next;
     if (FLUXO[next].tipo === 'finalizacao' && st.resultado) {
@@ -174,6 +224,8 @@
 
   function novoAtendimento() {
     st = estadoInicial();
+    recuperado = false;
+    apagarRascunho();
     render();
   }
 
@@ -181,13 +233,21 @@
   async function carregarResumo(forcar) {
     if (!st.contrato) return;
     if (st.resumo && !forcar) return;
+    const pedido = st;
+    const idContrato = st.contrato.id;
+    // Se o atendente trocou de contrato ou de atendimento durante a consulta, descarta a resposta
+    const mudou = () => st !== pedido || st.contrato?.id !== idContrato;
+    const descartar = () => { if (st === pedido) { st.carregando = false; render(); } };
     st.carregando = true; st.erro = null; render();
     try {
-      st.resumo = await api(`/api/contratos/${st.contrato.id}/resumo`);
+      const resumo = await api(`/api/contratos/${idContrato}/resumo`);
+      if (mudou()) return descartar();
+      st.resumo = resumo;
       // pré-seleciona a sugestão do diagnóstico
       const idx = FLUXO.s06.opcoes.findIndex((o) => o.valor === st.resumo.diagnostico.sugestao);
       if (idx >= 0 && st.selecao.s06 == null) st.selecao.s06 = idx;
     } catch (e) {
+      if (mudou()) return descartar();
       st.erro = e.message;
     }
     st.carregando = false; render();
@@ -481,6 +541,7 @@
   }
 
   function textoResumo() {
+    if (st.finalizado && st.textoFinal) return st.textoFinal; // congelado ao finalizar
     const agora = new Date();
     const linhasTxt = [
       `ATENDIMENTO GUIADO JMS — ${agora.toLocaleDateString('pt-BR')} ${agora.toLocaleTimeString('pt-BR').slice(0, 5)}`,
@@ -509,7 +570,14 @@
   }
 
   // ---------- render ----------
+  function avisosGerais() {
+    const erros = modo.fluxo?.erros || [];
+    return (erros.length ? `<div class="erro"><b>O arquivo flows.js tem ${erros.length} erro(s):</b><br>${erros.map(esc).join('<br>')}</div>` : '')
+      + (recuperado ? '<div class="aviso">Atendimento recuperado após recarregar a página. Para descartar, clique em “Novo atendimento”.</div>' : '');
+  }
+
   function render() {
+    salvarRascunho();
     if (st.finalizado) {
       app.innerHTML = `${cabecalho()}<main class="conteudo"><div class="final">
         <h1>Atendimento finalizado</h1><p>Resultado: <b>${esc(st.resultado)}</b></p>
@@ -525,6 +593,7 @@
       ${cabecalho()}
       ${stepper(t)}
       <main class="conteudo">
+        ${avisosGerais()}
         <div class="titulo"><h1>${esc(t.titulo)}</h1>
           <span class="ref">${st.contrato ? `Contrato ${esc(st.contrato.id)}${st.cliente ? ' · ' + esc(primeiroNome(st.cliente.nome)) : ''}` : ''}</span></div>
         <div class="fala"><span class="aspas">“</span><div><small>FALA SUGERIDA AO CLIENTE</small><p>${esc(falaDe(t))}</p></div>
@@ -562,7 +631,7 @@
     const t = tela();
     switch (acao) {
       case 'opcao': st.selecao[st.tela] = Number(el.dataset.i); render(); break;
-      case 'avancar': avancar(); break;
+      case 'avancar': recuperado = false; avancar(); break;
       case 'voltar': voltar(); break;
       case 'novo': if (st.finalizado || st.historico.length === 0 || confirm('Iniciar um novo atendimento? O atual será descartado.')) novoAtendimento(); break;
       case 'cliente': selecionarCliente(Number(el.dataset.i)); break;
@@ -605,6 +674,7 @@
       st.relato = el.value;
       if (antes !== !!st.relato.trim()) atualizarRodape();
     } else if (el.id === 'busca') st.busca = el.value;
+    salvarRascunho();
   });
 
   app.addEventListener('submit', (ev) => {
@@ -622,6 +692,6 @@
   }
 
   // ---------- início ----------
-  api('/api/status').then((m) => { modo = m; render(); }).catch(() => render());
+  api('/api/status').then((m) => { modo = m; recuperarRascunho(); podeSalvar = true; render(); }).catch(() => render());
   render();
 })();

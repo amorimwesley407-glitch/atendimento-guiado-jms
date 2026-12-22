@@ -172,17 +172,17 @@ async function financeiroDoContrato(idContrato, idCliente) {
     qtype: 'fn_areceber.id_contrato', query: idContrato, oper: '=', rp: 200,
     sortname: 'fn_areceber.data_vencimento', sortorder: 'desc',
   };
-  let registros = (await fonte.listar('fn_areceber', consulta)).registros;
-
   // Alguns boletos ficam ligados só ao cliente (sem contrato). Busca também por cliente
   // e mantém os do contrato atual ou sem contrato.
-  if (idCliente) {
-    const porCliente = await fonte.listar('fn_areceber', { ...consulta, qtype: 'fn_areceber.id_cliente', query: idCliente });
-    const ids = new Set(registros.map((b) => b.id));
-    for (const b of porCliente.registros) {
-      const doContrato = !b.id_contrato || ['0', ''].includes(String(b.id_contrato)) || String(b.id_contrato) === String(idContrato);
-      if (doContrato && !ids.has(b.id)) registros.push(b);
-    }
+  const [porContrato, porCliente] = await Promise.all([
+    fonte.listar('fn_areceber', consulta),
+    idCliente ? fonte.listar('fn_areceber', { ...consulta, qtype: 'fn_areceber.id_cliente', query: idCliente }) : { registros: [] },
+  ]);
+  const registros = [...porContrato.registros];
+  const ids = new Set(registros.map((b) => b.id));
+  for (const b of porCliente.registros) {
+    const doContrato = !b.id_contrato || String(b.id_contrato) === '0' || String(b.id_contrato) === String(idContrato);
+    if (doContrato && !ids.has(b.id)) registros.push(b);
   }
 
   const hoje = hojeIso();
@@ -219,6 +219,24 @@ async function financeiroDoContrato(idContrato, idCliente) {
   };
 }
 
+// Conta as sessões dos últimos 30 dias pelo "total" do IXC e baixa só as 5 mais recentes
+async function sessoesDoLogin(login) {
+  const consulta = {
+    qtype: 'radacct.username', query: login, oper: '=', rp: 5,
+    sortname: 'radacct.radacctid', sortorder: 'desc',
+    grid: [{ TB: 'radacct.acctstarttime', OP: '>=', P: dataIso(30) }],
+  };
+  let r = await fonte.listar('radacct', consulta);
+  // Se o IXC não informar o total, volta a contar pelos registros
+  if (!r.total && r.registros.length) r = await fonte.listar('radacct', { ...consulta, rp: 500 });
+  return {
+    total: r.total || r.registros.length,
+    eventos: r.registros.slice(0, 5).map((s) => ({
+      inicio: s.acctstarttime, fim: s.acctstoptime, causa: s.acctterminatecause || '',
+    })),
+  };
+}
+
 async function conexaoDoContrato(idContrato, idCliente) {
   let rl = await fonte.listar('radusuarios', {
     qtype: 'radusuarios.id_contrato', query: idContrato, oper: '=', rp: 10,
@@ -228,8 +246,8 @@ async function conexaoDoContrato(idContrato, idCliente) {
     const porCliente = await fonte.listar('radusuarios', { qtype: 'radusuarios.id_cliente', query: idCliente, oper: '=', rp: 20 });
     rl = { registros: porCliente.registros.filter((l) => !l.id_contrato || String(l.id_contrato) === String(idContrato) || porCliente.registros.length === 1) };
   }
-  const logins = [];
-  for (const l of rl.registros) {
+  // Logins em paralelo e, em cada um, fibra e sessões também em paralelo
+  return Promise.all(rl.registros.map(async (l) => {
     const item = {
       id: l.id,
       login: l.login,
@@ -243,7 +261,7 @@ async function conexaoDoContrato(idContrato, idCliente) {
       ultimosEventos: [],
     };
 
-    try {
+    const lerFibra = async () => {
       const f = await fibraDoLogin(l.id, idContrato);
       if (f) {
         const dl = dataDaLeitura(f);
@@ -271,27 +289,19 @@ async function conexaoDoContrato(idContrato, idCliente) {
           : (rx < config.rxCritico || rx > config.rxMaximo || (tx != null && tx <= config.txCritico)) ? 'ruim'
           : (rx < config.rxMinimoOk || rx > config.rxMaximoOk) ? 'atencao' : 'bom';
       }
-    } catch (e) {
-      item.erroFibra = e.message;
-    }
+    };
+    const lerSessoes = async () => {
+      const r = await sessoesDoLogin(l.login);
+      item.desconexoes30d = r.total;
+      item.ultimosEventos = r.eventos;
+    };
 
-    try {
-      const ra = await fonte.listar('radacct', {
-        qtype: 'radacct.username', query: l.login, oper: '=', rp: 500,
-        sortname: 'radacct.radacctid', sortorder: 'desc',
-        grid: [{ TB: 'radacct.acctstarttime', OP: '>=', P: dataIso(30) }],
-      });
-      item.desconexoes30d = ra.total || ra.registros.length;
-      item.ultimosEventos = ra.registros.slice(0, 5).map((s) => ({
-        inicio: s.acctstarttime, fim: s.acctstoptime, causa: s.acctterminatecause || '',
-      }));
-    } catch (e) {
-      item.erroConexoes = e.message;
-    }
-
-    logins.push(item);
-  }
-  return logins;
+    await Promise.all([
+      lerFibra().catch((e) => { item.erroFibra = e.message; }),
+      lerSessoes().catch((e) => { item.erroConexoes = e.message; }),
+    ]);
+    return item;
+  }));
 }
 
 const cacheAssuntos = new Map();

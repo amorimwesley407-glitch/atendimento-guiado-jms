@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./src/env');
 const servicos = require('./src/servicos');
+const { validarFluxo } = require('./src/validar-fluxo');
 
 const PUBLICO = path.join(__dirname, 'public');
 const INICIO = new Date().toLocaleString('pt-BR');
@@ -21,8 +22,19 @@ function json(res, status, dados) {
   res.end(JSON.stringify(dados));
 }
 
+// Nada que identifique o cliente vai para a janela: CPF, CNPJ e telefone viram ***
+function mascarar(texto) {
+  return String(texto).replace(/\(?\d[\d.\-/() ]{8,}\d/g, (t) => (t.replace(/\D/g, '').length >= 10 ? '***' : t));
+}
+
+// Na URL, esconde o valor de todos os parâmetros (busca, valor...) e mantém só os nomes
+function urlParaLog(url) {
+  const nomes = [...url.searchParams.keys()];
+  return url.pathname + (nomes.length ? `?${nomes.map((n) => `${n}=***`).join('&')}` : '');
+}
+
 function log(...a) {
-  console.log(new Date().toLocaleTimeString('pt-BR'), ...a);
+  console.log(new Date().toLocaleTimeString('pt-BR'), ...a.map(mascarar));
 }
 
 const rotas = [
@@ -42,6 +54,7 @@ const rotas = [
       ixcTokenPreenchido: Boolean(config.ixcToken),
       aviso: config.infoEnv.aviso,
     },
+    fluxo: validarFluxo(),
   })],
 
   ['GET', /^\/api\/teste-conexao$/, async () => {
@@ -119,7 +132,8 @@ function servirArquivo(res, url) {
 const servidor = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (url.pathname.startsWith('/api/')) {
-    log(req.method, url.pathname + (url.search || ''));
+    const inicio = Date.now();
+    res.on('finish', () => log(req.method, urlParaLog(url), res.statusCode, `${Date.now() - inicio}ms`));
     return tratarApi(req, res, url);
   }
   servirArquivo(res, url);
@@ -150,5 +164,13 @@ servidor.listen(config.porta, '127.0.0.1', () => {
     console.log('  ATENÇÃO: MODO=ixc mas IXC_URL/IXC_TOKEN não estão preenchidos no .env');
   }
   if (config.ixcIgnorarSsl) console.log('  ATENÇÃO: verificação de certificado SSL do IXC desligada (IXC_IGNORAR_SSL=true)');
+  const fluxo = validarFluxo();
+  if (fluxo.erros.length) {
+    console.log(`  ERRO:    ${fluxo.erros.length} problema(s) em public/flows.js — o atendente vai travar nestes pontos:`);
+    fluxo.erros.forEach((e) => console.log(`             - ${e}`));
+  } else {
+    console.log(`  Fluxo:   ${fluxo.telas} telas conferidas, sem erros`);
+  }
+  fluxo.avisos.forEach((a) => console.log(`  Aviso:   ${a}`));
   console.log('');
 });

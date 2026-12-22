@@ -1,0 +1,98 @@
+// Confere a árvore de decisão (public/flows.js) e devolve { erros, avisos, telas }.
+// Erro = o atendente trava em alguma tela. Aviso = funciona, mas merece revisão.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
+const TELAS_FIXAS = ['s01', 's04', 's06', 's46']; // usadas diretamente pelo app.js
+
+function carregar(arquivo) {
+  const contexto = { window: {} };
+  vm.runInNewContext(fs.readFileSync(arquivo, 'utf8'), contexto, { filename: 'flows.js', timeout: 2000 });
+  return contexto.window;
+}
+
+function validarFluxo(arquivo = ARQUIVO) {
+  const erros = [];
+  const avisos = [];
+  let fluxo;
+  let etapas;
+  try {
+    ({ FLUXO: fluxo, ETAPAS: etapas } = carregar(arquivo));
+  } catch (e) {
+    const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
+    return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
+  }
+  if (!fluxo || !Array.isArray(etapas)) {
+    return { erros: ['flows.js precisa definir window.ETAPAS e window.FLUXO'], avisos, telas: 0 };
+  }
+
+  for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);
+
+  // Valores que cada variável de estado pode assumir (ex.: situacao), para testar os "next" que são função
+  const variaveis = {};
+  for (const t of Object.values(fluxo)) {
+    if (t.salvarComo) variaveis[t.salvarComo] = (t.opcoes || []).map((o) => o.valor);
+  }
+
+  const destinos = (next) => {
+    if (typeof next !== 'function') return [next];
+    const estados = [{}];
+    for (const [nome, valores] of Object.entries(variaveis)) valores.forEach((v) => estados.push({ [nome]: v }));
+    return [...new Set(estados.map((st) => next(st)))];
+  };
+
+  const ligacoes = {};
+  const numeros = {};
+  for (const [id, t] of Object.entries(fluxo)) {
+    const onde = `Tela ${t.num || '?'} (${id})`;
+    ligacoes[id] = [];
+    const conferir = (next, origem) => {
+      let lista;
+      try { lista = destinos(next); } catch (e) { erros.push(`${origem}: a regra de destino falhou (${e.message})`); return; }
+      for (const d of lista) {
+        if (d && fluxo[d]) ligacoes[id].push(d);
+        else erros.push(d ? `${origem} aponta para "${d}", que não existe` : `${origem} não tem destino (next)`);
+      }
+    };
+
+    if (!t.titulo) erros.push(`${onde}: sem título`);
+    if (!t.fala) avisos.push(`${onde}: sem fala sugerida`);
+    if (!(Number.isInteger(t.etapa) && t.etapa >= 0 && t.etapa < etapas.length)) erros.push(`${onde}: etapa inválida (${t.etapa})`);
+    // O resumo do atendimento é indexado pelo número: repetido, uma tela apaga o registro da outra
+    if (!t.num) erros.push(`${onde}: sem número`);
+    else if (numeros[t.num]) erros.push(`${onde}: número repetido, já usado em ${numeros[t.num]}`);
+    else numeros[t.num] = id;
+
+    if (t.opcoes) {
+      if (!t.opcoes.length) erros.push(`${onde}: lista de opções vazia`);
+      t.opcoes.forEach((o, i) => {
+        const origem = `${onde}, opção "${o.label || i + 1}"`;
+        if (!o.label) erros.push(`${origem}: sem texto (label)`);
+        if (t.salvarComo && !o.valor) erros.push(`${origem}: falta "valor" (a tela usa salvarComo)`);
+        if (t.tipo === 'finalizacao' && o.next === null) return; // encerra o atendimento
+        conferir(o.next, origem);
+      });
+    } else {
+      conferir(t.next, onde);
+    }
+  }
+
+  // Telas que nenhum caminho alcança a partir do início
+  const vistas = new Set();
+  const fila = fluxo.s01 ? ['s01'] : [];
+  while (fila.length) {
+    const id = fila.pop();
+    if (vistas.has(id)) continue;
+    vistas.add(id);
+    fila.push(...ligacoes[id]);
+  }
+  for (const [id, t] of Object.entries(fluxo)) {
+    if (fluxo.s01 && !vistas.has(id)) avisos.push(`Tela ${t.num} (${id}): nenhum caminho leva até ela`);
+  }
+
+  return { erros, avisos, telas: Object.keys(fluxo).length };
+}
+
+module.exports = { validarFluxo };
