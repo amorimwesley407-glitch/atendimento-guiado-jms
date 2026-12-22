@@ -45,19 +45,24 @@ const fibra = [
 // ONUs vizinhas, para sugerir VLAN, perfil e caixa da PON 0/1/7 da OLT 1
 [['4101', '100', '21', '138', '1'], ['4102', '100', '21', '138', '2'], ['4103', '100', '22', '139', '1'], ['4104', '200', '21', '138', '4']]
   .forEach(([id, vlan, idPerfil, caixa, porta]) => fibra.push({
-    id, id_login: `9${id}`, id_transmissor: '1', ponid: '0/1/7', vlan, id_perfil: idPerfil, id_caixa_ftth: caixa, porta_ftth: porta, onu_tipo: 'XC220-G3', mac: `54504C47${id}0000`,
+    id, id_login: `9${id}`, id_projeto: '3', id_transmissor: '1', ponid: '0/1/7', vlan, id_perfil: idPerfil, id_caixa_ftth: caixa, porta_ftth: porta, onu_tipo: 'XC220-G3', mac: `54504C47${id}0000`,
   }));
 
+// O login 3001 já tem ONU instalada (caso de troca de equipamento)
+Object.assign(fibra[0], { id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '139', porta_ftth: '7' });
+
+const projetos = [{ id: '3', nome: 'Osasco Centro' }, { id: '5', nome: 'Osasco Norte' }];
 const perfis = [
   { id: '21', nome: 'Huawei - Router PPPoE', fabricante_modelo: 'HUAWEI', comando: 'nao-precisa-sair' },
   { id: '22', nome: 'Huawei - Bridge', fabricante_modelo: 'HUAWEI', comando: 'nao-precisa-sair' },
   { id: '30', nome: 'ZTE - Router', fabricante_modelo: 'ZTE', comando: 'nao-precisa-sair' },
 ];
 const caixas = [
-  { id: '138', descricao: 'CTO 138 - Rua das Flores', capacidade: '8', id_transmissor: '1' },
-  { id: '139', descricao: 'CTO 139 - Rua das Acácias', capacidade: '16', id_transmissor: '1' },
-  { id: '140', descricao: 'CTO 140 - Av. Brasil', capacidade: '', id_transmissor: '1' },
-  { id: '201', descricao: 'CTO 201 - Km 18', capacidade: '8', id_transmissor: '2' },
+  { id: '138', id_projeto: '3', descricao: 'CTO 138 - Rua das Flores', capacidade: '8', id_transmissor: '1' },
+  { id: '139', id_projeto: '5', descricao: 'CTO 139 - Rua das Acácias', capacidade: '16', id_transmissor: '1' },
+  { id: '140', id_projeto: '3', descricao: 'CTO 140 - Av. Brasil', capacidade: '', id_transmissor: '1' },
+  { id: '900', id_projeto: '3', descricao: 'CTO 1380 - Rua Nova', capacidade: '8', id_transmissor: '1' },
+  { id: '201', id_projeto: '3', descricao: 'CTO 201 - Km 18', capacidade: '8', id_transmissor: '2' },
 ];
 
 function sessoes(username, quantidade, causa) {
@@ -106,6 +111,7 @@ const tabelas = {
   radpop_radio: olts,
   radpop_radio_cliente_fibra_perfil: perfis,
   rad_caixa_ftth: caixas,
+  df_projeto: projetos,
   su_oss_assunto: assuntos,
   cliente: clientes,
   cliente_contrato: contratos,

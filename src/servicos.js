@@ -474,13 +474,14 @@ async function opcoesAutorizacao({ idOlt, pon }) {
   const avisos = [];
   const vazio = { total: 0, registros: [] };
   const seguro = (nome, promessa) => promessa.catch((e) => { avisos.push(`${nome}: ${e.message}`); return vazio; });
-  const [vizinhas, perfis, caixas] = await Promise.all([
+  const [vizinhas, perfis, caixas, projetos] = await Promise.all([
     seguro('ONUs da PON', fonte.listar('radpop_radio_cliente_fibra', {
       qtype: 'radpop_radio_cliente_fibra.ponid', query: pon, oper: '=', rp: 256,
       grid: [{ TB: 'radpop_radio_cliente_fibra.id_transmissor', OP: '=', P: idOlt }],
     })),
     seguro('Perfis', fonte.listar('radpop_radio_cliente_fibra_perfil', { query: '1', oper: '>=', rp: 1000 })),
     seguro('Caixas', fonte.listar('rad_caixa_ftth', { qtype: 'rad_caixa_ftth.id_transmissor', query: idOlt, oper: '=', rp: 3000 })),
+    seguro('Projetos', fonte.listar('df_projeto', { query: '1', oper: '>=', rp: 1000 })),
   ]);
   const naPon = (campo, id) => maisUsados(vizinhas.registros, campo).find((x) => x.valor === String(id))?.qtd || 0;
   const ordenar = (a, b) => b.naPon - a.naPon || a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true });
@@ -490,16 +491,37 @@ async function opcoesAutorizacao({ idOlt, pon }) {
     vlans: maisUsados(vizinhas.registros, 'vlan'),
     // O campo "comando" do perfil não sai daqui
     perfis: perfis.registros.map((x) => ({ id: String(x.id), nome: x.nome || `Perfil #${x.id}`, naPon: naPon('id_perfil', x.id) })).sort(ordenar),
-    caixas: caixas.registros.map((x) => ({ id: String(x.id), nome: x.descricao || `Caixa #${x.id}`, capacidade: Number(x.capacidade) || null, naPon: naPon('id_caixa_ftth', x.id) })).sort(ordenar),
+    caixas: caixas.registros.map(mapCaixa),
+    projetos: projetos.registros.map((x) => ({ id: String(x.id), nome: x.nome || `Projeto #${x.id}` })),
+    projetoDaPon: maisUsados(vizinhas.registros, 'id_projeto')[0]?.valor || null,
     avisos,
   };
+}
+
+const idOuNull = (v) => (v && String(v) !== '0' ? String(v) : null);
+
+function mapCaixa(x) {
+  return {
+    id: String(x.id), nome: x.descricao || `Caixa #${x.id}`, capacidade: Number(x.capacidade) || null,
+    idProjeto: idOuNull(x.id_projeto), idOlt: idOuNull(x.id_transmissor),
+  };
+}
+
+// Busca em todas as OLTs, para a caixa que está sem transmissor (ou com outro) no cadastro
+async function buscarCaixas(termo) {
+  const buscas = [fonte.listar('rad_caixa_ftth', { qtype: 'rad_caixa_ftth.descricao', query: termo, oper: 'L', rp: 20 })];
+  if (/^\d+$/.test(termo)) buscas.push(fonte.listar('rad_caixa_ftth', { query: termo, oper: '=', rp: 1 }));
+  const achadas = (await Promise.all(buscas)).flatMap((r) => r.registros.map(mapCaixa));
+  return { caixas: [...new Map(achadas.map((c) => [c.id, c])).values()] };
 }
 
 async function portasOcupadas(idCaixa) {
   const r = await fonte.listar('radpop_radio_cliente_fibra', {
     qtype: 'radpop_radio_cliente_fibra.id_caixa_ftth', query: idCaixa, oper: '=', rp: 256,
   });
-  return { ocupadas: maisUsados(r.registros, 'porta_ftth').map((x) => x.valor) };
+  return {
+    ocupadas: r.registros.filter((x) => idOuNull(x.porta_ftth)).map((x) => ({ porta: String(x.porta_ftth), idLogin: idOuNull(x.id_login) })),
+  };
 }
 
 // Logins do contrato e a ONU que cada um já tem, para avisar quando for troca de equipamento
@@ -508,7 +530,15 @@ async function loginsDoContrato(idContrato) {
   return {
     logins: await Promise.all(r.registros.map(async (l) => {
       const f = await fonte.listar('radpop_radio_cliente_fibra', { qtype: 'radpop_radio_cliente_fibra.id_login', query: l.id, oper: '=', rp: 1 });
-      return { id: String(l.id), login: l.login, onuAtual: f.registros[0] ? f.registros[0].mac || `cadastro #${f.registros[0].id}` : null };
+      const onu = f.registros[0];
+      return {
+        id: String(l.id),
+        login: l.login,
+        atual: onu ? {
+          serial: onu.mac || `cadastro #${onu.id}`, idProjeto: idOuNull(onu.id_projeto), idOlt: idOuNull(onu.id_transmissor),
+          idCaixa: idOuNull(onu.id_caixa_ftth), porta: idOuNull(onu.porta_ftth),
+        } : null,
+      };
     })),
   };
 }
@@ -609,5 +639,5 @@ async function pdfDoBoleto(idAreceber) {
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas,
-  opcoesAutorizacao, portasOcupadas, loginsDoContrato, fonte,
+  opcoesAutorizacao, buscarCaixas, portasOcupadas, loginsDoContrato, fonte,
 };

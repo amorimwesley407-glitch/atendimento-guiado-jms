@@ -286,7 +286,7 @@
     const termo = st.busca.trim();
     if (!termo) return;
     Object.assign(st, { carregando: true, erro: null, clientes: null, cliente: null, contratos: null, contrato: null, identidadeValidada: false, resumo: null });
-    if (st.aut) Object.assign(st.aut, { logins: null, login: '', conferir: false });
+    if (st.aut) Object.assign(st.aut, { logins: null, login: '', porta: '', conferir: false });
     render();
     try {
       const r = await api(`/api/clientes?busca=${encodeURIComponent(termo)}`);
@@ -640,7 +640,7 @@
   // ---------- formulário de autorização (só leitura: ainda não grava) ----------
   async function abrirAutorizacao(id) {
     const onu = st.lista.dados.onus.find((o) => String(o.id) === id);
-    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', caixa: '', porta: '', ocupadas: null, logins: null, login: '', conferir: false };
+    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, projetoManual: '', logins: null, login: '', conferir: false };
     Object.assign(st, { aut, busca: '', clientes: null, cliente: null, contratos: null, contrato: null, identidadeValidada: false, erro: null });
     render();
     window.scrollTo(0, 0);
@@ -651,19 +651,61 @@
     if (st.aut === aut) render();
   }
 
-  async function carregarPortas() {
-    const { aut } = st; const { caixa } = aut;
-    aut.ocupadas = null; aut.porta = '';
+  const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+  // Procura pelo código do IXC, pelo nome ou por um número inteiro dentro do nome (138 não acha 1380)
+  function filtrarCaixas(lista, texto) {
+    const t = semAcento(texto);
+    const numero = /^\d+$/.test(t);
+    const igual = lista.filter((c) => semAcento(c.nome) === t);
+    if (igual.length) return igual;
+    return lista.filter((c) => c.id === t || (numero
+      ? (c.nome.match(/\d+/g) || []).some((n) => Number(n) === Number(t))
+      : semAcento(c.nome).includes(t)));
+  }
+
+  async function digitarCaixa(texto) {
+    const { aut } = st;
+    Object.assign(aut, { textoCaixa: texto, caixa: null, achadas: null, porta: '', ocupadas: null, conferir: false });
+    if (!texto) return render();
+    let achadas = filtrarCaixas(aut.opcoes.caixas, texto);
+    if (!achadas.length) {
+      aut.achadas = 'buscando';
+      render();
+      try { achadas = filtrarCaixas((await api(`/api/caixas?busca=${encodeURIComponent(texto)}`)).caixas, texto); } catch (e) { achadas = { erro: e.message }; }
+      if (st.aut !== aut || aut.textoCaixa !== texto) return;
+    }
+    aut.achadas = achadas;
+    if (achadas.length === 1) return escolherCaixa(achadas[0]);
     render();
-    if (!caixa) return;
+  }
+
+  async function escolherCaixa(caixa) {
+    const { aut } = st;
+    Object.assign(aut, { caixa, textoCaixa: caixa.nome, achadas: null, porta: '', ocupadas: null, conferir: false });
+    render();
     let ocupadas;
-    try { ({ ocupadas } = await api(`/api/caixas/${caixa}/portas`)); } catch (e) { ocupadas = { erro: e.message }; }
+    try { ({ ocupadas } = await api(`/api/caixas/${caixa.id}/portas`)); } catch (e) { ocupadas = { erro: e.message }; }
     if (st.aut === aut && aut.caixa === caixa) { aut.ocupadas = ocupadas; render(); }
+  }
+
+  const loginEscolhido = () => (Array.isArray(st.aut.logins) && st.aut.logins.find((l) => l.id === st.aut.login)) || null;
+  const nomeProjeto = (id) => st.aut.opcoes.projetos.find((x) => x.id === id)?.nome || `Projeto #${id}`;
+
+  // Projeto preenchido sozinho: cadastro do login, depois a caixa, depois o mais usado na PON
+  function projetoAtual() {
+    const a = st.aut;
+    if (a.projetoManual) return { id: a.projetoManual, origem: 'escolhido à mão' };
+    const doLogin = loginEscolhido()?.atual?.idProjeto;
+    if (doLogin) return { id: doLogin, origem: 'preenchido pelo cadastro atual deste login' };
+    if (a.caixa?.idProjeto) return { id: a.caixa.idProjeto, origem: 'preenchido pela caixa' };
+    if (a.opcoes.projetoDaPon) return { id: a.opcoes.projetoDaPon, origem: 'preenchido pelo mais usado nesta PON' };
+    return { id: '', origem: 'sem sugestão, escolha na lista' };
   }
 
   async function carregarLogins() {
     const { aut, contrato } = st;
-    aut.logins = null; aut.login = ''; aut.conferir = false;
+    Object.assign(aut, { logins: null, login: '', porta: '', projetoManual: '', conferir: false });
     render();
     if (!contrato || !st.identidadeValidada) return;
     let logins;
@@ -677,16 +719,16 @@
   function faltaNaAutorizacao() {
     const a = st.aut;
     return [[!st.contrato || !st.identidadeValidada, 'cliente e contrato'], [!a.login, 'login'], [!/^\d{1,4}$/.test(a.vlan) || +a.vlan < 1 || +a.vlan > 4094, 'VLAN (1 a 4094)'],
-      [!a.perfil, 'perfil'], [!a.caixa, 'caixa'], [!a.porta, 'porta da caixa']].filter(([f]) => f).map(([, n]) => n);
+      [!a.perfil, 'perfil'], [!projetoAtual().id, 'projeto'], [!a.caixa, 'caixa'], [!a.porta, 'porta da caixa']].filter(([f]) => f).map(([, n]) => n);
   }
 
   function linhasAutorizacao() {
     const a = st.aut; const o = a.opcoes;
     return [
-      ['Serial', a.onu.serial], ['OLT', a.onu.olt], ['PON', a.onu.pon], ['Modelo', a.onu.modelo || '—'],
-      ['Cliente', st.cliente.nome], ['Contrato', `${st.contrato.id} · ${st.contrato.plano}`], ['Login', a.logins.find((l) => l.id === a.login).login],
-      ['VLAN', a.vlan], ['Perfil', o.perfis.find((x) => x.id === a.perfil).nome],
-      ['Caixa / porta', `${o.caixas.find((x) => x.id === a.caixa).nome} / ${a.porta}`],
+      ['Serial', a.onu.serial], ['Transmissor', a.onu.olt], ['PON', a.onu.pon], ['Modelo', a.onu.modelo || '—'],
+      ['Cliente', st.cliente.nome], ['Contrato', `${st.contrato.id} · ${st.contrato.plano}`], ['Login', loginEscolhido().login],
+      ['Projeto', nomeProjeto(projetoAtual().id)], ['VLAN', a.vlan], ['Perfil', o.perfis.find((x) => x.id === a.perfil).nome],
+      ['Caixa / porta', `${a.caixa.nome} (cód. ${a.caixa.id}) / ${a.porta}`],
     ];
   }
 
@@ -699,7 +741,7 @@
       return op('', 'Selecione…', atual) + (usados.length ? `<optgroup label="Já usados nesta PON">${itens(usados)}</optgroup>` : '') + (outros.length ? `<optgroup label="Outros">${itens(outros)}</optgroup>` : '');
     };
     const topo = `<div class="painel"><h3>ONU ${esc(onu.serial)} <button class="mini" data-acao="fechar-autorizar">← Lista de ONUs</button></h3>
-      ${linhas([['OLT', esc(onu.olt)], ['PON', esc(onu.pon)], ['Modelo', esc(onu.modelo || '—')]])}</div>`;
+      ${linhas([['Transmissor', esc(onu.olt)], ['PON', esc(onu.pon)], ['Modelo', esc(onu.modelo || '—')]])}</div>`;
 
     let rede;
     if (a.erro) rede = `<div class="erro"><b>Erro na consulta:</b> ${esc(a.erro)}</div>`;
@@ -708,33 +750,59 @@
       const v = o.vlans[0];
       const baseVlan = v ? `Sugerida: VLAN ${v.valor}, usada por ${v.qtd} de ${o.vizinhas} ONUs desta PON.${o.vlans.length > 1 ? ` Também em uso: ${o.vlans.slice(1, 5).map((x) => `${x.valor} (${x.qtd})`).join(', ')}.` : ''}`
         : 'Sem sugestão: nenhuma ONU desta PON tem VLAN gravada no IXC. Preencha à mão.';
-      const cx = o.caixas.find((x) => x.id === a.caixa);
-      let porta = '<p class="dica">Escolha a caixa para ver as portas.</p>';
-      if (cx && !a.ocupadas) porta = '<p class="carregando"><span class="spin"></span> Vendo portas livres…</p>';
+      const cx = a.caixa;
+      let porta = '<p class="dica">Digite a caixa para listar as portas.</p>';
+      if (cx && !a.ocupadas) porta = '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>';
       else if (cx && a.ocupadas.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
       else if (cx) {
-        const total = cx.capacidade || 16;
-        porta = `<select data-acao="aut-campo" data-id="porta">${op('', 'Selecione…', a.porta)}${Array.from({ length: total }, (_, i) => String(i + 1))
-          .map((n) => (a.ocupadas.includes(n) ? `<option disabled>${n} · ocupada</option>` : op(n, n, a.porta))).join('')}</select>
-          ${cx.capacidade ? '' : '<p class="dica">O IXC não informa a capacidade desta caixa; mostrando 16 portas.</p>'}`;
+        const usadas = new Map(a.ocupadas.map((x) => [x.porta, x.idLogin]));
+        // Mostra também portas ocupadas acima da capacidade cadastrada
+        const total = Math.max(cx.capacidade || 16, ...a.ocupadas.map((x) => Number(x.porta) || 0));
+        porta = `<div class="portas">${Array.from({ length: total }, (_, i) => String(i + 1)).map((n) => {
+          const doLogin = usadas.has(n) && a.login && usadas.get(n) === a.login;
+          const ocupada = usadas.has(n) && !doLogin;
+          return `<button class="porta ${a.porta === n ? 'sel' : ''}" data-acao="aut-porta" data-p="${n}" ${ocupada ? 'disabled' : ''}><b>${n}</b><small>${ocupada ? 'ocupada' : doLogin ? 'deste login' : 'livre'}</small></button>`;
+        }).join('')}</div>${cx.capacidade ? '' : '<p class="dica">O IXC não informa a capacidade desta caixa. Confira quantas portas ela tem.</p>'}`;
       }
+      let achadas = '';
+      if (a.achadas === 'buscando') achadas = '<p class="carregando"><span class="spin"></span> Procurando a caixa…</p>';
+      else if (a.achadas?.erro) achadas = `<div class="erro">${esc(a.achadas.erro)}</div>`;
+      else if (a.achadas && !a.achadas.length) achadas = '<div class="aviso">Nenhuma caixa com esse código ou nome.</div>';
+      else if (a.achadas) {
+        achadas = `<p class="dica">${a.achadas.length} caixas encontradas. Qual delas?</p><div class="opcoes">${a.achadas.slice(0, 10).map((c) => `
+          <button class="opcao" data-acao="aut-caixa" data-id="${esc(c.id)}"><span class="radio"></span><span><b>${esc(c.nome)}</b><small>código ${esc(c.id)}</small></span></button>`).join('')}</div>
+          ${a.achadas.length > 10 ? '<p class="dica">Mostrando 10. Digite mais do nome para filtrar.</p>' : ''}`;
+      }
+      const pj = projetoAtual();
+      const listaPj = pj.id && !o.projetos.some((x) => x.id === pj.id) ? [...o.projetos, { id: pj.id, nome: nomeProjeto(pj.id) }] : o.projetos;
+      const alertas = [
+        cx?.idOlt && cx.idOlt !== String(onu.idOlt) && 'No IXC, esta caixa está em outro transmissor. Confira se é a caixa certa.',
+        cx?.idProjeto && pj.id && cx.idProjeto !== pj.id && `No IXC, esta caixa é do projeto ${nomeProjeto(cx.idProjeto)}, diferente do preenchido.`,
+      ].filter(Boolean);
       rede = `<div class="painel"><h3>Configuração</h3>
         ${o.avisos.length ? `<div class="aviso">${o.avisos.map(esc).join('<br>')}</div>` : ''}
+        <label class="campo"><span>Transmissor</span><input type="text" value="${esc(onu.olt)}" readonly></label>
+        <p class="dica sob">É a OLT que está enxergando esta ONU.</p>
+        <label class="campo"><span>Projeto</span><select data-acao="aut-campo" data-id="projetoManual">${op('', 'Selecione…', pj.id)}${listaPj.map((x) => op(x.id, x.nome, pj.id)).join('')}</select></label>
+        <p class="dica sob">Projeto ${esc(pj.origem)}.</p>
         <label class="campo"><span>VLAN</span><input type="text" inputmode="numeric" maxlength="4" data-acao="aut-campo" data-id="vlan" value="${esc(a.vlan)}"></label>
         <p class="dica sob">${esc(baseVlan)}</p>
         <label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${grupos(o.perfis, a.perfil)}</select></label>
-        <label class="campo"><span>Caixa (CTO)</span><select data-acao="aut-campo" data-id="caixa">${grupos(o.caixas, a.caixa)}</select></label>
+        <label class="campo"><span>Caixa (CTO)</span><input type="text" data-acao="aut-digitar-caixa" value="${esc(a.textoCaixa)}" placeholder="Digite o código ou o nome e aperte Enter" autocomplete="off"></label>
+        ${cx ? `<p class="dica sob">Caixa encontrada: código ${esc(cx.id)}.</p>` : achadas}
+        ${alertas.length ? `<div class="aviso sob">${alertas.map(esc).join('<br>')}</div>` : ''}
         <div class="campo"><span>Porta da caixa</span>${porta}</div></div>`;
     }
 
     let login = '';
     if (st.contrato && st.identidadeValidada) {
-      const atual = Array.isArray(a.logins) && a.logins.find((l) => l.id === a.login);
+      const atual = loginEscolhido()?.atual;
+      const cxAtual = atual?.idCaixa && (o?.caixas.find((c) => c.id === atual.idCaixa)?.nome || `código ${atual.idCaixa}`);
       login = `<div class="painel"><h3>Login PPPoE</h3>${!a.logins ? '<p class="carregando"><span class="spin"></span> Buscando logins…</p>'
         : a.logins.erro ? `<div class="erro">${esc(a.logins.erro)}</div>`
           : !a.logins.length ? '<p class="dica">Este contrato não tem login. Crie o login no IXC antes.</p>'
             : `<select data-acao="aut-campo" data-id="login">${op('', 'Selecione…', a.login)}${a.logins.map((l) => op(l.id, l.login, a.login)).join('')}</select>`}
-        ${atual?.onuAtual ? `<div class="aviso sob">Este login já tem uma ONU: <b>${esc(atual.onuAtual)}</b>. Só siga se for troca de equipamento.</div>` : ''}</div>`;
+        ${atual ? `<div class="aviso sob">Este login já tem uma ONU: <b>${esc(atual.serial)}</b>${cxAtual ? `, na caixa ${esc(cxAtual)}${atual.porta ? `, porta ${esc(atual.porta)}` : ''}` : ''}. Só siga se for troca de equipamento.${atual.idOlt && atual.idOlt !== String(onu.idOlt) ? ' <b>O cadastro atual está em outro transmissor.</b>' : ''}</div>` : ''}</div>`;
     }
 
     const falta = o ? faltaNaAutorizacao() : ['configuração'];
@@ -743,7 +811,7 @@
           <div class="aviso sob">A gravação ainda está desligada. Por enquanto, use “Copiar dados” e autorize no IXC.</div>
           <button class="primario" disabled>Autorizar no IXC</button></div>`
       : `<div><button class="primario" data-acao="conferir-autorizacao" ${falta.length ? 'disabled' : ''}>Conferir</button>${falta.length ? ` <span class="dica">Falta: ${esc(falta.join(', '))}</span>` : ''}</div>`;
-    return `<div class="pilha"><div class="grade">${topo}${rede}</div>${corpoIdentificacao()}${login}${final}</div>`;
+    return `<div class="pilha">${topo}${corpoIdentificacao()}${login}${rede}${final}</div>`;
   }
 
   function corpoOnus() {
@@ -860,6 +928,8 @@
       case 'tarefa': irPara(el.dataset.t); break;
       case 'autorizar': abrirAutorizacao(el.dataset.id); break;
       case 'fechar-autorizar': st.aut = null; render(); break;
+      case 'aut-caixa': escolherCaixa(st.aut.achadas.find((c) => c.id === el.dataset.id)); break;
+      case 'aut-porta': Object.assign(st.aut, { porta: el.dataset.p, conferir: false }); render(); break;
       case 'conferir-autorizacao': st.aut.conferir = true; render(); break;
       case 'copiar-autorizacao': copiar(linhasAutorizacao().map(([k, v]) => `${k}: ${v}`).join('\n'), el); break;
       case 'recarregar-lista': carregarLista(); break;
@@ -892,7 +962,10 @@
     } else if (acao === 'aut-campo') {
       st.aut[el.dataset.id] = el.value.trim();
       st.aut.conferir = false;
-      if (el.dataset.id === 'caixa') carregarPortas(); else render();
+      if (el.dataset.id === 'login') Object.assign(st.aut, { porta: '', projetoManual: '' }); // porta livre e projeto dependem do login
+      render();
+    } else if (acao === 'aut-digitar-caixa') {
+      digitarCaixa(el.value.trim());
     } else if (acao === 'os-status') {
       carregarLista({ status: el.value, pagina: 1 });
     } else if (acao === 'os-ordem') {

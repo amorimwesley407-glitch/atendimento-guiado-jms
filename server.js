@@ -88,6 +88,12 @@ const rotas = [
     return servicos.opcoesAutorizacao({ idOlt, pon });
   }],
 
+  ['GET', /^\/api\/caixas$/, async (q) => {
+    const termo = (q.get('busca') || '').trim();
+    if (!termo) throw Object.assign(new Error('Digite o código ou o nome da caixa'), { status: 400 });
+    return servicos.buscarCaixas(termo.slice(0, 60));
+  }],
+
   ['GET', /^\/api\/caixas\/(\d+)\/portas$/, async (q, m) => servicos.portasOcupadas(m[1])],
 
   ['GET', /^\/api\/contratos\/(\d+)\/logins$/, async (q, m) => servicos.loginsDoContrato(m[1])],

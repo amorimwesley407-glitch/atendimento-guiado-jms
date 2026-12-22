@@ -155,3 +155,11 @@ textarea { resize: vertical; }
 .filtros select { width: auto; }
 .dica.sob { margin: -6px 0 14px; }
 .aviso.sob { margin: 12px 0; }
+.campo input[readonly] { background: #eef2f6; color: var(--suave); }
+.portas { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.porta { background: #fff; border: 1px solid var(--borda); border-radius: 8px; padding: 8px; cursor: pointer; color: var(--texto); text-align: center; }
+.porta b { display: block; font-size: 17px; }
+.porta small { color: var(--suave); }
+.porta.sel { background: var(--lima-claro); border-color: var(--verde); }
+.porta:disabled { background: #eef2f6; cursor: not-allowed; opacity: .6; }
+.porta:focus-visible { outline: 3px solid var(--azul-borda); outline-offset: 2px; }
