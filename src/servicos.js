@@ -400,6 +400,7 @@ function onuDasCelulas(o, nomes) {
   }
   return {
     id: o.id,
+    idOlt: [...nomes].find(([, n]) => olt && n.trim() === olt.trim())?.[0] || null,
     serial: serial && serial.match(PADRAO_SERIAL)[0],
     olt,
     data,
@@ -438,6 +439,7 @@ async function onusNaoAutorizadas() {
     const idOlt = String(o.id_olt || o.id_transmissor || '');
     return {
       id: o.id,
+      idOlt: idOlt || null,
       serial: primeiroTexto(o, CAMPOS_SERIAL),
       olt: nomes.get(idOlt) || (idOlt ? `OLT #${idOlt}` : null),
       pon: primeiroTexto(o, CAMPOS_PON),
@@ -453,6 +455,61 @@ async function onusNaoAutorizadas() {
     formatoRecebido: !onus.length ? geral.formato : null,
     // Só os nomes dos campos, para ajustar a leitura se o IXC usar outros
     camposRecebidos: onus.some((o) => !o.serial && !o.outros) ? Object.keys(registros[0]) : null,
+  };
+}
+
+// Conta os valores de um campo, do mais usado para o menos usado
+function maisUsados(registros, campo) {
+  const n = new Map();
+  for (const r of registros) {
+    const v = String(r[campo] ?? '').trim();
+    if (v && v !== '0') n.set(v, (n.get(v) || 0) + 1);
+  }
+  return [...n].sort((a, b) => b[1] - a[1]).map(([valor, qtd]) => ({ valor, qtd }));
+}
+
+// Dados do formulário de autorização. Só leitura: nada é gravado no IXC nem na OLT.
+// VLAN, perfil e caixa são sugeridos pelo que as ONUs da mesma PON já usam.
+async function opcoesAutorizacao({ idOlt, pon }) {
+  const avisos = [];
+  const vazio = { total: 0, registros: [] };
+  const seguro = (nome, promessa) => promessa.catch((e) => { avisos.push(`${nome}: ${e.message}`); return vazio; });
+  const [vizinhas, perfis, caixas] = await Promise.all([
+    seguro('ONUs da PON', fonte.listar('radpop_radio_cliente_fibra', {
+      qtype: 'radpop_radio_cliente_fibra.ponid', query: pon, oper: '=', rp: 256,
+      grid: [{ TB: 'radpop_radio_cliente_fibra.id_transmissor', OP: '=', P: idOlt }],
+    })),
+    seguro('Perfis', fonte.listar('radpop_radio_cliente_fibra_perfil', { query: '1', oper: '>=', rp: 1000 })),
+    seguro('Caixas', fonte.listar('rad_caixa_ftth', { qtype: 'rad_caixa_ftth.id_transmissor', query: idOlt, oper: '=', rp: 3000 })),
+  ]);
+  const naPon = (campo, id) => maisUsados(vizinhas.registros, campo).find((x) => x.valor === String(id))?.qtd || 0;
+  const ordenar = (a, b) => b.naPon - a.naPon || a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true });
+  if (caixas.total > caixas.registros.length) avisos.push(`Caixas: mostrando ${caixas.registros.length} de ${caixas.total}`);
+  return {
+    vizinhas: vizinhas.registros.length,
+    vlans: maisUsados(vizinhas.registros, 'vlan'),
+    // O campo "comando" do perfil não sai daqui
+    perfis: perfis.registros.map((x) => ({ id: String(x.id), nome: x.nome || `Perfil #${x.id}`, naPon: naPon('id_perfil', x.id) })).sort(ordenar),
+    caixas: caixas.registros.map((x) => ({ id: String(x.id), nome: x.descricao || `Caixa #${x.id}`, capacidade: Number(x.capacidade) || null, naPon: naPon('id_caixa_ftth', x.id) })).sort(ordenar),
+    avisos,
+  };
+}
+
+async function portasOcupadas(idCaixa) {
+  const r = await fonte.listar('radpop_radio_cliente_fibra', {
+    qtype: 'radpop_radio_cliente_fibra.id_caixa_ftth', query: idCaixa, oper: '=', rp: 256,
+  });
+  return { ocupadas: maisUsados(r.registros, 'porta_ftth').map((x) => x.valor) };
+}
+
+// Logins do contrato e a ONU que cada um já tem, para avisar quando for troca de equipamento
+async function loginsDoContrato(idContrato) {
+  const r = await fonte.listar('radusuarios', { qtype: 'radusuarios.id_contrato', query: idContrato, oper: '=', rp: 20 });
+  return {
+    logins: await Promise.all(r.registros.map(async (l) => {
+      const f = await fonte.listar('radpop_radio_cliente_fibra', { qtype: 'radpop_radio_cliente_fibra.id_login', query: l.id, oper: '=', rp: 1 });
+      return { id: String(l.id), login: l.login, onuAtual: f.registros[0] ? f.registros[0].mac || `cadastro #${f.registros[0].id}` : null };
+    })),
   };
 }
 
@@ -551,5 +608,6 @@ async function pdfDoBoleto(idAreceber) {
 
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
-  pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas, fonte,
+  pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas,
+  opcoesAutorizacao, portasOcupadas, loginsDoContrato, fonte,
 };

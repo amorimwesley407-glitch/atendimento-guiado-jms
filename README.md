@@ -83,7 +83,10 @@ segunda via / Pix, OS em aberto e ONUs para autorizar. Textos e ordem ficam em
 `window.MENU`, no `public/flows.js`. Todas são **somente leitura**: a lista de
 ONUs não autoriza nada.
 
-Permissões de leitura a mais: `fh_onu_nao_autorizadas` e `radpop_radio` (nome da
+O botão **Autorizar** abre um formulário com a VLAN sugerida pelas ONUs da mesma
+PON, perfil, caixa e porta. Ele ainda **não grava**: só confere e copia os dados.
+
+Permissões de leitura a mais: `radpop_radio_cliente_fibra_perfil`, `rad_caixa_ftth`, `fh_onu_nao_autorizadas` e `radpop_radio` (nome da
 OLT; login e senha da OLT nunca saem do servidor).
 
 ## Ao editar os fluxos

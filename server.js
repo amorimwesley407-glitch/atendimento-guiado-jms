@@ -81,6 +81,17 @@ const rotas = [
 
   ['GET', /^\/api\/onus$/, async () => servicos.onusNaoAutorizadas()],
 
+  ['GET', /^\/api\/onus\/opcoes$/, async (q) => {
+    const idOlt = q.get('olt') || '';
+    const pon = q.get('pon') || '';
+    if (!/^\d+$/.test(idOlt) || !/^[\d/-]{3,12}$/.test(pon)) throw Object.assign(new Error('OLT ou PON não identificada'), { status: 400 });
+    return servicos.opcoesAutorizacao({ idOlt, pon });
+  }],
+
+  ['GET', /^\/api\/caixas\/(\d+)\/portas$/, async (q, m) => servicos.portasOcupadas(m[1])],
+
+  ['GET', /^\/api\/contratos\/(\d+)\/logins$/, async (q, m) => servicos.loginsDoContrato(m[1])],
+
   ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m) => servicos.pixDoBoleto(m[1])],
 
   ['GET', /^\/api\/debug\/([a-z_]+)$/, async (q, m) => {

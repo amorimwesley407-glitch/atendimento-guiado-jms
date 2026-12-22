@@ -79,7 +79,7 @@
   // ---------- estado ----------
   function estadoInicial() {
     return {
-      tarefa: null, lista: null, // tarefa null = menu inicial
+      tarefa: null, lista: null, aut: null, // tarefa null = menu inicial
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
@@ -111,7 +111,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, clientes, lista, carregando, erro, ...dados } = st;
+    const { resumo, pix, clientes, lista, aut, carregando, erro, ...dados } = st;
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
         salvoEm: Date.now(), modo: modo.modo, versaoFluxo, tinhaResumo: !!resumo, dados,
@@ -286,6 +286,7 @@
     const termo = st.busca.trim();
     if (!termo) return;
     Object.assign(st, { carregando: true, erro: null, clientes: null, cliente: null, contratos: null, contrato: null, identidadeValidada: false, resumo: null });
+    if (st.aut) Object.assign(st.aut, { logins: null, login: '', conferir: false });
     render();
     try {
       const r = await api(`/api/clientes?busca=${encodeURIComponent(termo)}`);
@@ -532,7 +533,7 @@
         ['Telefone', esc(val ? c.telefone || '—' : '•••••')],
         ['Endereço', esc(val ? `${c.endereco}${c.bairro ? ' — ' + c.bairro : ''}` : '•••••')],
       ]);
-      html += `<label class="check destaque"><input type="checkbox" data-acao="validar" ${val ? 'checked' : ''}> ${st.tarefa === 'consulta' ? 'Identidade validada com o cliente, ou consulta interna sem cliente na linha' : 'Identidade do solicitante validada (nome + documento conferidos com o cliente)'}</label>`;
+      html += `<label class="check destaque"><input type="checkbox" data-acao="validar" ${val ? 'checked' : ''}> ${['consulta', 'onus'].includes(st.tarefa) ? 'Identidade validada com o cliente, ou consulta interna sem cliente na linha' : 'Identidade do solicitante validada (nome + documento conferidos com o cliente)'}</label>`;
     }
     html += '</div>';
 
@@ -636,9 +637,119 @@
     </div>`;
   }
 
+  // ---------- formulário de autorização (só leitura: ainda não grava) ----------
+  async function abrirAutorizacao(id) {
+    const onu = st.lista.dados.onus.find((o) => String(o.id) === id);
+    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', caixa: '', porta: '', ocupadas: null, logins: null, login: '', conferir: false };
+    Object.assign(st, { aut, busca: '', clientes: null, cliente: null, contratos: null, contrato: null, identidadeValidada: false, erro: null });
+    render();
+    window.scrollTo(0, 0);
+    try {
+      aut.opcoes = await api(`/api/onus/opcoes?${new URLSearchParams({ olt: onu.idOlt, pon: onu.pon })}`);
+      if (!aut.vlan) aut.vlan = aut.opcoes.vlans[0]?.valor || '';
+    } catch (e) { aut.erro = e.message; }
+    if (st.aut === aut) render();
+  }
+
+  async function carregarPortas() {
+    const { aut } = st; const { caixa } = aut;
+    aut.ocupadas = null; aut.porta = '';
+    render();
+    if (!caixa) return;
+    let ocupadas;
+    try { ({ ocupadas } = await api(`/api/caixas/${caixa}/portas`)); } catch (e) { ocupadas = { erro: e.message }; }
+    if (st.aut === aut && aut.caixa === caixa) { aut.ocupadas = ocupadas; render(); }
+  }
+
+  async function carregarLogins() {
+    const { aut, contrato } = st;
+    aut.logins = null; aut.login = ''; aut.conferir = false;
+    render();
+    if (!contrato || !st.identidadeValidada) return;
+    let logins;
+    try { ({ logins } = await api(`/api/contratos/${contrato.id}/logins`)); } catch (e) { logins = { erro: e.message }; }
+    if (st.aut !== aut || st.contrato !== contrato) return;
+    aut.logins = logins;
+    if (logins.length === 1) aut.login = logins[0].id;
+    render();
+  }
+
+  function faltaNaAutorizacao() {
+    const a = st.aut;
+    return [[!st.contrato || !st.identidadeValidada, 'cliente e contrato'], [!a.login, 'login'], [!/^\d{1,4}$/.test(a.vlan) || +a.vlan < 1 || +a.vlan > 4094, 'VLAN (1 a 4094)'],
+      [!a.perfil, 'perfil'], [!a.caixa, 'caixa'], [!a.porta, 'porta da caixa']].filter(([f]) => f).map(([, n]) => n);
+  }
+
+  function linhasAutorizacao() {
+    const a = st.aut; const o = a.opcoes;
+    return [
+      ['Serial', a.onu.serial], ['OLT', a.onu.olt], ['PON', a.onu.pon], ['Modelo', a.onu.modelo || '—'],
+      ['Cliente', st.cliente.nome], ['Contrato', `${st.contrato.id} · ${st.contrato.plano}`], ['Login', a.logins.find((l) => l.id === a.login).login],
+      ['VLAN', a.vlan], ['Perfil', o.perfis.find((x) => x.id === a.perfil).nome],
+      ['Caixa / porta', `${o.caixas.find((x) => x.id === a.caixa).nome} / ${a.porta}`],
+    ];
+  }
+
+  function corpoAutorizar() {
+    const a = st.aut; const o = a.opcoes; const { onu } = a;
+    const op = (v, texto, atual) => `<option value="${esc(v)}" ${String(v) === String(atual) ? 'selected' : ''}>${esc(texto)}</option>`;
+    const grupos = (lista, atual, extra = () => '') => {
+      const usados = lista.filter((x) => x.naPon); const outros = lista.filter((x) => !x.naPon);
+      const itens = (l) => l.map((x) => op(x.id, `${x.nome}${extra(x)}${x.naPon ? ` (${x.naPon} nesta PON)` : ''}`, atual)).join('');
+      return op('', 'Selecione…', atual) + (usados.length ? `<optgroup label="Já usados nesta PON">${itens(usados)}</optgroup>` : '') + (outros.length ? `<optgroup label="Outros">${itens(outros)}</optgroup>` : '');
+    };
+    const topo = `<div class="painel"><h3>ONU ${esc(onu.serial)} <button class="mini" data-acao="fechar-autorizar">← Lista de ONUs</button></h3>
+      ${linhas([['OLT', esc(onu.olt)], ['PON', esc(onu.pon)], ['Modelo', esc(onu.modelo || '—')]])}</div>`;
+
+    let rede;
+    if (a.erro) rede = `<div class="erro"><b>Erro na consulta:</b> ${esc(a.erro)}</div>`;
+    else if (!o) rede = carregandoHtml('Buscando VLAN, perfis e caixas no IXC…');
+    else {
+      const v = o.vlans[0];
+      const baseVlan = v ? `Sugerida: VLAN ${v.valor}, usada por ${v.qtd} de ${o.vizinhas} ONUs desta PON.${o.vlans.length > 1 ? ` Também em uso: ${o.vlans.slice(1, 5).map((x) => `${x.valor} (${x.qtd})`).join(', ')}.` : ''}`
+        : 'Sem sugestão: nenhuma ONU desta PON tem VLAN gravada no IXC. Preencha à mão.';
+      const cx = o.caixas.find((x) => x.id === a.caixa);
+      let porta = '<p class="dica">Escolha a caixa para ver as portas.</p>';
+      if (cx && !a.ocupadas) porta = '<p class="carregando"><span class="spin"></span> Vendo portas livres…</p>';
+      else if (cx && a.ocupadas.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
+      else if (cx) {
+        const total = cx.capacidade || 16;
+        porta = `<select data-acao="aut-campo" data-id="porta">${op('', 'Selecione…', a.porta)}${Array.from({ length: total }, (_, i) => String(i + 1))
+          .map((n) => (a.ocupadas.includes(n) ? `<option disabled>${n} · ocupada</option>` : op(n, n, a.porta))).join('')}</select>
+          ${cx.capacidade ? '' : '<p class="dica">O IXC não informa a capacidade desta caixa; mostrando 16 portas.</p>'}`;
+      }
+      rede = `<div class="painel"><h3>Configuração</h3>
+        ${o.avisos.length ? `<div class="aviso">${o.avisos.map(esc).join('<br>')}</div>` : ''}
+        <label class="campo"><span>VLAN</span><input type="text" inputmode="numeric" maxlength="4" data-acao="aut-campo" data-id="vlan" value="${esc(a.vlan)}"></label>
+        <p class="dica sob">${esc(baseVlan)}</p>
+        <label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${grupos(o.perfis, a.perfil)}</select></label>
+        <label class="campo"><span>Caixa (CTO)</span><select data-acao="aut-campo" data-id="caixa">${grupos(o.caixas, a.caixa)}</select></label>
+        <div class="campo"><span>Porta da caixa</span>${porta}</div></div>`;
+    }
+
+    let login = '';
+    if (st.contrato && st.identidadeValidada) {
+      const atual = Array.isArray(a.logins) && a.logins.find((l) => l.id === a.login);
+      login = `<div class="painel"><h3>Login PPPoE</h3>${!a.logins ? '<p class="carregando"><span class="spin"></span> Buscando logins…</p>'
+        : a.logins.erro ? `<div class="erro">${esc(a.logins.erro)}</div>`
+          : !a.logins.length ? '<p class="dica">Este contrato não tem login. Crie o login no IXC antes.</p>'
+            : `<select data-acao="aut-campo" data-id="login">${op('', 'Selecione…', a.login)}${a.logins.map((l) => op(l.id, l.login, a.login)).join('')}</select>`}
+        ${atual?.onuAtual ? `<div class="aviso sob">Este login já tem uma ONU: <b>${esc(atual.onuAtual)}</b>. Só siga se for troca de equipamento.</div>` : ''}</div>`;
+    }
+
+    const falta = o ? faltaNaAutorizacao() : ['configuração'];
+    const final = a.conferir && !falta.length
+      ? `<div class="painel"><h3>Confira antes de autorizar <button class="mini" data-acao="copiar-autorizacao">Copiar dados</button></h3>${linhas(linhasAutorizacao().map(([k, v]) => [k, esc(v)]))}
+          <div class="aviso sob">A gravação ainda está desligada. Por enquanto, use “Copiar dados” e autorize no IXC.</div>
+          <button class="primario" disabled>Autorizar no IXC</button></div>`
+      : `<div><button class="primario" data-acao="conferir-autorizacao" ${falta.length ? 'disabled' : ''}>Conferir</button>${falta.length ? ` <span class="dica">Falta: ${esc(falta.join(', '))}</span>` : ''}</div>`;
+    return `<div class="pilha"><div class="grade">${topo}${rede}</div>${corpoIdentificacao()}${login}${final}</div>`;
+  }
+
   function corpoOnus() {
+    if (st.aut) return corpoAutorizar();
     const d = st.lista.dados;
-    return `<div class="aviso">Só consulta. Para autorizar, use o IXC. A lista mostra o que está gravado no IXC e pode não incluir uma ONU ligada agora há pouco.</div>
+    return `<div class="aviso">O botão Autorizar abre o formulário, mas ainda não grava: a autorização continua no IXC. A lista mostra o que está gravado no IXC e pode não incluir uma ONU ligada agora há pouco.</div>
       <div class="painel"><h3>${d ? `${d.total} ONU(s) aguardando autorização` : 'ONUs aguardando autorização'} <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></h3>
       ${listaEstado()}
       ${d?.avisos?.length ? `<div class="aviso">${d.avisos.map(esc).join('<br>')}</div>` : ''}
@@ -648,7 +759,8 @@
       ${d && !d.total ? '<p class="dica">Nenhuma ONU pendente.</p>' : ''}
       ${d && d.onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th>${d.onus.some((o) => o.data) ? '<th>Data</th>' : ''}${d.onus.some((o) => o.outros) ? '<th>Outros dados do IXC</th>' : ''}<th></th></tr></thead><tbody>
         ${d.onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b></td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td>${d.onus.some((x) => x.data) ? `<td>${esc(!o.data ? '—' : o.data.includes('/') ? o.data : dataBr(o.data))}</td>` : ''}${d.onus.some((x) => x.outros) ? `<td>${esc(o.outros || '—')}</td>` : ''}
-          <td>${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}</td></tr>`).join('')}
+          <td class="acoes">${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}
+            ${o.serial && o.idOlt && o.pon ? `<button class="mini forte" data-acao="autorizar" data-id="${esc(o.id)}">Autorizar</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </div>`;
   }
@@ -729,6 +841,7 @@
 
   // Fora do roteiro não há "Próximo": o resumo carrega assim que o contrato é escolhido
   function carregarNaTarefa() {
+    if (st.aut) return void carregarLogins();
     if (['consulta', 'boletos'].includes(st.tarefa) && st.identidadeValidada) carregarResumo(false);
   }
 
@@ -745,6 +858,10 @@
       case 'novo': sairPara('atendimento'); break;
       case 'menu': sairPara(null); break;
       case 'tarefa': irPara(el.dataset.t); break;
+      case 'autorizar': abrirAutorizacao(el.dataset.id); break;
+      case 'fechar-autorizar': st.aut = null; render(); break;
+      case 'conferir-autorizacao': st.aut.conferir = true; render(); break;
+      case 'copiar-autorizacao': copiar(linhasAutorizacao().map(([k, v]) => `${k}: ${v}`).join('\n'), el); break;
       case 'recarregar-lista': carregarLista(); break;
       case 'pagina': carregarLista({ pagina: Number(el.dataset.p) }); break;
       case 'cliente': selecionarCliente(Number(el.dataset.i)); break;
@@ -772,6 +889,10 @@
       if (!el.checked) { st.contrato = null; st.resumo = null; }
       render();
       carregarNaTarefa();
+    } else if (acao === 'aut-campo') {
+      st.aut[el.dataset.id] = el.value.trim();
+      st.aut.conferir = false;
+      if (el.dataset.id === 'caixa') carregarPortas(); else render();
     } else if (acao === 'os-status') {
       carregarLista({ status: el.value, pagina: 1 });
     } else if (acao === 'os-ordem') {

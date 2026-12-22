@@ -150,3 +150,8 @@ textarea { resize: vertical; }
 .tabela th, .tabela td { padding-right: 12px; }
 .paginas { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 14px; color: var(--suave); }
 .mini:disabled { opacity: .45; cursor: default; }
+.mini.forte { background: var(--navy); border-color: var(--navy); color: #fff; }
+.painel select { font: inherit; width: 100%; border: 1px solid var(--borda); border-radius: 8px; padding: 9px 11px; background: #fbfcfd; }
+.filtros select { width: auto; }
+.dica.sob { margin: -6px 0 14px; }
+.aviso.sob { margin: 12px 0; }
