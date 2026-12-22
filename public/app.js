@@ -646,8 +646,8 @@
       ${d && d.onus.length && d.onus.length < d.total ? `<div class="aviso">Mostrando ${d.onus.length} de ${d.total}. Confira as demais no IXC.</div>` : ''}
       ${d?.camposRecebidos ? `<div class="aviso">O IXC devolveu campos com nomes que o painel não conhece. Envie esta lista para ajuste: <b>${esc(d.camposRecebidos.join(', '))}</b></div>` : ''}
       ${d && !d.total ? '<p class="dica">Nenhuma ONU pendente.</p>' : ''}
-      ${d && d.onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th><th>Data</th>${d.onus.some((o) => o.outros) ? '<th>Outros dados do IXC</th>' : ''}<th></th></tr></thead><tbody>
-        ${d.onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b></td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td><td>${esc(!o.data ? '—' : o.data.includes('/') ? o.data : dataBr(o.data))}</td>${d.onus.some((x) => x.outros) ? `<td>${esc(o.outros || '—')}</td>` : ''}
+      ${d && d.onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th>${d.onus.some((o) => o.data) ? '<th>Data</th>' : ''}${d.onus.some((o) => o.outros) ? '<th>Outros dados do IXC</th>' : ''}<th></th></tr></thead><tbody>
+        ${d.onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b></td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td>${d.onus.some((x) => x.data) ? `<td>${esc(!o.data ? '—' : o.data.includes('/') ? o.data : dataBr(o.data))}</td>` : ''}${d.onus.some((x) => x.outros) ? `<td>${esc(o.outros || '—')}</td>` : ''}
           <td>${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </div>`;

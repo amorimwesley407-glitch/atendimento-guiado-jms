@@ -387,13 +387,24 @@ function onuDasCelulas(o, nomes) {
   };
   const nomesOlt = new Set([...nomes.values()].map((n) => n.trim()).filter(Boolean));
   const serial = retirar((v) => PADRAO_SERIAL.test(v));
+  const olt = retirar((v) => nomesOlt.has(v)) || (o.id_olt && nomes.get(String(o.id_olt))) || null;
+  const data = retirar((v) => PADRAO_DATA.test(v));
+  let pon = retirar((v) => PADRAO_PON.test(v));
+  let modelo = null;
+  // Huawei no IXC da JMS: [id da OLT, frame, slot, porta, modelo]. Só separa se o id bater com a OLT da linha
+  if (!pon && olt && resto.length === 5 && resto.slice(0, 4).every((v) => /^\d+$/.test(v))
+    && (nomes.get(resto[0]) || '').trim() === olt.trim()) {
+    pon = resto.slice(1, 4).join('/');
+    modelo = resto[4];
+    resto.length = 0;
+  }
   return {
     id: o.id,
     serial: serial && serial.match(PADRAO_SERIAL)[0],
-    olt: retirar((v) => nomesOlt.has(v)) || (o.id_olt && nomes.get(String(o.id_olt))) || null,
-    data: retirar((v) => PADRAO_DATA.test(v)),
-    pon: retirar((v) => PADRAO_PON.test(v)),
-    modelo: null,
+    olt,
+    data,
+    pon,
+    modelo,
     outros: resto.join(' · ') || null,
   };
 }
