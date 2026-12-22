@@ -16,12 +16,16 @@ window.MENU = [
   { tarefa: 'onus', label: 'ONUs para autorizar', desc: 'Lista das pendentes (a autorização ainda é feita no IXC)' },
 ];
 
-// VLAN de cada região, usada ao autorizar ONU. O nome da região precisa aparecer no nome da OLT no IXC.
-window.VLANS = {
-  100: 'Osasco',
-  103: 'Jaguaré',
-  106: 'Pirituba',
-};
+// VLAN de cada OLT, usada ao autorizar ONU.
+// "olt" é o número no começo do nome da OLT no IXC (ex.: "3° OLT HUAWEI ... OSASCO" → 3).
+window.VLANS = [
+  { vlan: '100', regiao: 'Osasco (1ª OLT)', olt: 1 },
+  { vlan: '101', regiao: 'Osasco (3ª OLT)', olt: 3 },
+  { vlan: '103', regiao: 'Jaguaré', olt: 4 },
+  { vlan: '104', regiao: 'Barueri', olt: 2 },
+  { vlan: '105', regiao: 'Veloso', olt: 5 },
+  { vlan: '106', regiao: 'Pirituba', olt: 6 },
+];
 
 window.FLUXO = {
   s01: {

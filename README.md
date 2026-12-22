@@ -86,7 +86,7 @@ ONUs não autoriza nada.
 O botão **Autorizar** abre um formulário com a VLAN sugerida pelas ONUs da mesma
 PON, perfil, caixa e porta. Ele ainda **não grava**: só confere e copia os dados.
 
-As VLANs por região ficam em `window.VLANS`, no `public/flows.js`.
+As VLANs de cada OLT ficam em `window.VLANS`, no `public/flows.js`.
 
 Permissões de leitura a mais: `radpop_radio_cliente_fibra_perfil`, `rad_caixa_ftth`, `df_projeto`, `fh_onu_nao_autorizadas` e `radpop_radio` (nome da
 OLT; login e senha da OLT nunca saem do servidor).
