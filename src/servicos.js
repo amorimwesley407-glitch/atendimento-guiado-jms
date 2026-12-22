@@ -554,6 +554,20 @@ async function buscarLogins(termo) {
   return { opcoes: r.registros.map((l) => ({ id: String(l.id), login: l.login })), total: Math.max(r.total, r.registros.length) };
 }
 
+// Lista enquanto digita: primeiro os que começam com o texto, depois os que contêm
+async function sugerirLogins(termo) {
+  const base = { qtype: 'radusuarios.login', query: termo, sortname: 'radusuarios.login', sortorder: 'asc' };
+  const [aPartir, contem] = await Promise.all([
+    // ">=" em ordem alfabética traz os que começam com o texto sem depender do limite da outra busca
+    fonte.listar('radusuarios', { ...base, oper: '>=', rp: 12 }).catch(() => ({ registros: [] })),
+    fonte.listar('radusuarios', { ...base, oper: 'L', rp: 12 }),
+  ]);
+  const t = termo.toLowerCase();
+  const comecam = aPartir.registros.filter((l) => String(l.login).toLowerCase().startsWith(t));
+  const todos = new Map([...comecam, ...contem.registros].map((l) => [String(l.id), { id: String(l.id), login: l.login }]));
+  return { opcoes: [...todos.values()].slice(0, 12), total: Math.max(contem.total, todos.size) };
+}
+
 async function loginPorId(id) {
   const r = await fonte.listar('radusuarios', { query: id, oper: '=', rp: 1 });
   if (!r.registros[0]) throw Object.assign(new Error('Login não encontrado'), { status: 404 });
@@ -680,5 +694,5 @@ async function pdfDoBoleto(idAreceber) {
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas,
-  opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, loginPorId, fonte,
+  opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, loginPorId, fonte,
 };

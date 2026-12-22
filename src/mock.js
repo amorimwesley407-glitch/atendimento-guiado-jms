@@ -60,6 +60,9 @@ Object.assign(fibra[0], { id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '
 // Login com porta reservada na caixa, ainda sem ONU
 logins.push({ id: '94199', id_cliente: '1502', id_contrato: '84101', login: 'reserva.sem.onu', online: 'N', ativo: 'S', id_caixa_ftth: '138', ftth_porta: '6' });
 
+for (let i = 1; i <= 15; i++) logins.push({ id: String(95000 + i), id_cliente: '1502', id_contrato: '2001', login: `ana.maria${i}`, online: 'S', ativo: 'S' });
+logins.push({ id: '95100', id_cliente: '1502', id_contrato: '2001', login: 'mariaperoba', online: 'N', ativo: 'S' });
+
 const projetos = [{ id: '3', nome: 'Osasco Centro' }, { id: '5', nome: 'Osasco Norte' }];
 const perfis = [
   { id: '21', nome: 'Huawei - Router PPPoE', fabricante_modelo: 'HUAWEI', comando: 'nao-precisa-sair' },
@@ -159,6 +162,7 @@ async function listar(tabela, { qtype, query, oper = '=', grid = [], rp = 100, p
   }
   // O IXC ordena no servidor; aqui basta pelo id, quando é numérico
   if (tabela === 'su_oss_chamado') res = [...res].sort((a, b) => (sortorder === 'asc' ? a.id - b.id : b.id - a.id));
+  if (tabela === 'radusuarios') res = [...res].sort((a, b) => a.login.localeCompare(b.login));
   const inicio = (Number(page) - 1) * Number(rp);
   return { total: res.length, registros: res.slice(inicio, inicio + Number(rp)) };
 }

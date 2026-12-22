@@ -99,7 +99,7 @@ const rotas = [
   ['GET', /^\/api\/logins$/, async (q) => {
     const termo = (q.get('busca') || '').trim();
     if (termo.length < 3) throw Object.assign(new Error('Digite pelo menos 3 letras do login'), { status: 400 });
-    return servicos.buscarLogins(termo.slice(0, 80));
+    return q.get('sugerir') ? servicos.sugerirLogins(termo.slice(0, 80)) : servicos.buscarLogins(termo.slice(0, 80));
   }],
 
   ['GET', /^\/api\/logins\/(\d+)$/, async (q, m) => servicos.loginPorId(m[1])],

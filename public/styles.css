@@ -179,3 +179,7 @@ textarea { resize: vertical; }
 .sugestao small { color: var(--suave); white-space: nowrap; }
 .sugestao:hover, .sugestao.marcada { background: var(--lima-claro); }
 .sugestoes p { margin: 0; padding: 10px 14px; color: var(--suave); font-size: 13px; }
+.filtros.onus { align-items: center; margin-bottom: 14px; }
+.filtros.onus input[type="search"] { flex: 1 1 260px; border: 1px solid var(--borda); border-radius: 8px; padding: 9px 11px; background: #fbfcfd; }
+.filtros.onus label { display: flex; align-items: center; gap: 6px; }
+.aviso.novidade { background: #e3f4da; border-color: #b9dfa5; color: #22600d; font-weight: 600; }

@@ -273,9 +273,46 @@
     try {
       const q = new URLSearchParams({ status: lista.status, ordem: lista.ordem, pagina: lista.pagina });
       lista.dados = await api(st.tarefa === 'onus' ? '/api/onus' : `/api/os?${q}`);
+      lista.atualizadoEm = new Date();
+      lista.falhou = null;
+      lista.novas = new Set();
     } catch (e) { lista.dados = null; lista.erro = e.message; }
     lista.carregando = false;
     if (st === pedido && st.lista === lista) render(); // ignora resposta de filtro antigo
+  }
+
+  // ---------- ONUs: atualização automática ----------
+  const chaveOnu = (o) => `${o.idOlt}|${o.serial}`;
+  const TITULO = document.title;
+  const avisarNoTitulo = () => {
+    const n = st.tarefa === 'onus' ? st.lista?.novas?.size || 0 : 0;
+    document.title = n && document.hidden ? `(${n}) ONU nova · ${TITULO}` : TITULO;
+  };
+
+  // Atualiza sem redesenhar a tela inteira: o filtro e o cursor ficam como estão
+  async function atualizarOnus() {
+    const l = st.lista;
+    if (st.tarefa !== 'onus' || st.aut || !l?.dados || l.carregando || l.auto === false) return;
+    const antes = new Set(l.dados.onus.map(chaveOnu));
+    let dados = null;
+    try { dados = await api('/api/onus'); } catch (e) { l.falhou = e.message; }
+    if (st.lista !== l) return;
+    if (dados) {
+      const agora = dados.onus.map(chaveOnu);
+      l.novas = new Set(agora.filter((k) => !antes.has(k) || l.novas.has(k)));
+      Object.assign(l, { dados, atualizadoEm: new Date(), falhou: null });
+    }
+    avisarNoTitulo();
+    if (!st.aut) desenharOnus();
+  }
+  setInterval(atualizarOnus, 60000);
+  document.addEventListener('visibilitychange', avisarNoTitulo);
+
+  function desenharOnus() {
+    const alvo = app.querySelector('#lista-onus');
+    if (alvo) alvo.innerHTML = listaOnus();
+    const seletor = app.querySelector('[data-acao="onu-olt"]');
+    if (seletor && seletor.options.length !== oltsDaLista().length + 1) seletor.innerHTML = opcoesOlt();
   }
 
   function carregarSeNecessario() {
@@ -677,14 +714,34 @@
   }
 
   // Desenha só a lista, sem redesenhar a tela, para não tirar o cursor do campo
-  function mostrarSugestoes(lista, aviso = '') {
-    const caixa = app.querySelector('.sugestoes');
-    if (!caixa) return;
-    st.aut.sugestoes = lista.slice(0, MAX_SUGESTOES);
-    st.aut.marcada = -1;
-    caixa.innerHTML = st.aut.sugestoes.map((c) => `<button type="button" class="sugestao" role="option" tabindex="-1" data-acao="aut-sugestao" data-id="${esc(c.id)}"><b>${esc(c.nome)}</b><small>código ${esc(c.id)}</small></button>`).join('')
-      + (lista.length > MAX_SUGESTOES ? `<p>Mais ${lista.length - MAX_SUGESTOES}. Continue digitando para filtrar.</p>` : '') + (aviso ? `<p>${esc(aviso)}</p>` : '');
-    caixa.hidden = !caixa.innerHTML;
+  function mostrarSugestoes(tipo, lista, aviso = '', total = lista.length) {
+    const alvo = app.querySelector(`.sugestoes[data-tipo="${tipo}"]`);
+    if (!alvo) return;
+    const itens = lista.slice(0, MAX_SUGESTOES);
+    Object.assign(st.aut, { sugestoes: itens, marcada: -1 });
+    alvo.innerHTML = itens.map((c) => `<button type="button" class="sugestao" role="option" tabindex="-1" data-acao="aut-sugestao" data-id="${esc(c.id)}"><b>${esc(c.nome || c.login)}</b><small>${tipo === 'caixa' ? 'código' : 'ID'} ${esc(c.id)}</small></button>`).join('')
+      + (total > itens.length && itens.length ? `<p>Mais ${total - itens.length}. Continue digitando para filtrar.</p>` : '') + (aviso ? `<p>${esc(aviso)}</p>` : '');
+    alvo.hidden = !alvo.innerHTML;
+  }
+  const esconderSugestoes = () => { clearTimeout(esperaLogin); mostrarSugestoes('login', []); mostrarSugestoes('caixa', []); };
+
+  function escolherSugestao(item) {
+    if (item.login) buscarLogin(item.login, item.id); else escolherCaixa(item);
+  }
+
+  let esperaLogin = null;
+  function digitandoLogin() {
+    const { aut } = st;
+    const texto = aut.textoLogin.trim();
+    clearTimeout(esperaLogin);
+    app.querySelector('.login-achado')?.remove();
+    if (texto.length < 3) return mostrarSugestoes('login', []);
+    esperaLogin = setTimeout(async () => {
+      let r;
+      try { r = await api(`/api/logins?sugerir=1&busca=${encodeURIComponent(texto)}`); } catch (e) { r = { opcoes: [], erro: e.message }; }
+      const atual = st.aut === aut && aut.textoLogin.trim() === texto && !aut.login && aut.logins !== 'buscando';
+      if (atual) mostrarSugestoes('login', r.opcoes, r.erro || (r.opcoes.length ? '' : 'Nenhum login com esse texto.'), r.total);
+    }, 300);
   }
 
   function digitandoCaixa() {
@@ -693,13 +750,13 @@
     clearTimeout(esperaCaixa);
     app.querySelector('.caixa-achada')?.remove();
     const lista = sugerirCaixas(aut.opcoes.caixas, texto);
-    if (lista.length || texto.length < 2) return mostrarSugestoes(lista);
+    if (lista.length || texto.length < 2) return mostrarSugestoes('caixa', lista);
     // Nada nesta OLT: procura nas outras, depois de uma pausa na digitação
-    mostrarSugestoes([], 'Procurando…');
+    mostrarSugestoes('caixa', [], 'Procurando…');
     esperaCaixa = setTimeout(async () => {
       let achadas = []; let aviso = 'Nenhuma caixa com esse nome.';
       try { ({ caixas: achadas } = await api(`/api/caixas?busca=${encodeURIComponent(texto)}`)); } catch (e) { aviso = e.message; }
-      if (st.aut === aut && aut.textoCaixa.trim() === texto && !aut.caixa) mostrarSugestoes(achadas, achadas.length ? '' : aviso);
+      if (st.aut === aut && aut.textoCaixa.trim() === texto && !aut.caixa) mostrarSugestoes('caixa', achadas, achadas.length ? '' : aviso);
     }, 350);
   }
 
@@ -755,6 +812,7 @@
 
   // Login PPPoE: sem termo, usa o id escolhido na lista
   async function buscarLogin(texto, id) {
+    clearTimeout(esperaLogin);
     const { aut } = st;
     Object.assign(aut, { textoLogin: texto, login: null, logins: 'buscando', projetoManual: '', conferir: false });
     render();
@@ -875,7 +933,7 @@
         <div class="campo com-sugestoes"><span>Caixa FTTH</span><form class="busca" data-acao="buscar-caixa">
           <input type="text" data-acao="aut-texto" data-id="caixa" value="${esc(a.textoCaixa)}" placeholder="Comece a digitar, ex.: CB01-SP01" aria-label="Caixa FTTH" autocomplete="off">
           <button class="secundario" type="submit">Buscar</button></form>
-          <div class="sugestoes" role="listbox" aria-label="Caixas encontradas" hidden></div></div>
+          <div class="sugestoes" data-tipo="caixa" role="listbox" aria-label="Caixas encontradas" hidden></div></div>
         ${cx ? `<p class="dica sob caixa-achada">Caixa encontrada: código ${esc(cx.id)}.</p>` : achadas}
         ${alertas.length ? `<div class="aviso sob">${alertas.map(esc).join('<br>')}</div>` : ''}
         <div class="campo"><span>Porta FTTH</span><div class="busca">
@@ -915,14 +973,15 @@
         ${a.logins.total > a.logins.opcoes.length ? `<p class="dica">Mostrando ${a.logins.opcoes.length} de ${a.logins.total}. Digite mais do login para filtrar.</p>` : ''}`;
     }
     const login = `<div class="painel"><h3>Login do cliente (PPPoE)</h3>
-      <form class="busca" data-acao="buscar-login">
-        <input type="text" data-acao="aut-texto" data-id="login" value="${esc(a.textoLogin)}" placeholder="Digite o login PPPoE" aria-label="Login PPPoE" autocomplete="off">
+      <div class="campo com-sugestoes"><form class="busca" data-acao="buscar-login">
+        <input type="text" data-acao="aut-texto" data-id="login" value="${esc(a.textoLogin)}" placeholder="Comece a digitar o login (3 letras ou mais)" aria-label="Login PPPoE" autocomplete="off">
         <button class="primario" type="submit">Buscar</button></form>
+        <div class="sugestoes" data-tipo="login" role="listbox" aria-label="Logins encontrados" hidden></div></div>
       ${achados}
-      ${l ? linhas([['Login', `${esc(l.login)} · ${l.online ? 'online' : 'offline'}`], ['Cliente', esc(l.cliente || '—')],
+      <div class="login-achado">${l ? linhas([['Login', `${esc(l.login)} · ${l.online ? 'online' : 'offline'}`], ['Cliente', esc(l.cliente || '—')],
     ['Situação do contrato', esc(l.contrato?.statusTexto || '—')], ['Endereço', esc(l.endereco || '—')]]) : ''}
       ${l && !l.contrato ? '<div class="aviso sob">Este login não está ligado a um contrato no IXC.</div>' : ''}
-      ${atual ? `<div class="aviso sob">Este login já tem uma ONU: <b>${esc(atual.serial)}</b>${cxAtual ? `, na caixa ${esc(cxAtual)}${atual.porta ? `, porta ${esc(atual.porta)}` : ''}` : ''}. Só siga se for troca de equipamento.${atual.idOlt && atual.idOlt !== String(onu.idOlt) ? ' <b>O cadastro atual está em outro transmissor.</b>' : ''}</div>` : ''}</div>`;
+      ${atual ? `<div class="aviso sob">Este login já tem uma ONU: <b>${esc(atual.serial)}</b>${cxAtual ? `, na caixa ${esc(cxAtual)}${atual.porta ? `, porta ${esc(atual.porta)}` : ''}` : ''}. Só siga se for troca de equipamento.${atual.idOlt && atual.idOlt !== String(onu.idOlt) ? ' <b>O cadastro atual está em outro transmissor.</b>' : ''}</div>` : ''}</div></div>`;
 
     const falta = o ? faltaNaAutorizacao() : ['configuração'];
     const final = a.conferir && !falta.length
@@ -935,21 +994,47 @@
 
   function corpoOnus() {
     if (st.aut) return corpoAutorizar();
-    const d = st.lista.dados;
-    return `<div class="aviso">O botão Autorizar abre o formulário, mas ainda não grava: a autorização continua no IXC. A lista mostra o que está gravado no IXC e pode não incluir uma ONU ligada agora há pouco.</div>
-      <div class="painel"><h3>${d ? `${d.total} ONU(s) aguardando autorização` : 'ONUs aguardando autorização'} <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></h3>
-      ${listaEstado()}
-      ${d?.avisos?.length ? `<div class="aviso">${d.avisos.map(esc).join('<br>')}</div>` : ''}
-      ${d && d.total && !d.onus.length ? `<div class="aviso">O IXC informa ${d.total} ONU(s) pendente(s), mas não enviou os dados delas ao painel. Confira no IXC. Para ajuste, envie: <b>${esc(d.formatoRecebido || 'sem detalhes')}</b></div>` : ''}
-      ${d && d.onus.length && d.onus.length < d.total ? `<div class="aviso">Mostrando ${d.onus.length} de ${d.total}. Confira as demais no IXC.</div>` : ''}
-      ${d?.camposRecebidos ? `<div class="aviso">O IXC devolveu campos com nomes que o painel não conhece. Envie esta lista para ajuste: <b>${esc(d.camposRecebidos.join(', '))}</b></div>` : ''}
-      ${d && !d.total ? '<p class="dica">Nenhuma ONU pendente.</p>' : ''}
-      ${d && d.onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th>${d.onus.some((o) => o.data) ? '<th>Data</th>' : ''}${d.onus.some((o) => o.outros) ? '<th>Outros dados do IXC</th>' : ''}<th></th></tr></thead><tbody>
-        ${d.onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b></td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td>${d.onus.some((x) => x.data) ? `<td>${esc(!o.data ? '—' : o.data.includes('/') ? o.data : dataBr(o.data))}</td>` : ''}${d.onus.some((x) => x.outros) ? `<td>${esc(o.outros || '—')}</td>` : ''}
+    const l = st.lista;
+    return `<div class="aviso">O botão Autorizar abre o formulário, mas ainda não grava: a autorização continua no IXC.</div>
+      <div class="painel"><div class="filtros onus">
+        <input type="search" data-acao="onu-filtro" data-id="filtro" value="${esc(l.filtro || '')}" placeholder="Filtrar por serial, PON ou modelo" aria-label="Filtrar ONUs" autocomplete="off">
+        <select data-acao="onu-olt" aria-label="OLT">${opcoesOlt()}</select>
+        <label><input type="checkbox" data-acao="onu-auto" ${l.auto === false ? '' : 'checked'}> Atualizar a cada minuto</label>
+        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></div>
+      <div id="lista-onus">${listaOnus()}</div></div>`;
+  }
+
+  function oltsDaLista() {
+    const l = st.lista;
+    return [...new Set([...(l.dados?.onus || []).map((o) => o.olt), l.olt].filter(Boolean))].sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true }));
+  }
+  const opcoesOlt = () => `<option value="">Todas as OLTs</option>${oltsDaLista().map((x) => `<option ${x === st.lista.olt ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
+
+  function onusFiltradas() {
+    const l = st.lista; const t = compacto(l.filtro || '');
+    return l.dados.onus.filter((o) => (!l.olt || o.olt === l.olt) && (!t || [o.serial, o.pon, o.modelo].some((x) => compacto(x || '').includes(t))))
+      .sort((x, y) => l.novas.has(chaveOnu(y)) - l.novas.has(chaveOnu(x)));
+  }
+
+  function listaOnus() {
+    const l = st.lista; const d = l.dados;
+    if (!d) return listaEstado();
+    const onus = onusFiltradas(); const temFiltro = onus.length !== d.onus.length;
+    const hora = l.atualizadoEm?.toLocaleTimeString('pt-BR').slice(0, 5);
+    return `${listaEstado()}
+      <h3>${temFiltro ? `${onus.length} de ${d.total}` : d.total} ONU(s) aguardando autorização <small>atualizado às ${esc(hora)}</small></h3>
+      ${l.novas.size ? `<div class="aviso novidade" role="status">${l.novas.size === 1 ? 'Chegou 1 ONU nova' : `Chegaram ${l.novas.size} ONUs novas`} desde que você abriu a lista.</div>` : ''}
+      ${l.falhou ? `<div class="aviso">Não consegui atualizar agora: ${esc(l.falhou)}. A lista abaixo é das ${esc(hora)}.</div>` : ''}
+      ${d.avisos?.length ? `<div class="aviso">${d.avisos.map(esc).join('<br>')}</div>` : ''}
+      ${d.total && !d.onus.length ? `<div class="aviso">O IXC informa ${d.total} ONU(s) pendente(s), mas não enviou os dados delas ao painel. Confira no IXC. Para ajuste, envie: <b>${esc(d.formatoRecebido || 'sem detalhes')}</b></div>` : ''}
+      ${d.onus.length && d.onus.length < d.total ? `<div class="aviso">O IXC enviou ${d.onus.length} de ${d.total}. Confira as demais no IXC.</div>` : ''}
+      ${d.camposRecebidos ? `<div class="aviso">O IXC devolveu campos com nomes que o painel não conhece. Envie esta lista para ajuste: <b>${esc(d.camposRecebidos.join(', '))}</b></div>` : ''}
+      ${!d.total ? '<p class="dica">Nenhuma ONU pendente.</p>' : d.onus.length && !onus.length ? '<p class="dica">Nenhuma ONU com esse filtro.</p>' : ''}
+      ${onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th>${d.onus.some((o) => o.data) ? '<th>Data</th>' : ''}${d.onus.some((o) => o.outros) ? '<th>Outros dados do IXC</th>' : ''}<th></th></tr></thead><tbody>
+        ${onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b>${l.novas.has(chaveOnu(o)) ? ' <span class="situacao vaga">Nova</span>' : ''}</td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td>${d.onus.some((x) => x.data) ? `<td>${esc(!o.data ? '—' : o.data.includes('/') ? o.data : dataBr(o.data))}</td>` : ''}${d.onus.some((x) => x.outros) ? `<td>${esc(o.outros || '—')}</td>` : ''}
           <td class="acoes">${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}
             ${o.serial && o.idOlt && o.pon ? `<button class="mini forte" data-acao="autorizar" data-id="${esc(o.id)}">Autorizar</button>` : ''}</td></tr>`).join('')}
-      </tbody></table></div>` : ''}
-    </div>`;
+      </tbody></table></div>` : ''}`;
   }
 
   function listaEstado() {
@@ -976,7 +1061,11 @@
   function render() {
     salvarRascunho();
     if (st.tarefa !== 'atendimento') {
+      const f = document.activeElement;
+      const campo = f?.matches?.('#app input[data-id]') && { sel: `input[data-acao="${f.dataset.acao}"][data-id="${f.dataset.id}"]`, ini: f.selectionStart, fim: f.selectionEnd };
       app.innerHTML = cabecalho() + (st.tarefa ? telaTarefa() : telaMenu());
+      const novo = campo && app.querySelector(campo.sel);
+      if (novo) { novo.focus({ preventScroll: true }); novo.setSelectionRange(campo.ini, campo.fim); }
       app.querySelector('dialog')?.showModal();
       return;
     }
@@ -1046,9 +1135,9 @@
       case 'menu': sairPara(null); break;
       case 'tarefa': irPara(el.dataset.t); break;
       case 'autorizar': abrirAutorizacao(el.dataset.id); break;
-      case 'fechar-autorizar': st.aut = null; render(); break;
+      case 'fechar-autorizar': st.aut = null; render(); atualizarOnus(); break;
       case 'aut-login': buscarLogin(st.aut.textoLogin, el.dataset.id); break;
-      case 'aut-sugestao': escolherCaixa(st.aut.sugestoes.find((c) => c.id === el.dataset.id)); break;
+      case 'aut-sugestao': escolherSugestao(st.aut.sugestoes.find((c) => c.id === el.dataset.id)); break;
       case 'aut-caixa': escolherCaixa(st.aut.achadas.find((c) => c.id === el.dataset.id)); break;
       case 'aut-editar': st.aut.editar = !st.aut.editar; render(); break;
       case 'aut-listar': listarPortas(); break;
@@ -1087,6 +1176,10 @@
       st.aut[el.dataset.id] = el.value.trim();
       st.aut.conferir = false;
       render();
+    } else if (acao === 'onu-olt') {
+      st.lista.olt = el.value; desenharOnus();
+    } else if (acao === 'onu-auto') {
+      st.lista.auto = el.checked; atualizarOnus();
     } else if (acao === 'os-status') {
       carregarLista({ status: el.value, pagina: 1 });
     } else if (acao === 'os-ordem') {
@@ -1102,9 +1195,12 @@
     const el = ev.target;
     const acao = el.dataset.acao;
     if (acao === 'campo') st.campos[el.dataset.id] = el.value;
-    else if (acao === 'aut-texto') {
+    else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {
       // Texto mudou: o que estava escolhido deixa de valer até buscar de novo
-      if (el.dataset.id === 'login') Object.assign(st.aut, { textoLogin: el.value, login: null, conferir: false });
+      if (el.dataset.id === 'login') {
+        Object.assign(st.aut, { textoLogin: el.value, login: null, logins: null, conferir: false });
+        digitandoLogin();
+      }
       else {
         Object.assign(st.aut, { textoCaixa: el.value, caixa: null, ocupadas: null, conferir: false });
         digitandoCaixa();
@@ -1129,16 +1225,16 @@
 
   // Setas e Enter na lista de caixas; Esc ou clique fora escondem
   app.addEventListener('keydown', (ev) => {
-    if (!ev.target.matches('[data-acao="aut-texto"][data-id="caixa"]')) return;
+    if (!ev.target.matches('[data-acao="aut-texto"]')) return;
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); marcarSugestao(ev.key === 'ArrowDown' ? 1 : -1); }
-    else if (ev.key === 'Escape' || ev.key === 'Tab') mostrarSugestoes([]);
-    else if (ev.key === 'Enter' && st.aut.marcada >= 0 && st.aut.sugestoes?.[st.aut.marcada] && !app.querySelector('.sugestoes').hidden) {
+    else if (ev.key === 'Escape' || ev.key === 'Tab') esconderSugestoes();
+    else if (ev.key === 'Enter' && st.aut.marcada >= 0 && st.aut.sugestoes?.[st.aut.marcada] && app.querySelector('.sugestoes:not([hidden])')) {
       ev.preventDefault();
-      escolherCaixa(st.aut.sugestoes[st.aut.marcada]);
+      escolherSugestao(st.aut.sugestoes[st.aut.marcada]);
     }
   });
   document.addEventListener('mousedown', (ev) => {
-    if (st.aut && !ev.target.closest('.com-sugestoes')) mostrarSugestoes([]);
+    if (st.aut && !ev.target.closest('.com-sugestoes')) esconderSugestoes();
   });
 
   app.addEventListener('submit', (ev) => {
