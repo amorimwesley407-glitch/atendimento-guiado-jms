@@ -373,6 +373,31 @@ const CAMPOS_PON = ['ponid', 'pon_id', 'pon', 'porta_pon', 'ponno', 'interface']
 const CAMPOS_MODELO = ['onu_tipo', 'tipo_onu', 'onutype', 'onu_type', 'modelo', 'equipamento'];
 const CAMPOS_DATA_ONU = ['data', 'data_hora', 'data_cadastro', 'data_busca', 'ultima_atualizacao'];
 
+// A grade do IXC não diz o nome das colunas: reconhece pelo formato só o que é inconfundível
+// (serial, PON, data, nome da OLT) e devolve o resto como veio, em "outros"
+const PADRAO_SERIAL = /\b(?:[0-9A-F]{16}|[A-Z]{4}-?[0-9A-F]{8}|(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2})\b/i;
+const PADRAO_PON = /^\d{1,2}[/-]\d{1,2}(?:[/-]\d{1,2}){0,2}$/;
+const PADRAO_DATA = /^(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})(?: \d{2}:\d{2}(?::\d{2})?)?$/;
+
+function onuDasCelulas(o, nomes) {
+  const resto = o._celulas.filter((v) => v && v !== '-' && v !== String(o.id));
+  const retirar = (teste) => {
+    const i = resto.findIndex(teste);
+    return i < 0 ? null : resto.splice(i, 1)[0];
+  };
+  const nomesOlt = new Set([...nomes.values()].map((n) => n.trim()).filter(Boolean));
+  const serial = retirar((v) => PADRAO_SERIAL.test(v));
+  return {
+    id: o.id,
+    serial: serial && serial.match(PADRAO_SERIAL)[0],
+    olt: retirar((v) => nomesOlt.has(v)) || (o.id_olt && nomes.get(String(o.id_olt))) || null,
+    data: retirar((v) => PADRAO_DATA.test(v)),
+    pon: retirar((v) => PADRAO_PON.test(v)),
+    modelo: null,
+    outros: resto.join(' · ') || null,
+  };
+}
+
 async function onusNaoAutorizadas() {
   const geral = await fonte.listar('fh_onu_nao_autorizadas', { query: '1', oper: '>=', rp: 200 });
   const nomes = new Map();
@@ -393,11 +418,12 @@ async function onusNaoAutorizadas() {
     const partes = await Promise.all([...nomes.keys()].map((id) => fonte
       .listarPorGrid('fh_onu_nao_autorizadas', [{ TB: 'id_olt', OP: '=', P: id }])
       .then((x) => x.registros.map((o) => ({ ...o, id_olt: o.id_olt || id })))
-      .catch((e) => { avisos.push(`${nomes.get(id) || `OLT #${id}`}: ${e.message}`); return []; })));
+      .catch((e) => { if (!/nenhuma onu/i.test(e.message)) avisos.push(`${nomes.get(id) || `OLT #${id}`}: ${e.message}`); return []; })));
     // Se o IXC ignorar o filtro, a mesma ONU volta em todas as OLTs
     registros = [...new Map(partes.flat().map((o) => [String(o.id), o])).values()];
   }
   const onus = registros.map((o) => {
+    if (o._celulas) return onuDasCelulas(o, nomes);
     const idOlt = String(o.id_olt || o.id_transmissor || '');
     return {
       id: o.id,
@@ -415,7 +441,7 @@ async function onusNaoAutorizadas() {
     // Total informado sem nenhuma ONU: descreve a resposta (só nomes de campos, sem valores)
     formatoRecebido: !onus.length ? geral.formato : null,
     // Só os nomes dos campos, para ajustar a leitura se o IXC usar outros
-    camposRecebidos: onus.some((o) => !o.serial) ? Object.keys(registros[0]) : null,
+    camposRecebidos: onus.some((o) => !o.serial && !o.outros) ? Object.keys(registros[0]) : null,
   };
 }
 

@@ -79,12 +79,25 @@ async function listarPorGrid(tabela, grid) {
   return lerLista(await requisicao(tabela, { grid_param: JSON.stringify(grid) }, { listar: true }));
 }
 
+// Células da grade podem trazer HTML (ícones, links): fica só o texto
+function limparCelula(v) {
+  if (v === null || v === undefined || typeof v === 'object') return '';
+  return String(v).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+}
+
 function lerLista(r) {
   if (r && r.type === 'error') throw new Error(`IXC: ${r.message || 'erro na consulta'}`);
   // "registros" costuma ser lista, mas pode vir como objeto ({"1": {...}, "2": {...}})
   const bruto = r?.registros;
   const registros = (Array.isArray(bruto) ? bruto : Object.values(bruto && typeof bruto === 'object' ? bruto : {}))
     .filter((x) => x && typeof x === 'object');
+  // Formato de grade (ONUs não autorizadas): rows: [{ id, cell: [valores sem nome] }]
+  if (!registros.length && Array.isArray(r?.rows)) {
+    for (const linha of r.rows) {
+      if (Array.isArray(linha?.cell)) registros.push({ id: linha.id, _celulas: linha.cell.map(limparCelula) });
+      else if (linha?.cell && typeof linha.cell === 'object') registros.push({ ...linha.cell, id: linha.id ?? linha.cell.id });
+    }
+  }
   const total = Number(r?.total || 0);
   return { total, registros, formato: total && !registros.length ? descreverFormato(r) : null };
 }
