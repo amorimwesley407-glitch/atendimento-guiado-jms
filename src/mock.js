@@ -109,8 +109,8 @@ const onusPendentes = [
   { id: '52', id_olt: '2', mac: 'ZTEGAA000002', ponid: '0/2/3', onu_tipo: 'F670L', data: dataHora(0, '09:10:00') },
 ];
 const olts = [
-  { id: '1', descricao: 'OLT Centro', login: 'admin', senha: 'nao-pode-vazar' },
-  { id: '2', descricao: 'OLT Km 18', login: 'admin', senha: 'nao-pode-vazar' },
+  { id: '1', descricao: '1° OLT OSASCO', login: 'admin', senha: 'nao-pode-vazar' },
+  { id: '2', descricao: '6° OLT PIRITUBA', login: 'admin', senha: 'nao-pode-vazar' },
 ];
 
 const assuntos = [{ id: '12', assunto: 'Reparo - sem conexão' }, { id: '20', assunto: 'Visita técnica - Wi-Fi' }];

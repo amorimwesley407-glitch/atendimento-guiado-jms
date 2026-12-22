@@ -5,6 +5,7 @@
   const FLUXO = window.FLUXO;
   const ETAPAS = window.ETAPAS;
   const MENU = window.MENU || [];
+  const VLANS = window.VLANS || {};
   const app = document.getElementById('app');
   if (!FLUXO || !ETAPAS) {
     app.innerHTML = '<main class="conteudo"><div class="erro"><b>O arquivo public/flows.js está com erro e não abriu.</b> Veja a linha indicada na janela preta do painel, corrija e recarregue a página.</div></main>';
@@ -645,7 +646,7 @@
     window.scrollTo(0, 0);
     try {
       aut.opcoes = await api(`/api/onus/opcoes?${new URLSearchParams({ olt: onu.idOlt, pon: onu.pon })}`);
-      if (!aut.vlan) aut.vlan = aut.opcoes.vlans[0]?.valor || '';
+      if (!aut.vlan) aut.vlan = aut.opcoes.vlans[0]?.valor || vlanDaOlt(onu.olt);
     } catch (e) { aut.erro = e.message; }
     if (st.aut === aut) render();
   }
@@ -688,6 +689,9 @@
     if (st.aut === aut && aut.caixa === caixa) { aut.ocupadas = ocupadas; render(); }
   }
 
+  const nomeVlan = (v) => (VLANS[v] ? `${v} · ${VLANS[v]}` : String(v));
+  // VLAN da região que aparece no nome da OLT (ex.: "6° OLT ... PIRITUBA" → 106)
+  const vlanDaOlt = (olt) => Object.keys(VLANS).find((v) => semAcento(olt).includes(semAcento(VLANS[v]))) || '';
   const nomeProjeto = (id) => st.aut.opcoes.projetos.find((x) => x.id === id)?.nome || `Projeto #${id}`;
 
   // Projeto preenchido sozinho: cadastro do login, depois a caixa, depois o mais usado na PON
@@ -758,7 +762,7 @@
     return [
       ['Serial', a.onu.serial], ['Transmissor', a.onu.olt], ['PON', a.onu.pon], ['Modelo', a.onu.modelo || '—'],
       ['Login', a.login.login], ['Cliente', a.login.cliente || '—'], ['Contrato', a.login.contrato ? `${a.login.contrato.id} · ${a.login.contrato.plano}` : '—'],
-      ['Projeto', nomeProjeto(projetoAtual().id)], ['VLAN', a.vlan], ['Perfil', o.perfis.find((x) => x.id === a.perfil).nome],
+      ['Projeto', nomeProjeto(projetoAtual().id)], ['VLAN', nomeVlan(a.vlan)], ['Perfil', o.perfis.find((x) => x.id === a.perfil).nome],
       ['Caixa / porta', `${a.caixa.nome} (cód. ${a.caixa.id}) / ${a.porta}`],
     ];
   }
@@ -779,8 +783,12 @@
     else if (!o) rede = carregandoHtml('Buscando VLAN, perfis e caixas no IXC…');
     else {
       const v = o.vlans[0];
-      const baseVlan = v ? `Sugerida: VLAN ${v.valor}, usada por ${v.qtd} de ${o.vizinhas} ONUs desta PON.${o.vlans.length > 1 ? ` Também em uso: ${o.vlans.slice(1, 5).map((x) => `${x.valor} (${x.qtd})`).join(', ')}.` : ''}`
-        : 'Sem sugestão: nenhuma ONU desta PON tem VLAN gravada no IXC. Preencha à mão.';
+      const daOlt = vlanDaOlt(onu.olt);
+      const baseVlan = v ? `Sugerida: VLAN ${nomeVlan(v.valor)}, usada por ${v.qtd} de ${o.vizinhas} ONUs desta PON.${o.vlans.length > 1 ? ` Também em uso: ${o.vlans.slice(1, 5).map((x) => `${nomeVlan(x.valor)} (${x.qtd})`).join(', ')}.` : ''}`
+        : daOlt ? `Sugerida: VLAN ${nomeVlan(daOlt)}, pela região da OLT. Esta PON ainda não tem ONU com VLAN gravada no IXC.`
+          : 'Sem sugestão: esta PON não tem ONU com VLAN gravada e a região da OLT não está cadastrada. Preencha à mão.';
+      const vlanErrada = daOlt && a.vlan && a.vlan !== daOlt
+        ? `Esta OLT é de ${VLANS[daOlt]}, que usa a VLAN ${daOlt}. A preenchida é ${nomeVlan(a.vlan)}. Confira.` : '';
       const cx = a.caixa;
       let porta = '';
       if (a.verPortas && !cx) porta = a.achadas ? '' : '<p class="dica">Digite a caixa acima para listar as portas.</p>';
@@ -812,8 +820,10 @@
         <p class="dica sob">É a OLT que está enxergando esta ONU.</p>
         <label class="campo"><span>Projeto</span><select data-acao="aut-campo" data-id="projetoManual">${op('', 'Selecione…', pj.id)}${listaPj.map((x) => op(x.id, x.nome, pj.id)).join('')}</select></label>
         <p class="dica sob">Projeto ${esc(pj.origem)}.</p>
-        <label class="campo"><span>VLAN</span><input type="text" inputmode="numeric" maxlength="4" data-acao="aut-campo" data-id="vlan" value="${esc(a.vlan)}"></label>
+        <label class="campo"><span>VLAN</span><input type="text" inputmode="numeric" maxlength="4" data-acao="aut-campo" data-id="vlan" value="${esc(a.vlan)}" list="lista-vlans"></label>
+        <datalist id="lista-vlans">${Object.keys(VLANS).map((n) => `<option value="${esc(n)}">${esc(VLANS[n])}</option>`).join('')}</datalist>
         <p class="dica sob">${esc(baseVlan)}</p>
+        ${vlanErrada ? `<div class="aviso sob">${esc(vlanErrada)}</div>` : ''}
         <label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${grupos(o.perfis, a.perfil)}</select></label>
         <div class="campo"><span>Caixa (CTO)</span><form class="busca" data-acao="buscar-caixa">
           <input type="text" data-acao="aut-texto" data-id="caixa" value="${esc(a.textoCaixa)}" placeholder="Código ou nome da caixa" aria-label="Caixa" autocomplete="off">
