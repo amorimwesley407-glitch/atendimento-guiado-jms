@@ -45,6 +45,14 @@ const config = {
   ixcUsuarioId: process.env.IXC_USUARIO_ID || '',
   ixcToken: process.env.IXC_TOKEN || '',
   ixcIgnorarSsl: (process.env.IXC_IGNORAR_SSL || 'false').toLowerCase() === 'true',
+  // Token separado para gravar (opcional); sem ele, usa o mesmo da leitura
+  ixcTokenGravacao: process.env.IXC_TOKEN_GRAVACAO || '',
+  // Autorização de ONU: só existe o modo "teste", preso a um serial e um login
+  gravacaoOnu: {
+    modo: (process.env.GRAVACAO_ONU || 'desligada').trim().toLowerCase(),
+    serial: (process.env.ONU_TESTE_SERIAL || '').trim().toUpperCase(),
+    login: (process.env.ONU_TESTE_LOGIN || '').trim(),
+  },
   debugApi: (process.env.DEBUG_API || 'false').toLowerCase() === 'true',
   // Limites de potência óptica (dBm) usados no diagnóstico automático
   // Padrão JMS (mesmo do mcp-isp): RX entre -17 e -25 dBm

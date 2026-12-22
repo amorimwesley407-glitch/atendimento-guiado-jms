@@ -1,8 +1,8 @@
-# Atendimento Guiado JMS — etapa 1 (IXC, somente leitura)
+# Atendimento Guiado JMS
 
 Painel local que conduz o atendente passo a passo, com base no protótipo
-"Atendimento Guiado JMS". Nesta etapa ele **só consulta** o IXC Provedor:
-nada é alterado no IXC.
+"Atendimento Guiado JMS". Ele **só consulta** o IXC
+Provedor. A única exceção é autorizar ONU, que vem desligada (veja abaixo).
 
 ## Como rodar
 
@@ -80,11 +80,25 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 
 O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
 segunda via / Pix, OS em aberto e ONUs para autorizar. Textos e ordem ficam em
-`window.MENU`, no `public/flows.js`. Todas são **somente leitura**: a lista de
-ONUs não autoriza nada.
+`window.MENU`, no `public/flows.js`. Todas são somente leitura, exceto autorizar ONU, que vem desligada.
 
-O botão **Autorizar** abre um formulário com a VLAN sugerida pelas ONUs da mesma
-PON, perfil, caixa e porta. Ele ainda **não grava**: só confere e copia os dados.
+O botão **Autorizar** abre um formulário: você informa login, caixa, porta e
+perfil, e o resto vem preenchido.
+
+### Gravação (autorizar de verdade)
+
+Vem **desligada**. No modo de teste, só aceita uma ONU e um login:
+
+```
+GRAVACAO_ONU=teste
+ONU_TESTE_SERIAL=serial da ONU de bancada
+ONU_TESTE_LOGIN=login do cliente de teste
+```
+
+São três etapas, cada uma com seu botão: criar o cadastro, salvar os dados e
+autorizar na OLT. O painel relê o cadastro depois de cada uma e para se algo não
+bater. Tudo fica registrado em `dados/autorizacoes.jsonl`. Troca de equipamento
+(login que já tem ONU) ainda não é feita pelo painel.
 
 As VLANs de cada OLT ficam em `window.VLANS`, no `public/flows.js`.
 

@@ -1,0 +1,158 @@
+// Autorização de ONU no IXC — ÚNICA parte do painel que grava.
+// Segue a mesma sequência da tela "Cliente fibra": criar o cadastro, Salvar, Autorizar ONU.
+//
+// Travas:
+//  - desligada por padrão; no modo de teste só aceita o serial e o login definidos no .env
+//  - o navegador só manda as escolhas; ids e situação atual são sempre relidos do IXC
+//  - nenhuma etapa é repetida sozinha, nem quando o IXC demora ou não responde
+//  - cada etapa é registrada em dados/autorizacoes.jsonl antes e depois da chamada
+const fs = require('fs');
+const path = require('path');
+const config = require('./env');
+const servicos = require('./servicos');
+
+const REGISTRO = path.join(__dirname, '..', 'dados', 'autorizacoes.jsonl');
+const FIBRA = 'radpop_radio_cliente_fibra';
+const NOMES = { 1: 'Criar o cadastro', 2: 'Salvar os dados', 3: 'Autorizar na OLT' };
+const emAndamento = new Set();
+
+const igual = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+const vazio = (v) => ['', '0', 'null', 'undefined'].includes(String(v ?? '').trim());
+const recusar = (msg) => Object.assign(new Error(msg), { status: 400 });
+const esperar = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+function situacao() {
+  const { modo, serial, login } = config.gravacaoOnu;
+  return { ativa: modo === 'teste' && Boolean(serial && login), serial, login };
+}
+
+function registrar(dados) {
+  fs.mkdirSync(path.dirname(REGISTRO), { recursive: true });
+  fs.appendFileSync(REGISTRO, `${JSON.stringify({ quando: new Date().toISOString(), ...dados })}\n`);
+}
+
+// Resposta do IXC para mostrar na tela, sem senhas e sem textos enormes
+function resumir(resposta) {
+  if (typeof resposta === 'string') return resposta.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500);
+  return JSON.stringify(resposta, (k, v) => (/senha|password|token|secret/i.test(k) ? '***' : v), 1)?.slice(0, 1500) || '';
+}
+
+const cadastrosDoSerial = async (serial) => (await servicos.fonte.listar(FIBRA, { qtype: `${FIBRA}.mac`, query: serial, oper: '=', rp: 5 })).registros;
+
+// Confere tudo de novo no servidor; devolve o que será gravado
+async function validar(p) {
+  const s = situacao();
+  if (!s.ativa) throw recusar('A gravação está desligada no .env');
+  if (!igual(p.serial, s.serial)) throw recusar(`Modo de teste: só a ONU ${s.serial} pode ser autorizada`);
+  for (const [campo, nome] of [['idOlt', 'Transmissor'], ['idLogin', 'Login'], ['idProjeto', 'Projeto'], ['idCaixa', 'Caixa'], ['porta', 'Porta'], ['idPerfil', 'Perfil'], ['vlan', 'VLAN']]) {
+    if (!/^[1-9]\d*$/.test(String(p[campo] ?? ''))) throw recusar(`${nome} inválido`);
+  }
+  if (Number(p.vlan) > 4094) throw recusar('VLAN inválida');
+  const [{ login }, perfil, { ocupadas }] = await Promise.all([
+    servicos.loginPorId(p.idLogin),
+    servicos.fonte.listar('radpop_radio_cliente_fibra_perfil', { query: p.idPerfil, oper: '=', rp: 1 }).then((r) => r.registros[0]),
+    servicos.portasOcupadas(p.idCaixa),
+  ]);
+  if (!igual(login.login, s.login)) throw recusar(`Modo de teste: só o login ${s.login} pode ser usado`);
+  if (!login.contrato) throw recusar('O login não está ligado a um contrato');
+  if (!perfil) throw recusar('Perfil não encontrado no IXC');
+  if (login.atual && !igual(login.atual.serial, p.serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
+  if (ocupadas.some((x) => Number(x.porta) === Number(p.porta) && x.idLogin !== login.id)) throw recusar(`A porta ${p.porta} foi ocupada por outro cliente`);
+  const campos = {
+    id_transmissor: p.idOlt, id_projeto: p.idProjeto, id_caixa_ftth: p.idCaixa, porta_ftth: p.porta,
+    id_contrato: login.contrato.id, id_login: login.id, nome: login.login, id_perfil: p.idPerfil, vlan: p.vlan,
+  };
+  return { campos: Object.fromEntries(Object.entries(campos).map(([k, v]) => [k, String(v)])), comando: String(perfil.comando || '') };
+}
+
+const comparar = (campos, registro) => Object.entries(campos).map(([campo, esperado]) => ({
+  campo, esperado, gravado: String(registro?.[campo] ?? ''), ok: igual(esperado, registro?.[campo]),
+}));
+
+function cadastroUnico(lista, campos) {
+  if (lista.length > 1) throw recusar(`O IXC tem ${lista.length} cadastros com este serial. Resolva no IXC antes.`);
+  const r = lista[0] || null;
+  if (r && !vazio(r.id_login) && !igual(r.id_login, campos.id_login)) throw recusar(`Este serial já está no cadastro ${r.id}, de outro login`);
+  return r;
+}
+
+// Faz a chamada que grava. Erro ou demora não é repetido: quem decide é a releitura do cadastro
+async function chamar(metodo, caminho, corpo) {
+  try {
+    const r = await servicos.fonte.gravar(metodo, caminho, corpo);
+    return { resposta: resumir(r), recusada: r?.type === 'error' };
+  } catch (e) {
+    return { resposta: e.message, recusada: false, falhou: true };
+  }
+}
+
+const ETAPAS = {
+  async 1(p, { campos }) {
+    const existente = cadastroUnico(await cadastrosDoSerial(p.serial), campos);
+    if (existente) return { ok: true, idFibra: existente.id, mensagem: `O cadastro ${existente.id} já existe para esta ONU. Nada foi criado.` };
+    // O id da ONU pendente pode mudar a cada consulta: busca o atual pelo serial
+    const pendente = (await servicos.onusNaoAutorizadas()).onus.filter((o) => igual(o.serial, p.serial) && igual(o.idOlt, p.idOlt));
+    if (pendente.length !== 1) throw recusar('Esta ONU não está mais na lista de pendentes desta OLT');
+    const c = await chamar('POST', 'fh_onu_nao_autorizadas_22396', { get_id: String(pendente[0].id) });
+    let novo = null;
+    for (let i = 0; i < 3 && !novo; i++) { if (i) await esperar(1500); [novo] = await cadastrosDoSerial(p.serial); }
+    return {
+      ...c, ok: Boolean(novo) && !c.recusada, idFibra: novo?.id,
+      mensagem: novo ? `Cadastro ${novo.id} criado no IXC. A OLT ainda não foi configurada por esta tela.` : 'O IXC não criou o cadastro com este serial.',
+    };
+  },
+
+  async 2(p, { campos, comando }) {
+    const atual = cadastroUnico(await cadastrosDoSerial(p.serial), campos);
+    if (!atual) throw recusar('Cadastro não encontrado. Faça a etapa 1.');
+    if (!vazio(atual.onu_numero)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
+    // O IXC espera o cadastro inteiro: parte do que está gravado e troca só os campos escolhidos
+    const { id, ...resto } = atual;
+    const c = await chamar('PUT', `${FIBRA}/${id}`, { ...resto, ...campos, ...(comando ? { comandos: comando } : {}) });
+    const [lido] = await cadastrosDoSerial(p.serial);
+    const conferencia = [...comparar(campos, lido), { campo: 'comandos', esperado: 'preenchido', gravado: lido?.comandos ? 'preenchido' : 'vazio', ok: Boolean(lido?.comandos) }];
+    const ok = conferencia.every((x) => x.ok) && !c.recusada;
+    return { ...c, ok, idFibra: id, conferencia, mensagem: ok ? 'Dados salvos e conferidos no IXC.' : 'O que ficou gravado não bate com o que foi pedido.' };
+  },
+
+  async 3(p, { campos }) {
+    const atual = cadastroUnico(await cadastrosDoSerial(p.serial), campos);
+    if (!atual) throw recusar('Cadastro não encontrado. Faça a etapa 1.');
+    if (!vazio(atual.onu_numero)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
+    if (!atual.comandos || comparar(campos, atual).some((x) => !x.ok)) throw recusar('O cadastro mudou desde a etapa 2. Salve de novo antes de autorizar.');
+    const c = await chamar('POST', 'botao_gravar_dispositivo_22408', { id: String(atual.id) });
+    let lido = null;
+    for (let i = 0; i < 3 && vazio(lido?.onu_numero); i++) { if (i) await esperar(2000); [lido] = await cadastrosDoSerial(p.serial); }
+    const numero = vazio(lido?.onu_numero) ? null : lido.onu_numero;
+    const ok = Boolean(numero) && !c.recusada;
+    return {
+      ...c, ok, idFibra: atual.id,
+      mensagem: ok ? `ONU autorizada: número ${numero} na PON. Confira se o cliente conectou.`
+        : c.recusada ? 'O IXC recusou a autorização.'
+          : 'Não deu para confirmar. Não tente de novo: abra o cadastro no IXC e veja se a ONU foi autorizada.',
+    };
+  },
+};
+
+async function executar(etapa, p) {
+  const serial = String(p.serial || '').toUpperCase();
+  if (emAndamento.has(serial)) throw recusar('Já há uma etapa em andamento para esta ONU. Aguarde.');
+  emAndamento.add(serial);
+  try {
+    const dados = await validar(p);
+    const base = { etapa: `${etapa} - ${NOMES[etapa]}`, serial, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo, campos: dados.campos };
+    registrar({ evento: 'inicio', ...base }); // se não conseguir registrar, não grava no IXC
+    try {
+      const r = await ETAPAS[etapa](p, dados);
+      registrar({ evento: 'fim', ...base, ok: r.ok, idFibra: r.idFibra, mensagem: r.mensagem, resposta: r.resposta });
+      return { etapa, ...r };
+    } catch (e) {
+      registrar({ evento: 'erro', ...base, mensagem: e.message });
+      throw e;
+    }
+  } finally {
+    emAndamento.delete(serial);
+  }
+}
+
+module.exports = { executar, situacao };

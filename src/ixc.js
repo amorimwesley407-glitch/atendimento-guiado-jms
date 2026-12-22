@@ -1,15 +1,15 @@
-// Cliente da API (webservice) do IXC Provedor — somente leitura nesta etapa.
+// Cliente da API (webservice) do IXC Provedor — leitura, e gravação só para autorizar ONU (src/autorizar.js).
 const https = require('https');
 const http = require('http');
 const config = require('./env');
 
-function credencial() {
+function credencial(token = config.ixcToken) {
   // O token pode vir no formato "ID:HASH" ou só o HASH (com IXC_USUARIO_ID separado).
-  const t = config.ixcToken.includes(':') ? config.ixcToken : `${config.ixcUsuarioId}:${config.ixcToken}`;
+  const t = token.includes(':') ? token : `${config.ixcUsuarioId}:${token}`;
   return 'Basic ' + Buffer.from(t).toString('base64');
 }
 
-function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000 } = {}) {
+function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo = 'POST', token } = {}) {
   // Listagens usam GET com corpo JSON + header ixcsoft:listar (forma já validada no IXC da JMS pelo mcp-isp)
   return new Promise((resolve, reject) => {
     if (!config.ixcConfigurado) {
@@ -19,12 +19,12 @@ function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000 } = {}) 
     const dados = JSON.stringify(corpo || {});
     const lib = url.protocol === 'http:' ? http : https;
     const opcoes = {
-      method: listar ? 'GET' : 'POST',
+      method: listar ? 'GET' : metodo,
       hostname: url.hostname,
       port: url.port || undefined,
       path: url.pathname + url.search,
       headers: {
-        Authorization: credencial(),
+        Authorization: credencial(token),
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(dados),
         ...(listar ? { ixcsoft: 'listar' } : {}),
@@ -128,4 +128,9 @@ async function getBoletoBase64(idAreceber) {
   });
 }
 
-module.exports = { listar, listarPorGrid, getPix, getBoletoBase64, requisicao };
+// Gravar na OLT demora: espera até 2 minutos
+function gravar(metodo, caminho, corpo) {
+  return requisicao(caminho, corpo, { metodo, timeoutMs: 120000, token: config.ixcTokenGravacao || undefined });
+}
+
+module.exports = { listar, gravar, listarPorGrid, getPix, getBoletoBase64, requisicao };

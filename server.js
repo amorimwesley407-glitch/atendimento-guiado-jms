@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./src/env');
 const servicos = require('./src/servicos');
+const autorizar = require('./src/autorizar');
 const { validarFluxo } = require('./src/validar-fluxo');
 
 const PUBLICO = path.join(__dirname, 'public');
@@ -55,6 +56,7 @@ const rotas = [
       aviso: config.infoEnv.aviso,
     },
     fluxo: validarFluxo(),
+    gravacaoOnu: autorizar.situacao(),
   })],
 
   ['GET', /^\/api\/teste-conexao$/, async () => {
@@ -117,7 +119,38 @@ const rotas = [
   }],
 ];
 
+// Só aceita gravação pedida pela própria página do painel. O cabeçalho próprio obriga o navegador
+// a pedir permissão quando a origem é outro site, e o servidor nunca a concede.
+function pedidoDoPainel(req) {
+  const host = `(localhost|127\\.0\\.0\\.1):${config.porta}`;
+  return new RegExp(`^${host}$`).test(req.headers.host || '')
+    && new RegExp(`^http://${host}$`).test(req.headers.origin || '')
+    && req.headers['x-painel'] === '1';
+}
+
+function lerCorpo(req) {
+  return new Promise((resolve, reject) => {
+    let t = '';
+    req.on('data', (c) => { t += c; if (t.length > 10000) { reject(new Error('Pedido grande demais')); req.destroy(); } });
+    req.on('end', () => { try { resolve(JSON.parse(t)); } catch { reject(new Error('Pedido inválido')); } });
+    req.on('error', reject);
+  });
+}
+
 async function tratarApi(req, res, url) {
+  const mAut = url.pathname.match(/^\/api\/onus\/autorizar\/([123])$/);
+  if (mAut && req.method === 'POST') {
+    if (!pedidoDoPainel(req)) return json(res, 403, { erro: 'Pedido recusado: não veio do painel' });
+    try {
+      const r = await autorizar.executar(Number(mAut[1]), await lerCorpo(req));
+      log(`GRAVAÇÃO etapa ${mAut[1]}: ${r.ok ? 'ok' : 'NÃO CONFIRMADA'} — ${r.mensagem}`);
+      return json(res, 200, r);
+    } catch (e) {
+      log('ERRO', url.pathname, e.message);
+      return json(res, e.status || 502, { erro: e.message });
+    }
+  }
+
   // Boleto em PDF (resposta binária)
   const mPdf = url.pathname.match(/^\/api\/boletos\/(\d+)\/pdf$/);
   if (req.method === 'GET' && mPdf) {
@@ -193,6 +226,9 @@ servidor.listen(config.porta, '127.0.0.1', () => {
     console.log('  ATENÇÃO: MODO=ixc mas IXC_URL/IXC_TOKEN não estão preenchidos no .env');
   }
   if (config.ixcIgnorarSsl) console.log('  ATENÇÃO: verificação de certificado SSL do IXC desligada (IXC_IGNORAR_SSL=true)');
+  const g = autorizar.situacao();
+  console.log(`  Gravar:  ${g.ativa ? `TESTE LIGADO — só a ONU ${g.serial} com o login ${g.login}` : 'desligado (somente leitura)'}`);
+  if (config.gravacaoOnu.modo !== 'desligada' && !g.ativa) console.log('  ATENÇÃO: para ligar, use GRAVACAO_ONU=teste e preencha ONU_TESTE_SERIAL e ONU_TESTE_LOGIN no .env');
   const fluxo = validarFluxo();
   if (fluxo.erros.length) {
     console.log(`  ERRO:    ${fluxo.erros.length} problema(s) em public/flows.js — o atendente vai travar nestes pontos:`);

@@ -61,6 +61,7 @@ Object.assign(fibra[0], { id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '
 logins.push({ id: '94199', id_cliente: '1502', id_contrato: '84101', login: 'reserva.sem.onu', online: 'N', ativo: 'S', id_caixa_ftth: '138', ftth_porta: '6' });
 
 for (let i = 1; i <= 15; i++) logins.push({ id: String(95000 + i), id_cliente: '1502', id_contrato: '2001', login: `ana.maria${i}`, online: 'S', ativo: 'S' });
+logins.push({ id: '95200', id_cliente: '1502', id_contrato: '2001', login: 'teste.jms', online: 'N', ativo: 'S' });
 logins.push({ id: '95100', id_cliente: '1502', id_contrato: '2001', login: 'mariaperoba', online: 'N', ativo: 'S' });
 
 const projetos = [{ id: '3', nome: 'Osasco Centro' }, { id: '5', nome: 'Osasco Norte' }];
@@ -186,4 +187,21 @@ async function listarPorGrid(tabela, grid) {
   return listar(tabela, { qtype: `${tabela}.id`, query: '', oper: '!=', grid });
 }
 
-module.exports = { listar, listarPorGrid, getPix, getBoletoBase64 };
+// Imita as três etapas da autorização, só na memória
+async function gravar(metodo, caminho, corpo) {
+  if (caminho === 'fh_onu_nao_autorizadas_22396') {
+    const o = onusPendentes.find((x) => x.id === corpo.get_id);
+    if (!o) return { type: 'error', message: 'ONU não encontrada' };
+    fibra.push({ id: '34900', id_transmissor: o.id_olt, mac: o.mac, ponid: o.ponid, onu_tipo: o.onu_tipo, id_login: '0', onu_numero: '', comandos: '' });
+    return { type: 'success', message: 'Registro criado (simulado)', id: '34900' };
+  }
+  if (metodo === 'PUT') {
+    Object.assign(fibra.find((x) => x.id === caminho.split('/')[1]), corpo);
+    return { type: 'success', message: 'Registro atualizado (simulado)' };
+  }
+  fibra.find((x) => x.id === corpo.id).onu_numero = '52';
+  onusPendentes.splice(onusPendentes.findIndex((x) => x.mac === fibra.find((f) => f.id === corpo.id).mac), 1);
+  return { type: 'success', message: 'Dispositivo gravado (simulado)' };
+}
+
+module.exports = { listar, gravar, listarPorGrid, getPix, getBoletoBase64 };
