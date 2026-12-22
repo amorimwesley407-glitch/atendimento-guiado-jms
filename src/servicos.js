@@ -374,19 +374,30 @@ const CAMPOS_MODELO = ['onu_tipo', 'tipo_onu', 'onutype', 'onu_type', 'modelo', 
 const CAMPOS_DATA_ONU = ['data', 'data_hora', 'data_cadastro', 'data_busca', 'ultima_atualizacao'];
 
 async function onusNaoAutorizadas() {
-  const r = await fonte.listar('fh_onu_nao_autorizadas', { query: '1', oper: '>=', rp: 200 });
+  const geral = await fonte.listar('fh_onu_nao_autorizadas', { query: '1', oper: '>=', rp: 200 });
   const nomes = new Map();
-  let avisoOlt = null;
-  if (r.registros.length) {
+  const avisos = [];
+  if (geral.total || geral.registros.length) {
     try {
       // radpop_radio também devolve login e senha da OLT: só id e nome saem daqui
       const olts = await fonte.listar('radpop_radio', { query: '1', oper: '>=', rp: 200 });
       olts.registros.forEach((o) => nomes.set(String(o.id), o.descricao || ''));
     } catch (e) {
-      avisoOlt = `Nome das OLTs: ${e.message}`;
+      avisos.push(`Não foi possível ler as OLTs: ${e.message}`);
     }
   }
-  const onus = r.registros.map((o) => {
+
+  let registros = geral.registros;
+  if (!registros.length && geral.total) {
+    // O IXC informou um total mas não mandou as ONUs: tenta OLT por OLT
+    const partes = await Promise.all([...nomes.keys()].map((id) => fonte
+      .listarPorGrid('fh_onu_nao_autorizadas', [{ TB: 'id_olt', OP: '=', P: id }])
+      .then((x) => x.registros.map((o) => ({ ...o, id_olt: o.id_olt || id })))
+      .catch((e) => { avisos.push(`${nomes.get(id) || `OLT #${id}`}: ${e.message}`); return []; })));
+    // Se o IXC ignorar o filtro, a mesma ONU volta em todas as OLTs
+    registros = [...new Map(partes.flat().map((o) => [String(o.id), o])).values()];
+  }
+  const onus = registros.map((o) => {
     const idOlt = String(o.id_olt || o.id_transmissor || '');
     return {
       id: o.id,
@@ -398,11 +409,13 @@ async function onusNaoAutorizadas() {
     };
   });
   return {
-    total: r.total || onus.length,
+    total: Math.max(geral.total, onus.length),
     onus,
-    avisoOlt,
+    avisos,
+    // Total informado sem nenhuma ONU: descreve a resposta (só nomes de campos, sem valores)
+    formatoRecebido: !onus.length ? geral.formato : null,
     // Só os nomes dos campos, para ajustar a leitura se o IXC usar outros
-    camposRecebidos: onus.some((o) => !o.serial) ? Object.keys(r.registros[0]) : null,
+    camposRecebidos: onus.some((o) => !o.serial) ? Object.keys(registros[0]) : null,
   };
 }
 

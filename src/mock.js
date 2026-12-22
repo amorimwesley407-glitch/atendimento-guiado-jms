@@ -140,4 +140,8 @@ async function getBoletoBase64() {
   return Buffer.from(pdf).toString('base64');
 }
 
-module.exports = { listar, getPix, getBoletoBase64 };
+async function listarPorGrid(tabela, grid) {
+  return listar(tabela, { qtype: `${tabela}.id`, query: '', oper: '!=', grid });
+}
+
+module.exports = { listar, listarPorGrid, getPix, getBoletoBase64 };

@@ -641,9 +641,11 @@
     return `<div class="aviso">Só consulta. Para autorizar, use o IXC. A lista mostra o que está gravado no IXC e pode não incluir uma ONU ligada agora há pouco.</div>
       <div class="painel"><h3>${d ? `${d.total} ONU(s) aguardando autorização` : 'ONUs aguardando autorização'} <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></h3>
       ${listaEstado()}
-      ${d?.avisoOlt ? `<div class="aviso">${esc(d.avisoOlt)}</div>` : ''}
+      ${d?.avisos?.length ? `<div class="aviso">${d.avisos.map(esc).join('<br>')}</div>` : ''}
+      ${d && d.total && !d.onus.length ? `<div class="aviso">O IXC informa ${d.total} ONU(s) pendente(s), mas não enviou os dados delas ao painel. Confira no IXC. Para ajuste, envie: <b>${esc(d.formatoRecebido || 'sem detalhes')}</b></div>` : ''}
+      ${d && d.onus.length && d.onus.length < d.total ? `<div class="aviso">Mostrando ${d.onus.length} de ${d.total}. Confira as demais no IXC.</div>` : ''}
       ${d?.camposRecebidos ? `<div class="aviso">O IXC devolveu campos com nomes que o painel não conhece. Envie esta lista para ajuste: <b>${esc(d.camposRecebidos.join(', '))}</b></div>` : ''}
-      ${d && !d.onus.length ? '<p class="dica">Nenhuma ONU pendente.</p>' : ''}
+      ${d && !d.total ? '<p class="dica">Nenhuma ONU pendente.</p>' : ''}
       ${d && d.onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th><th>Data</th><th></th></tr></thead><tbody>
         ${d.onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b></td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td><td>${esc(o.data ? dataBr(o.data) : '—')}</td>
           <td>${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}</td></tr>`).join('')}

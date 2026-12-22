@@ -71,12 +71,32 @@ async function listar(tabela, { qtype, query, oper = '=', page = 1, rp = 100, so
     sortorder,
   };
   if (grid.length) corpo.grid_param = JSON.stringify(grid);
-  const r = await requisicao(tabela, corpo, { listar: true });
+  return lerLista(await requisicao(tabela, corpo, { listar: true }));
+}
+
+// Listagem só com grid_param, sem qtype (forma que a documentação usa para ONUs por OLT)
+async function listarPorGrid(tabela, grid) {
+  return lerLista(await requisicao(tabela, { grid_param: JSON.stringify(grid) }, { listar: true }));
+}
+
+function lerLista(r) {
   if (r && r.type === 'error') throw new Error(`IXC: ${r.message || 'erro na consulta'}`);
-  return {
-    total: Number(r?.total || 0),
-    registros: Array.isArray(r?.registros) ? r.registros : [],
+  // "registros" costuma ser lista, mas pode vir como objeto ({"1": {...}, "2": {...}})
+  const bruto = r?.registros;
+  const registros = (Array.isArray(bruto) ? bruto : Object.values(bruto && typeof bruto === 'object' ? bruto : {}))
+    .filter((x) => x && typeof x === 'object');
+  const total = Number(r?.total || 0);
+  return { total, registros, formato: total && !registros.length ? descreverFormato(r) : null };
+}
+
+// Descreve a resposta sem mostrar nenhum valor: só nomes de campos e tipos
+function descreverFormato(r) {
+  if (!r || typeof r !== 'object') return typeof r;
+  const tipo = (v) => {
+    if (Array.isArray(v)) return `lista(${v.length})${v[0] && typeof v[0] === 'object' ? ` de {${Object.keys(v[0]).join(', ')}}` : ''}`;
+    return v && typeof v === 'object' ? `{${Object.keys(v).slice(0, 40).join(', ')}}` : v === null ? 'null' : typeof v;
   };
+  return Object.entries(r).map(([k, v]) => `${k}: ${tipo(v)}`).join(' | ');
 }
 
 async function getPix(idAreceber) {
@@ -95,4 +115,4 @@ async function getBoletoBase64(idAreceber) {
   });
 }
 
-module.exports = { listar, getPix, getBoletoBase64, requisicao };
+module.exports = { listar, listarPorGrid, getPix, getBoletoBase64, requisicao };
