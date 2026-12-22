@@ -524,22 +524,43 @@ async function portasOcupadas(idCaixa) {
   };
 }
 
-// Logins do contrato e a ONU que cada um já tem, para avisar quando for troca de equipamento
-async function loginsDoContrato(idContrato) {
-  const r = await fonte.listar('radusuarios', { qtype: 'radusuarios.id_contrato', query: idContrato, oper: '=', rp: 20 });
+// Busca pelo login PPPoE. Igual ao digitado: já devolve cliente, contrato e ONU atual.
+// Só parecido: devolve a lista para escolher.
+async function buscarLogins(termo) {
+  const exato = await fonte.listar('radusuarios', { qtype: 'radusuarios.login', query: termo, oper: '=', rp: 2 });
+  if (exato.registros.length === 1) return { login: await detalharLogin(exato.registros[0]) };
+  const r = exato.registros.length ? exato
+    : await fonte.listar('radusuarios', { qtype: 'radusuarios.login', query: termo, oper: 'L', rp: 20, sortname: 'radusuarios.login', sortorder: 'asc' });
+  return { opcoes: r.registros.map((l) => ({ id: String(l.id), login: l.login })), total: Math.max(r.total, r.registros.length) };
+}
+
+async function loginPorId(id) {
+  const r = await fonte.listar('radusuarios', { query: id, oper: '=', rp: 1 });
+  if (!r.registros[0]) throw Object.assign(new Error('Login não encontrado'), { status: 404 });
+  return { login: await detalharLogin(r.registros[0]) };
+}
+
+async function detalharLogin(l) {
+  const um = async (tabela, campo, id) => (idOuNull(id)
+    ? (await fonte.listar(tabela, { qtype: `${tabela}.${campo}`, query: id, oper: '=', rp: 1 })).registros[0] : null);
+  const [cliente, contrato, onu] = await Promise.all([
+    um('cliente', 'id', l.id_cliente),
+    um('cliente_contrato', 'id', l.id_contrato),
+    um('radpop_radio_cliente_fibra', 'id_login', l.id),
+  ]);
+  const ct = contrato && mapContrato(contrato);
+  const cl = cliente && mapCliente(cliente);
   return {
-    logins: await Promise.all(r.registros.map(async (l) => {
-      const f = await fonte.listar('radpop_radio_cliente_fibra', { qtype: 'radpop_radio_cliente_fibra.id_login', query: l.id, oper: '=', rp: 1 });
-      const onu = f.registros[0];
-      return {
-        id: String(l.id),
-        login: l.login,
-        atual: onu ? {
-          serial: onu.mac || `cadastro #${onu.id}`, idProjeto: idOuNull(onu.id_projeto), idOlt: idOuNull(onu.id_transmissor),
-          idCaixa: idOuNull(onu.id_caixa_ftth), porta: idOuNull(onu.porta_ftth),
-        } : null,
-      };
-    })),
+    id: String(l.id),
+    login: l.login,
+    online: estaOnline(l),
+    cliente: cl?.nome || null,
+    endereco: ct?.endereco || cl?.endereco || '',
+    contrato: ct && { id: ct.id, plano: ct.plano, statusTexto: ct.statusTexto },
+    atual: onu ? {
+      serial: onu.mac || `cadastro #${onu.id}`, idProjeto: idOuNull(onu.id_projeto), idOlt: idOuNull(onu.id_transmissor),
+      idCaixa: idOuNull(onu.id_caixa_ftth), porta: idOuNull(onu.porta_ftth),
+    } : null,
   };
 }
 
@@ -639,5 +660,5 @@ async function pdfDoBoleto(idAreceber) {
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas,
-  opcoesAutorizacao, buscarCaixas, portasOcupadas, loginsDoContrato, fonte,
+  opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, loginPorId, fonte,
 };

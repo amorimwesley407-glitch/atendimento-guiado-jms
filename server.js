@@ -96,7 +96,13 @@ const rotas = [
 
   ['GET', /^\/api\/caixas\/(\d+)\/portas$/, async (q, m) => servicos.portasOcupadas(m[1])],
 
-  ['GET', /^\/api\/contratos\/(\d+)\/logins$/, async (q, m) => servicos.loginsDoContrato(m[1])],
+  ['GET', /^\/api\/logins$/, async (q) => {
+    const termo = (q.get('busca') || '').trim();
+    if (termo.length < 3) throw Object.assign(new Error('Digite pelo menos 3 letras do login'), { status: 400 });
+    return servicos.buscarLogins(termo.slice(0, 80));
+  }],
+
+  ['GET', /^\/api\/logins\/(\d+)$/, async (q, m) => servicos.loginPorId(m[1])],
 
   ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m) => servicos.pixDoBoleto(m[1])],
 
