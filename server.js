@@ -138,10 +138,15 @@ function lerCorpo(req) {
 }
 
 async function tratarApi(req, res, url) {
-  const mAut = url.pathname.match(/^\/api\/onus\/autorizar\/([123])$/);
+  const mAut = url.pathname.match(/^\/api\/onus\/autorizar\/([123]|liberar)$/);
   if (mAut && req.method === 'POST') {
     if (!pedidoDoPainel(req)) return json(res, 403, { erro: 'Pedido recusado: não veio do painel' });
     try {
+      if (mAut[1] === 'liberar') {
+        const g = await autorizar.liberar(await lerCorpo(req));
+        log(`GRAVAÇÃO liberada pela tela: ONU ${g.serial}, login ${g.login}`);
+        return json(res, 200, g);
+      }
       const r = await autorizar.executar(Number(mAut[1]), await lerCorpo(req));
       log(`GRAVAÇÃO etapa ${mAut[1]}: ${r.ok ? 'ok' : 'NÃO CONFIRMADA'} — ${r.mensagem}`);
       return json(res, 200, r);
@@ -227,8 +232,8 @@ servidor.listen(config.porta, '127.0.0.1', () => {
   }
   if (config.ixcIgnorarSsl) console.log('  ATENÇÃO: verificação de certificado SSL do IXC desligada (IXC_IGNORAR_SSL=true)');
   const g = autorizar.situacao();
-  console.log(`  Gravar:  ${g.ativa ? `TESTE LIGADO — só a ONU ${g.serial} com o login ${g.login}` : 'desligado (somente leitura)'}`);
-  if (config.gravacaoOnu.modo !== 'desligada' && !g.ativa) console.log('  ATENÇÃO: para ligar, use GRAVACAO_ONU=teste e preencha ONU_TESTE_SERIAL e ONU_TESTE_LOGIN no .env');
+  console.log(`  Gravar:  ${g.ativa ? `TESTE LIGADO — só a ONU ${g.serial} com o login ${g.login}` : g.podeLiberar ? 'só quando liberado na tela, uma ONU por vez' : 'desligado (somente leitura)'}`);
+  if (config.gravacaoOnu.modo === 'teste' && !g.ativa) console.log('  ATENÇÃO: GRAVACAO_ONU=teste sem ONU_TESTE_SERIAL e ONU_TESTE_LOGIN no .env. A liberação será pela tela.');
   const fluxo = validarFluxo();
   if (fluxo.erros.length) {
     console.log(`  ERRO:    ${fluxo.erros.length} problema(s) em public/flows.js — o atendente vai travar nestes pontos:`);

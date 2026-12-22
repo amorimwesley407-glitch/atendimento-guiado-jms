@@ -684,7 +684,7 @@
   // ---------- formulário de autorização (só leitura: ainda não grava) ----------
   async function abrirAutorizacao(id) {
     const onu = st.lista.dados.onus.find((o) => String(o.id) === id);
-    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, editar: false, projetoManual: '', textoLogin: '', login: null, logins: null, conferir: false, passos: [], gravando: 0 };
+    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, editar: false, projetoManual: '', textoLogin: '', login: null, logins: null, conferir: false, passos: [], gravando: 0, confirma: '', erroLiberar: '' };
     st.aut = aut;
     render();
     window.scrollTo(0, 0);
@@ -1011,14 +1011,21 @@
 
   function painelGravacao() {
     const a = st.aut; const g = modo.gravacaoOnu || {};
-    let motivo = '';
-    if (!g.ativa) motivo = 'A gravação está desligada. Use “Copiar dados” e autorize no IXC.';
-    else if (!igual(a.onu.serial, g.serial) || !igual(a.login.login, g.login)) motivo = `Modo de teste: a gravação só funciona com a ONU ${g.serial} e o login ${g.login}. Para esta, use “Copiar dados” e autorize no IXC.`;
-    if (motivo) return `<div class="aviso">${esc(motivo)}</div>`;
+    const liberadaAqui = g.ativa && igual(a.onu.serial, g.serial) && igual(a.login.login, g.login);
+    if (!liberadaAqui && !a.passos.length) {
+      if (!g.podeLiberar) return `<div class="aviso">${g.ativa ? `Neste computador, a gravação só funciona com a ONU ${esc(g.serial)} e o login ${esc(g.login)}.` : 'A gravação está travada neste computador.'} Para esta, use “Copiar dados” e autorize no IXC.</div>`;
+      if (a.login.atual) return '<div class="aviso">Este login já tem ONU, e o painel ainda não faz troca de equipamento. Use “Copiar dados” e faça no IXC.</div>';
+      return `<div class="painel"><h3>Autorizar no IXC</h3>
+        <p>Isto grava no IXC e na OLT, para <b>${esc(a.login.cliente || a.login.login)}</b> (login ${esc(a.login.login)}). Esta função ainda está em teste: prefira uma ONU de bancada e um cliente de teste.</p>
+        <form data-acao="liberar-onu"><label class="campo"><span>Para liberar, digite os 4 últimos caracteres do serial ${esc(a.onu.serial)}</span>
+          <input type="text" data-acao="aut-confirma" data-id="confirma" value="${esc(a.confirma)}" maxlength="4" autocomplete="off"></label>
+          ${a.erroLiberar ? `<div class="erro">${esc(a.erroLiberar)}</div>` : ''}
+          <button class="primario" type="submit">Autorizar no IXC</button></form></div>`;
+    }
     const feitas = a.passos.filter((x) => x.ok).length;
     const parou = a.passos.some((x) => !x.ok);
     const id = a.passos.find((x) => x.idFibra)?.idFibra;
-    return `<div class="painel"><h3>Autorizar no IXC <small>modo de teste, uma etapa por vez</small></h3>
+    return `<div class="painel"><h3>Autorizar no IXC <small>uma etapa por vez</small></h3>
       <ol class="etapas">${ETAPAS_ONU.map(([nome, desc], i) => {
     const p = a.passos[i]; const vez = i === feitas && !parou;
     return `<li class="${p ? (p.ok ? 'ok' : 'falhou') : ''}"><div><b>${i + 1}. ${esc(nome)}</b><small>${esc(desc)}</small>
@@ -1030,6 +1037,15 @@
   }).join('')}</ol>
       ${parou ? `<div class="erro"><b>Parado.</b> ${id ? `O cadastro ${esc(id)} ficou no IXC. Confira ou conclua por lá antes de tentar de novo.` : 'Confira no IXC antes de tentar de novo.'} Mande a resposta do IXC acima para ajuste.</div>` : ''}
       ${feitas && feitas < 3 && !parou ? `<div class="aviso">Se sair agora, o cadastro ${esc(id)} continua no IXC, sem a OLT configurada.</div>` : ''}</div>`;
+  }
+
+  async function liberarOnu() {
+    const a = st.aut;
+    try {
+      modo.gravacaoOnu = await apiGravar('/api/onus/autorizar/liberar', { serial: a.onu.serial, idLogin: a.login.id, confirma: a.confirma, atendente: ler('jms_atendente') || '' });
+      a.erroLiberar = '';
+    } catch (e) { a.erroLiberar = e.message; }
+    if (st.aut === a) render();
   }
 
   async function gravarEtapa(n) {
@@ -1047,13 +1063,14 @@
     } catch (e) { r = { ok: false, mensagem: e.message }; }
     a.gravando = 0;
     a.passos.push(r);
+    if (n === 3 && r.ok && modo.gravacaoOnu.podeLiberar) modo.gravacaoOnu = { ativa: false, podeLiberar: true };
     if (st.aut === a) render();
   }
 
   function corpoOnus() {
     if (st.aut) return corpoAutorizar();
     const l = st.lista;
-    return `<div class="aviso">${modo.gravacaoOnu?.ativa ? `Modo de teste: o painel só grava a ONU ${esc(modo.gravacaoOnu.serial)} com o login ${esc(modo.gravacaoOnu.login)}. As demais continuam no IXC.` : 'O botão Autorizar abre o formulário, mas ainda não grava: a autorização continua no IXC.'}</div>
+    return `<div class="aviso">${modo.gravacaoOnu?.podeLiberar ? 'Para autorizar pelo painel, preencha o formulário e libere a gravação no fim da tela. Função em teste.' : modo.gravacaoOnu?.ativa ? `Neste computador, o painel só grava a ONU ${esc(modo.gravacaoOnu.serial)}. As demais continuam no IXC.` : 'Neste computador o painel não grava: a autorização continua no IXC.'}</div>
       <div class="painel"><div class="filtros onus">
         <input type="search" data-acao="onu-filtro" data-id="filtro" value="${esc(l.filtro || '')}" placeholder="Filtrar por serial, PON ou modelo" aria-label="Filtrar ONUs" autocomplete="off">
         <select data-acao="onu-olt" aria-label="OLT">${opcoesOlt()}</select>
@@ -1256,6 +1273,7 @@
     const el = ev.target;
     const acao = el.dataset.acao;
     if (acao === 'campo') st.campos[el.dataset.id] = el.value;
+    else if (acao === 'aut-confirma') st.aut.confirma = el.value;
     else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {
       // Texto mudou: o que estava escolhido deixa de valer até buscar de novo
       if (el.dataset.id === 'login') {
@@ -1302,6 +1320,7 @@
     ev.preventDefault();
     if (ev.target.dataset.acao === 'buscar') buscarCliente();
     else if (ev.target.dataset.acao === 'buscar-login') { if (st.aut.textoLogin.trim()) buscarLogin(st.aut.textoLogin.trim()); }
+    else if (ev.target.dataset.acao === 'liberar-onu') liberarOnu();
     else if (ev.target.dataset.acao === 'buscar-caixa') digitarCaixa(st.aut.textoCaixa.trim());
   });
 

@@ -47,9 +47,10 @@ const config = {
   ixcIgnorarSsl: (process.env.IXC_IGNORAR_SSL || 'false').toLowerCase() === 'true',
   // Token separado para gravar (opcional); sem ele, usa o mesmo da leitura
   ixcTokenGravacao: process.env.IXC_TOKEN_GRAVACAO || '',
-  // Autorização de ONU: só existe o modo "teste", preso a um serial e um login
+  // Autorização de ONU, sempre presa a um serial e um login:
+  // "tela" (padrão) = libera pela tela, uma ONU por vez | "teste" = fixa no .env | "desligada" = só leitura
   gravacaoOnu: {
-    modo: (process.env.GRAVACAO_ONU || 'desligada').trim().toLowerCase(),
+    modo: (process.env.GRAVACAO_ONU || 'tela').trim().toLowerCase(),
     serial: (process.env.ONU_TESTE_SERIAL || '').trim().toUpperCase(),
     login: (process.env.ONU_TESTE_LOGIN || '').trim(),
   },

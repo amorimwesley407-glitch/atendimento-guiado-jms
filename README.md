@@ -2,7 +2,8 @@
 
 Painel local que conduz o atendente passo a passo, com base no protótipo
 "Atendimento Guiado JMS". Ele **só consulta** o IXC
-Provedor. A única exceção é autorizar ONU, que vem desligada (veja abaixo).
+Provedor. A única exceção é autorizar ONU, que precisa ser liberada
+a cada uso (veja abaixo).
 
 ## Como rodar
 
@@ -80,20 +81,17 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 
 O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
 segunda via / Pix, OS em aberto e ONUs para autorizar. Textos e ordem ficam em
-`window.MENU`, no `public/flows.js`. Todas são somente leitura, exceto autorizar ONU, que vem desligada.
+`window.MENU`, no `public/flows.js`. Todas são somente leitura, exceto autorizar ONU, que precisa ser liberada na tela.
 
 O botão **Autorizar** abre um formulário: você informa login, caixa, porta e
 perfil, e o resto vem preenchido.
 
 ### Gravação (autorizar de verdade)
 
-Vem **desligada**. No modo de teste, só aceita uma ONU e um login:
-
-```
-GRAVACAO_ONU=teste
-ONU_TESTE_SERIAL=serial da ONU de bancada
-ONU_TESTE_LOGIN=login do cliente de teste
-```
+No fim do formulário, digite os 4 últimos caracteres do serial para liberar a
+gravação. A liberação vale só para aquela ONU e aquele login, até concluir ou
+fechar o painel. Para impedir a gravação num computador, use
+`GRAVACAO_ONU=desligada` no `.env` (é o que vem no `.env.example`).
 
 São três etapas, cada uma com seu botão: criar o cadastro, salvar os dados e
 autorizar na OLT. O painel relê o cadastro depois de cada uma e para se algo não

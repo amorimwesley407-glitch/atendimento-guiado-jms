@@ -2,7 +2,7 @@
 // Segue a mesma sequência da tela "Cliente fibra": criar o cadastro, Salvar, Autorizar ONU.
 //
 // Travas:
-//  - desligada por padrão; no modo de teste só aceita o serial e o login definidos no .env
+//  - só grava a ONU e o login liberados: um par por vez, na tela (vale até concluir ou fechar o painel) ou no .env
 //  - o navegador só manda as escolhas; ids e situação atual são sempre relidos do IXC
 //  - nenhuma etapa é repetida sozinha, nem quando o IXC demora ou não responde
 //  - cada etapa é registrada em dados/autorizacoes.jsonl antes e depois da chamada
@@ -21,9 +21,27 @@ const vazio = (v) => ['', '0', 'null', 'undefined'].includes(String(v ?? '').tri
 const recusar = (msg) => Object.assign(new Error(msg), { status: 400 });
 const esperar = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
+let liberada = null; // { serial, login } liberados pela tela, só na memória
+
 function situacao() {
   const { modo, serial, login } = config.gravacaoOnu;
-  return { ativa: modo === 'teste' && Boolean(serial && login), serial, login };
+  if (modo === 'teste' && serial && login) return { ativa: true, podeLiberar: false, serial, login };
+  const podeLiberar = modo !== 'desligada';
+  return podeLiberar && liberada ? { ativa: true, podeLiberar, ...liberada } : { ativa: false, podeLiberar, serial: '', login: '' };
+}
+
+// Libera a gravação para uma ONU e um login. Quem libera digita o final do serial, para não ser um clique distraído
+async function liberar(p) {
+  if (!situacao().podeLiberar) throw recusar('A gravação está travada no .env deste computador');
+  const serial = String(p.serial || '').trim().toUpperCase();
+  if (emAndamento.size) throw recusar('Há uma gravação em andamento. Aguarde.');
+  if (serial.length < 8 || !/^[1-9]\d*$/.test(String(p.idLogin ?? ''))) throw recusar('ONU ou login inválido');
+  if (String(p.confirma || '').trim().toUpperCase() !== serial.slice(-4)) throw recusar('Os 4 últimos caracteres não batem com o serial da ONU');
+  const { login } = await servicos.loginPorId(p.idLogin);
+  if (login.atual && !igual(login.atual.serial, serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
+  registrar({ evento: 'liberada', serial, login: login.login, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo });
+  liberada = { serial, login: login.login };
+  return situacao();
 }
 
 function registrar(dados) {
@@ -42,8 +60,8 @@ const cadastrosDoSerial = async (serial) => (await servicos.fonte.listar(FIBRA, 
 // Confere tudo de novo no servidor; devolve o que será gravado
 async function validar(p) {
   const s = situacao();
-  if (!s.ativa) throw recusar('A gravação está desligada no .env');
-  if (!igual(p.serial, s.serial)) throw recusar(`Modo de teste: só a ONU ${s.serial} pode ser autorizada`);
+  if (!s.ativa) throw recusar('A gravação não está liberada para esta ONU');
+  if (!igual(p.serial, s.serial)) throw recusar(`A gravação está liberada só para a ONU ${s.serial}`);
   for (const [campo, nome] of [['idOlt', 'Transmissor'], ['idLogin', 'Login'], ['idProjeto', 'Projeto'], ['idCaixa', 'Caixa'], ['porta', 'Porta'], ['idPerfil', 'Perfil'], ['vlan', 'VLAN']]) {
     if (!/^[1-9]\d*$/.test(String(p[campo] ?? ''))) throw recusar(`${nome} inválido`);
   }
@@ -53,7 +71,7 @@ async function validar(p) {
     servicos.fonte.listar('radpop_radio_cliente_fibra_perfil', { query: p.idPerfil, oper: '=', rp: 1 }).then((r) => r.registros[0]),
     servicos.portasOcupadas(p.idCaixa),
   ]);
-  if (!igual(login.login, s.login)) throw recusar(`Modo de teste: só o login ${s.login} pode ser usado`);
+  if (!igual(login.login, s.login)) throw recusar(`A gravação está liberada só para o login ${s.login}`);
   if (!login.contrato) throw recusar('O login não está ligado a um contrato');
   if (!perfil) throw recusar('Perfil não encontrado no IXC');
   if (login.atual && !igual(login.atual.serial, p.serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
@@ -145,6 +163,7 @@ async function executar(etapa, p) {
     try {
       const r = await ETAPAS[etapa](p, dados);
       registrar({ evento: 'fim', ...base, ok: r.ok, idFibra: r.idFibra, mensagem: r.mensagem, resposta: r.resposta });
+      if (etapa === 3 && r.ok) liberada = null; // concluiu: a próxima ONU precisa de nova liberação
       return { etapa, ...r };
     } catch (e) {
       registrar({ evento: 'erro', ...base, mensagem: e.message });
@@ -155,4 +174,4 @@ async function executar(etapa, p) {
   }
 }
 
-module.exports = { executar, situacao };
+module.exports = { executar, liberar, situacao };
