@@ -76,6 +76,16 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 - O rascunho do atendimento (para sobreviver ao F5) fica só na aba do navegador.
   Some ao fechar a aba, ao iniciar um novo atendimento ou depois de 12 h.
 
+## Menu inicial
+
+O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
+segunda via / Pix, OS em aberto e ONUs para autorizar. Textos e ordem ficam em
+`window.MENU`, no `public/flows.js`. Todas são **somente leitura**: a lista de
+ONUs não autoriza nada.
+
+Permissões de leitura a mais: `fh_onu_nao_autorizadas` e `radpop_radio` (nome da
+OLT; login e senha da OLT nunca saem do servidor).
+
 ## Ao editar os fluxos
 
 O painel confere o `public/flows.js` ao iniciar e a cada vez que a página abre.

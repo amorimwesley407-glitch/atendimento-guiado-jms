@@ -71,9 +71,21 @@ const os = [
   { id: '7002', id_cliente: '1501', id_login: '3001', id_assunto: '20', status: 'A', mensagem: 'Cliente pediu ponto adicional de Wi-Fi', data_abertura: dataHora(-9, '14:00:00'), data_agenda: '0000-00-00 00:00:00' },
 ];
 
+// Nomes de campo supostos: a documentação do IXC não descreve o retorno desta tabela
+const onusPendentes = [
+  { id: '51', id_olt: '1', mac: '54504C47AA0001', ponid: '0/1/7', onu_tipo: 'XC220-G3', data: dataHora(0, '08:45:00') },
+  { id: '52', id_olt: '2', mac: 'ZTEGAA000002', ponid: '0/2/3', onu_tipo: 'F670L', data: dataHora(0, '09:10:00') },
+];
+const olts = [
+  { id: '1', descricao: 'OLT Centro', login: 'admin', senha: 'nao-pode-vazar' },
+  { id: '2', descricao: 'OLT Km 18', login: 'admin', senha: 'nao-pode-vazar' },
+];
+
 const assuntos = [{ id: '12', assunto: 'Reparo - sem conexão' }, { id: '20', assunto: 'Visita técnica - Wi-Fi' }];
 
 const tabelas = {
+  fh_onu_nao_autorizadas: onusPendentes,
+  radpop_radio: olts,
   su_oss_assunto: assuntos,
   cliente: clientes,
   cliente_contrato: contratos,
@@ -99,7 +111,7 @@ function comparar(valor, oper, alvo) {
   }
 }
 
-async function listar(tabela, { qtype, query, oper = '=', grid = [], rp = 100 } = {}) {
+async function listar(tabela, { qtype, query, oper = '=', grid = [], rp = 100, page = 1, sortorder = 'desc' } = {}) {
   const base = tabelas[tabela] || [];
   const campo = (qtype || `${tabela}.id`).split('.').pop();
   let res = base.filter((r) => comparar(r[campo], oper, query));
@@ -107,7 +119,10 @@ async function listar(tabela, { qtype, query, oper = '=', grid = [], rp = 100 } 
     const c = g.TB.split('.').pop();
     res = res.filter((r) => comparar(r[c], g.OP, g.P));
   }
-  return { total: res.length, registros: res.slice(0, Number(rp)) };
+  // O IXC ordena no servidor; aqui basta pelo id, quando é numérico
+  if (tabela === 'su_oss_chamado') res = [...res].sort((a, b) => (sortorder === 'asc' ? a.id - b.id : b.id - a.id));
+  const inicio = (Number(page) - 1) * Number(rp);
+  return { total: res.length, registros: res.slice(inicio, inicio + Number(rp)) };
 }
 
 async function getPix(idAreceber) {

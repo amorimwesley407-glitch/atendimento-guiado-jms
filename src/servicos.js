@@ -305,17 +305,16 @@ async function conexaoDoContrato(idContrato, idCliente) {
 }
 
 const cacheAssuntos = new Map();
-async function nomeAssunto(idAssunto) {
+function nomeAssunto(idAssunto) {
   if (!idAssunto || String(idAssunto) === '0') return null;
-  if (cacheAssuntos.has(idAssunto)) return cacheAssuntos.get(idAssunto);
-  try {
-    const r = await fonte.listar('su_oss_assunto', { qtype: 'su_oss_assunto.id', query: idAssunto, oper: '=', rp: 1 });
-    const nome = r.registros[0]?.assunto || null;
-    cacheAssuntos.set(idAssunto, nome);
-    return nome;
-  } catch {
-    return null;
+  // Guarda a promessa: 50 OS com o mesmo assunto fazem uma consulta só
+  if (!cacheAssuntos.has(idAssunto)) {
+    cacheAssuntos.set(idAssunto, fonte
+      .listar('su_oss_assunto', { qtype: 'su_oss_assunto.id', query: idAssunto, oper: '=', rp: 1 })
+      .then((r) => r.registros[0]?.assunto || null)
+      .catch(() => { cacheAssuntos.delete(idAssunto); return null; }));
   }
+  return cacheAssuntos.get(idAssunto);
 }
 
 function diasDesde(data) {
@@ -330,21 +329,81 @@ async function osAbertasDoCliente(idCliente) {
     sortname: 'su_oss_chamado.id', sortorder: 'desc',
     grid: [{ TB: 'su_oss_chamado.status', OP: '!=', P: 'F' }],
   });
-  return Promise.all(r.registros.map(async (o) => {
-    const abertura = o.data_abertura || o.data_cadastro || '';
-    const agenda = o.data_agenda && !/^0{4}/.test(o.data_agenda) ? o.data_agenda : '';
+  return Promise.all(r.registros.map(mapOs));
+}
+
+async function mapOs(o) {
+  const abertura = o.data_abertura || o.data_cadastro || '';
+  const agenda = o.data_agenda && !/^0{4}/.test(o.data_agenda) ? o.data_agenda : '';
+  return {
+    id: o.id,
+    idCliente: o.id_cliente && String(o.id_cliente) !== '0' ? o.id_cliente : null,
+    status: o.status,
+    statusTexto: STATUS_OS[o.status] || o.status,
+    assunto: (await nomeAssunto(o.id_assunto)) || (o.id_assunto && o.id_assunto !== '0' ? `Assunto #${o.id_assunto}` : 'Sem assunto'),
+    descricao: String(o.mensagem || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+    abertura,
+    diasAberta: diasDesde(abertura),
+    agenda,
+    idLogin: o.id_login || null,
+  };
+}
+
+// OS em aberto de todos os clientes, 50 por página
+async function osEmAberto({ status = '', ordem = 'asc', pagina = 1 } = {}) {
+  const porPagina = 50;
+  const filtro = STATUS_OS[status] && status !== 'F' ? { OP: '=', P: status } : { OP: '!=', P: 'F' };
+  const r = await fonte.listar('su_oss_chamado', {
+    qtype: 'su_oss_chamado.id', query: '1', oper: '>=', rp: porPagina, page: Math.max(1, pagina),
+    sortname: 'su_oss_chamado.id', sortorder: ordem === 'desc' ? 'desc' : 'asc',
+    grid: [{ TB: 'su_oss_chamado.status', ...filtro }],
+  });
+  return {
+    total: r.total || r.registros.length,
+    pagina: Math.max(1, pagina),
+    porPagina,
+    status: Object.entries(STATUS_OS).filter(([k]) => k !== 'F').map(([valor, texto]) => ({ valor, texto })),
+    os: await Promise.all(r.registros.map(mapOs)),
+  };
+}
+
+// ONUs que a OLT enxerga e ainda não foram autorizadas (somente consulta)
+const CAMPOS_SERIAL = ['mac', 'onu_mac', 'serial', 'sn', 'onu_sn', 'onu_serial', 'phy_id', 'phyid', 'mac_serial'];
+const CAMPOS_PON = ['ponid', 'pon_id', 'pon', 'porta_pon', 'ponno', 'interface'];
+const CAMPOS_MODELO = ['onu_tipo', 'tipo_onu', 'onutype', 'onu_type', 'modelo', 'equipamento'];
+const CAMPOS_DATA_ONU = ['data', 'data_hora', 'data_cadastro', 'data_busca', 'ultima_atualizacao'];
+
+async function onusNaoAutorizadas() {
+  const r = await fonte.listar('fh_onu_nao_autorizadas', { query: '1', oper: '>=', rp: 200 });
+  const nomes = new Map();
+  let avisoOlt = null;
+  if (r.registros.length) {
+    try {
+      // radpop_radio também devolve login e senha da OLT: só id e nome saem daqui
+      const olts = await fonte.listar('radpop_radio', { query: '1', oper: '>=', rp: 200 });
+      olts.registros.forEach((o) => nomes.set(String(o.id), o.descricao || ''));
+    } catch (e) {
+      avisoOlt = `Nome das OLTs: ${e.message}`;
+    }
+  }
+  const onus = r.registros.map((o) => {
+    const idOlt = String(o.id_olt || o.id_transmissor || '');
     return {
       id: o.id,
-      status: o.status,
-      statusTexto: STATUS_OS[o.status] || o.status,
-      assunto: (await nomeAssunto(o.id_assunto)) || (o.id_assunto && o.id_assunto !== '0' ? `Assunto #${o.id_assunto}` : 'Sem assunto'),
-      descricao: String(o.mensagem || '').replace(/\s+/g, ' ').trim().slice(0, 160),
-      abertura,
-      diasAberta: diasDesde(abertura),
-      agenda,
-      idLogin: o.id_login || null,
+      serial: primeiroTexto(o, CAMPOS_SERIAL),
+      olt: nomes.get(idOlt) || (idOlt ? `OLT #${idOlt}` : null),
+      pon: primeiroTexto(o, CAMPOS_PON),
+      modelo: primeiroTexto(o, CAMPOS_MODELO),
+      data: primeiroTexto(o, CAMPOS_DATA_ONU),
     };
-  }));
+  });
+  return {
+    total: r.total || onus.length,
+    onus,
+    avisoOlt,
+    // Só os nomes dos campos, para ajustar a leitura se o IXC usar outros
+    camposRecebidos: onus.some((o) => !o.serial) ? Object.keys(r.registros[0]) : null,
+  };
 }
 
 function diagnosticar({ contrato, conexao, financeiro }) {
@@ -442,5 +501,5 @@ async function pdfDoBoleto(idAreceber) {
 
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
-  pixDoBoleto, pdfDoBoleto, fonte,
+  pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas, fonte,
 };

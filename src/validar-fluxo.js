@@ -6,6 +6,7 @@ const vm = require('vm');
 
 const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
 const TELAS_FIXAS = ['s01', 's04', 's06', 's46']; // usadas diretamente pelo app.js
+const TAREFAS = ['atendimento', 'consulta', 'boletos', 'onus', 'os'];
 
 function carregar(arquivo) {
   const contexto = { window: {} };
@@ -18,14 +19,24 @@ function validarFluxo(arquivo = ARQUIVO) {
   const avisos = [];
   let fluxo;
   let etapas;
+  let menu;
   try {
-    ({ FLUXO: fluxo, ETAPAS: etapas } = carregar(arquivo));
+    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu } = carregar(arquivo));
   } catch (e) {
     const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
     return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
   }
   if (!fluxo || !Array.isArray(etapas)) {
     return { erros: ['flows.js precisa definir window.ETAPAS e window.FLUXO'], avisos, telas: 0 };
+  }
+
+  if (!Array.isArray(menu) || !menu.length) erros.push('Falta a lista do menu inicial (window.MENU)');
+  else {
+    menu.forEach((m, i) => {
+      if (!m.label) erros.push(`Menu, item ${i + 1}: sem texto (label)`);
+      if (!TAREFAS.includes(m.tarefa)) erros.push(`Menu, item "${m.label || i + 1}": tarefa "${m.tarefa}" não existe`);
+    });
+    if (!menu.some((m) => m.tarefa === 'atendimento')) avisos.push('Menu: não há item para iniciar o atendimento');
   }
 
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);

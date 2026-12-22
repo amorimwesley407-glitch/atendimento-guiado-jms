@@ -133,3 +133,20 @@ textarea { resize: vertical; }
 .final { background: #fff; border: 1px solid var(--borda); border-radius: 10px; padding: 24px; max-width: 900px; margin: 0 auto; }
 .final h1 { margin-top: 0; }
 .acoes-final { display: flex; gap: 12px; justify-content: flex-end; margin-top: 16px; align-items: center; }
+
+/* Menu inicial e tarefas */
+.menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.cartao { text-align: left; background: #fff; border: 1px solid var(--borda); border-radius: 10px; padding: 20px; cursor: pointer; color: var(--texto); }
+.cartao:hover { border-color: var(--navy); }
+.cartao b { display: block; font-size: 19px; margin-bottom: 4px; }
+.cartao small { color: var(--suave); font-size: 14px; }
+.cartao.destaque { grid-column: 1 / -1; background: var(--lima-claro); border-color: var(--verde); }
+.cartao:focus-visible, .mini:focus-visible, .opcao:focus-visible { outline: 3px solid var(--azul-borda); outline-offset: 2px; }
+.pilha { display: flex; flex-direction: column; gap: 16px; }
+.voltar-menu { margin-bottom: 12px; }
+.filtros { display: flex; gap: 16px; flex-wrap: wrap; color: var(--suave); font-size: 14px; }
+.filtros select { font: inherit; border: 1px solid var(--borda); border-radius: 6px; padding: 5px 8px; background: #fff; margin-left: 4px; }
+.rolagem { overflow-x: auto; }
+.tabela th, .tabela td { padding-right: 12px; }
+.paginas { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 14px; color: var(--suave); }
+.mini:disabled { opacity: .45; cursor: default; }

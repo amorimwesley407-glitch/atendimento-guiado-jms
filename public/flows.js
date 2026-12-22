@@ -6,6 +6,16 @@
 
 window.ETAPAS = ['Início', 'Identificação', 'Contrato', 'Motivo', 'Procedimento', 'Finalização'];
 
+// Tela inicial. "tarefa" precisa ser uma destas: atendimento, consulta, boletos, onus, os.
+// Pode mudar textos e ordem, ou remover itens.
+window.MENU = [
+  { tarefa: 'atendimento', label: 'Iniciar atendimento', desc: 'Roteiro guiado, com falas e procedimentos', destaque: true },
+  { tarefa: 'consulta', label: 'Consultar cliente', desc: 'Contrato, conexão, sinal da ONU e OS, sem o roteiro' },
+  { tarefa: 'boletos', label: 'Segunda via / Pix', desc: 'Boletos em aberto, Pix, linha digitável e PDF' },
+  { tarefa: 'os', label: 'OS em aberto', desc: 'Assunto, status e há quantos dias está aberta' },
+  { tarefa: 'onus', label: 'ONUs para autorizar', desc: 'Lista das pendentes (a autorização ainda é feita no IXC)' },
+];
+
 window.FLUXO = {
   s01: {
     num: '01', etapa: 0, area: 'Início', titulo: 'Iniciar atendimento',

@@ -75,6 +75,12 @@ const rotas = [
 
   ['GET', /^\/api\/contratos\/(\d+)\/financeiro$/, async (q, m) => servicos.financeiroDoContrato(m[1], q.get('cliente'))],
 
+  ['GET', /^\/api\/os$/, async (q) => servicos.osEmAberto({
+    status: q.get('status') || '', ordem: q.get('ordem') || 'asc', pagina: Number(q.get('pagina')) || 1,
+  })],
+
+  ['GET', /^\/api\/onus$/, async () => servicos.onusNaoAutorizadas()],
+
   ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m) => servicos.pixDoBoleto(m[1])],
 
   ['GET', /^\/api\/debug\/([a-z_]+)$/, async (q, m) => {

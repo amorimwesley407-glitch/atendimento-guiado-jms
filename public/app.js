@@ -4,6 +4,7 @@
 
   const FLUXO = window.FLUXO;
   const ETAPAS = window.ETAPAS;
+  const MENU = window.MENU || [];
   const app = document.getElementById('app');
   if (!FLUXO || !ETAPAS) {
     app.innerHTML = '<main class="conteudo"><div class="erro"><b>O arquivo public/flows.js está com erro e não abriu.</b> Veja a linha indicada na janela preta do painel, corrija e recarregue a página.</div></main>';
@@ -78,6 +79,7 @@
   // ---------- estado ----------
   function estadoInicial() {
     return {
+      tarefa: null, lista: null, // tarefa null = menu inicial
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
@@ -107,9 +109,9 @@
 
   function salvarRascunho() {
     if (!podeSalvar) return;
-    if (st.tela === 's01' && !st.historico.length) return apagarRascunho();
+    if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, clientes, carregando, erro, ...dados } = st;
+    const { resumo, pix, clientes, lista, carregando, erro, ...dados } = st;
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
         salvoEm: Date.now(), modo: modo.modo, versaoFluxo, tinhaResumo: !!resumo, dados,
@@ -124,7 +126,7 @@
     const valido = r.dados && r.modo === modo.modo && r.versaoFluxo === versaoFluxo
       && Date.now() - r.salvoEm < VALIDADE_RASCUNHO && FLUXO[r.dados.tela];
     if (!valido) return apagarRascunho();
-    st = { ...estadoInicial(), ...r.dados };
+    st = { ...estadoInicial(), ...r.dados, tarefa: 'atendimento' };
     if (st.cliente && !st.contratos) { st.cliente = null; st.identidadeValidada = false; } // recarregou no meio da busca
     recuperado = true;
     if (r.tinhaResumo && !st.finalizado) carregarResumo(false);
@@ -217,16 +219,25 @@
   }
 
   function voltar() {
-    if (!st.historico.length) return;
+    if (!st.historico.length) return irPara(null);
     st.tela = st.historico.pop();
     render();
   }
 
-  function novoAtendimento() {
+  // Abre uma tarefa do menu, sempre do zero (null = menu inicial)
+  function irPara(tarefa) {
     st = estadoInicial();
+    st.tarefa = tarefa;
     recuperado = false;
     apagarRascunho();
-    render();
+    if (tarefa === 'os' || tarefa === 'onus') carregarLista(); // já desenha a tela
+    else render();
+    window.scrollTo(0, 0);
+  }
+
+  const emAndamento = () => st.tarefa === 'atendimento' && !st.finalizado && st.historico.length > 0;
+  function sairPara(tarefa) {
+    if (!emAndamento() || confirm('Há um atendimento em andamento. Sair vai descartá-lo. Continuar?')) irPara(tarefa);
   }
 
   // ---------- carregamento de dados ----------
@@ -251,6 +262,19 @@
       st.erro = e.message;
     }
     st.carregando = false; render();
+  }
+
+  async function carregarLista(mudancas = {}) {
+    const pedido = st;
+    const lista = { status: '', ordem: 'asc', pagina: 1, dados: null, ...st.lista, ...mudancas, erro: null, carregando: true };
+    st.lista = lista;
+    render();
+    try {
+      const q = new URLSearchParams({ status: lista.status, ordem: lista.ordem, pagina: lista.pagina });
+      lista.dados = await api(st.tarefa === 'onus' ? '/api/onus' : `/api/os?${q}`);
+    } catch (e) { lista.dados = null; lista.erro = e.message; }
+    lista.carregando = false;
+    if (st === pedido && st.lista === lista) render(); // ignora resposta de filtro antigo
   }
 
   function carregarSeNecessario() {
@@ -429,12 +453,12 @@
     </div>`;
   }
 
-  function tabelaBoletos(selecionavel) {
+  function tabelaBoletos(selecionavel, comRadio = selecionavel) {
     const fin = st.resumo.financeiro;
     if (!fin.abertos.length) return '<p class="dica">Nenhum boleto em aberto.</p>';
-    return `<table class="tabela"><thead><tr>${selecionavel ? '<th></th>' : ''}<th>Vencimento</th><th>Valor</th><th>Situação</th>${selecionavel ? '<th>Ações</th>' : ''}</tr></thead><tbody>
+    return `<table class="tabela"><thead><tr>${comRadio ? '<th></th>' : ''}<th>Vencimento</th><th>Valor</th><th>Situação</th>${selecionavel ? '<th>Ações</th>' : ''}</tr></thead><tbody>
       ${fin.abertos.map((b) => `<tr class="${st.boletoId === b.id ? 'sel' : ''}">
-        ${selecionavel ? `<td><input type="radio" name="boleto" data-acao="boleto" data-id="${esc(b.id)}" ${st.boletoId === b.id ? 'checked' : ''}></td>` : ''}
+        ${comRadio ? `<td><input type="radio" name="boleto" data-acao="boleto" data-id="${esc(b.id)}" ${st.boletoId === b.id ? 'checked' : ''}></td>` : ''}
         <td>${esc(dataBr(b.vencimento))}</td><td>${brl(b.valorAberto)}</td>
         <td class="${b.statusTexto === 'Vencido' ? 'ruim' : ''}">${esc(b.statusTexto)}</td>
         ${selecionavel ? `<td class="acoes">
@@ -508,7 +532,7 @@
         ['Telefone', esc(val ? c.telefone || '—' : '•••••')],
         ['Endereço', esc(val ? `${c.endereco}${c.bairro ? ' — ' + c.bairro : ''}` : '•••••')],
       ]);
-      html += `<label class="check destaque"><input type="checkbox" data-acao="validar" ${val ? 'checked' : ''}> Identidade do solicitante validada (nome + documento conferidos com o cliente)</label>`;
+      html += `<label class="check destaque"><input type="checkbox" data-acao="validar" ${val ? 'checked' : ''}> ${st.tarefa === 'consulta' ? 'Identidade validada com o cliente, ou consulta interna sem cliente na linha' : 'Identidade do solicitante validada (nome + documento conferidos com o cliente)'}</label>`;
     }
     html += '</div>';
 
@@ -569,6 +593,78 @@
       </div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
+  // ---------- menu inicial e tarefas ----------
+  function telaMenu() {
+    return `<main class="conteudo">${avisosGerais()}
+      <div class="titulo"><h1>O que você precisa fazer?</h1></div>
+      <div class="menu">${MENU.map((m) => `
+        <button class="cartao ${m.destaque ? 'destaque' : ''}" data-acao="tarefa" data-t="${esc(m.tarefa)}">
+          <b>${esc(m.label)}</b><small>${esc(m.desc || '')}</small></button>`).join('')}
+      </div></main>`;
+  }
+
+  function corpoTarefaCliente() {
+    let html = corpoIdentificacao();
+    if (!st.contrato || !st.identidadeValidada) return html;
+    if (st.resumo) {
+      html += avisosResumo() + (st.tarefa === 'boletos'
+        ? `<div class="painel"><h3>Boletos em aberto · contrato ${esc(st.contrato.id)} <button class="mini" data-acao="atualizar">↻ Atualizar</button></h3>${tabelaBoletos(true, false)}</div>`
+        : `<div class="grade">${painelContrato()}</div>`);
+    } else if (st.carregando) html += carregandoHtml('Consultando o contrato no IXC…');
+    else html += '<div><button class="mini" data-acao="atualizar">Tentar novamente</button></div>';
+    return `<div class="pilha">${html}</div>`;
+  }
+
+  function corpoOs() {
+    const l = st.lista; const d = l.dados;
+    const ultima = d ? Math.max(1, Math.ceil(d.total / d.porPagina)) : 1;
+    const op = (v, texto, atual) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(texto)}</option>`;
+    return `<div class="painel"><h3>${d ? `${d.total} OS em aberto` : 'OS em aberto'} <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></h3>
+      <div class="filtros">
+        <label>Status <select data-acao="os-status">${op('', 'Todos', l.status)}${(d?.status || []).map((x) => op(x.valor, x.texto, l.status)).join('')}</select></label>
+        <label>Ordem <select data-acao="os-ordem">${op('asc', 'Mais antigas primeiro', l.ordem)}${op('desc', 'Mais recentes primeiro', l.ordem)}</select></label>
+      </div>
+      ${listaEstado()}
+      ${d && !d.os.length ? '<p class="dica">Nenhuma OS com este filtro.</p>' : ''}
+      ${d && d.os.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>OS</th><th>Assunto</th><th>Status</th><th>Aberta em</th><th>Dias</th><th>Agenda</th><th>ID do cliente</th></tr></thead><tbody>
+        ${d.os.map((o) => `<tr><td><b>${esc(o.id)}</b></td><td>${esc(o.assunto)}</td><td>${esc(o.statusTexto)}</td><td>${esc(dataBr(o.abertura))}</td>
+          <td>${o.diasAberta ?? '—'}</td><td>${esc(dataBr(o.agenda))}</td><td>${esc(o.idCliente || '—')}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="paginas"><button class="mini" data-acao="pagina" data-p="${l.pagina - 1}" ${l.pagina <= 1 ? 'disabled' : ''}>← Anterior</button>
+        Página ${l.pagina} de ${ultima}
+        <button class="mini" data-acao="pagina" data-p="${l.pagina + 1}" ${l.pagina >= ultima ? 'disabled' : ''}>Próxima →</button></div>` : ''}
+    </div>`;
+  }
+
+  function corpoOnus() {
+    const d = st.lista.dados;
+    return `<div class="aviso">Só consulta. Para autorizar, use o IXC. A lista mostra o que está gravado no IXC e pode não incluir uma ONU ligada agora há pouco.</div>
+      <div class="painel"><h3>${d ? `${d.total} ONU(s) aguardando autorização` : 'ONUs aguardando autorização'} <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></h3>
+      ${listaEstado()}
+      ${d?.avisoOlt ? `<div class="aviso">${esc(d.avisoOlt)}</div>` : ''}
+      ${d?.camposRecebidos ? `<div class="aviso">O IXC devolveu campos com nomes que o painel não conhece. Envie esta lista para ajuste: <b>${esc(d.camposRecebidos.join(', '))}</b></div>` : ''}
+      ${d && !d.onus.length ? '<p class="dica">Nenhuma ONU pendente.</p>' : ''}
+      ${d && d.onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th><th>Data</th><th></th></tr></thead><tbody>
+        ${d.onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b></td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td><td>${esc(o.data ? dataBr(o.data) : '—')}</td>
+          <td>${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+    </div>`;
+  }
+
+  function listaEstado() {
+    const l = st.lista;
+    if (l.carregando) return '<p class="carregando"><span class="spin"></span> Consultando o IXC…</p>';
+    return l.erro ? `<div class="erro"><b>Erro na consulta:</b> ${esc(l.erro)}</div>` : '';
+  }
+
+  function telaTarefa() {
+    const m = MENU.find((x) => x.tarefa === st.tarefa);
+    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, onus: corpoOnus }[st.tarefa]();
+    return `<main class="conteudo">${avisosGerais()}
+      <button class="mini voltar-menu" data-acao="menu">← Menu</button>
+      <div class="titulo"><h1>${esc(m?.label || '')}</h1></div>${corpoT}</main>`;
+  }
+
   // ---------- render ----------
   function avisosGerais() {
     const erros = modo.fluxo?.erros || [];
@@ -578,11 +674,16 @@
 
   function render() {
     salvarRascunho();
+    if (st.tarefa !== 'atendimento') {
+      app.innerHTML = cabecalho() + (st.tarefa ? telaTarefa() : telaMenu());
+      return;
+    }
     if (st.finalizado) {
       app.innerHTML = `${cabecalho()}<main class="conteudo"><div class="final">
         <h1>Atendimento finalizado</h1><p>Resultado: <b>${esc(st.resultado)}</b></p>
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
         <div class="acoes-final"><button class="mini" data-acao="copiar-resumo">Copiar resumo</button>
+        <button class="mini" data-acao="menu">Menu</button>
         <button class="primario" data-acao="novo">Novo atendimento</button></div></div></main>`;
       return;
     }
@@ -601,7 +702,7 @@
         ${corpo(t)}
       </main>
       <footer class="rodape">
-        <button class="secundario" data-acao="voltar" ${st.historico.length ? '' : 'disabled'}>← Voltar</button>
+        <button class="secundario" data-acao="voltar">← ${st.historico.length ? 'Voltar' : 'Menu'}</button>
         <span class="status ${ok ? 'ok' : ''}">● ${esc(dica)}</span>
         <span class="num">Tela ${esc(t.num)}</span>
         <button class="primario" data-acao="avancar" ${ok ? '' : 'disabled'}>${esc(t.botao || 'Próximo')} →</button>
@@ -614,6 +715,7 @@
       <div class="topo-dir">
         <span class="modo ${modo.modo === 'ixc' ? 'real' : 'mock'}">${modo.modo === 'ixc' ? 'IXC · dados reais' : 'Dados simulados'}</span>
         <label>Atendente <input type="text" data-acao="atendente" value="${esc(nome)}" placeholder="seu nome"></label>
+        ${st.tarefa ? '<button class="mini claro" data-acao="menu">Menu</button>' : ''}
         <button class="mini claro" data-acao="novo">Novo atendimento</button>
       </div></header>`;
   }
@@ -621,6 +723,11 @@
   function stepper(t) {
     return `<nav class="stepper">${ETAPAS.map((e, i) => `<span class="${i < t.etapa ? 'feito' : i === t.etapa ? 'atual' : ''}">${i < t.etapa ? '✓' : i === t.etapa ? '●' : '○'} ${esc(e)}</span>`).join('<i></i>')}
       <b class="area">${esc(t.area)}</b></nav>`;
+  }
+
+  // Fora do roteiro não há "Próximo": o resumo carrega assim que o contrato é escolhido
+  function carregarNaTarefa() {
+    if (['consulta', 'boletos'].includes(st.tarefa) && st.identidadeValidada) carregarResumo(false);
   }
 
   // ---------- eventos ----------
@@ -633,9 +740,13 @@
       case 'opcao': st.selecao[st.tela] = Number(el.dataset.i); render(); break;
       case 'avancar': recuperado = false; avancar(); break;
       case 'voltar': voltar(); break;
-      case 'novo': if (st.finalizado || st.historico.length === 0 || confirm('Iniciar um novo atendimento? O atual será descartado.')) novoAtendimento(); break;
+      case 'novo': sairPara('atendimento'); break;
+      case 'menu': sairPara(null); break;
+      case 'tarefa': irPara(el.dataset.t); break;
+      case 'recarregar-lista': carregarLista(); break;
+      case 'pagina': carregarLista({ pagina: Number(el.dataset.p) }); break;
       case 'cliente': selecionarCliente(Number(el.dataset.i)); break;
-      case 'contrato': st.contrato = st.contratos.find((c) => c.id === el.dataset.id); st.resumo = null; render(); break;
+      case 'contrato': st.contrato = st.contratos.find((c) => c.id === el.dataset.id); st.resumo = null; render(); carregarNaTarefa(); break;
       case 'produto': st.produto = el.dataset.v; render(); break;
       case 'atualizar': carregarResumo(true); break;
       case 'copiar-fala': copiar(falaDe(t), el); break;
@@ -658,6 +769,11 @@
       st.identidadeValidada = el.checked;
       if (!el.checked) { st.contrato = null; st.resumo = null; }
       render();
+      carregarNaTarefa();
+    } else if (acao === 'os-status') {
+      carregarLista({ status: el.value, pagina: 1 });
+    } else if (acao === 'os-ordem') {
+      carregarLista({ ordem: el.value, pagina: 1 });
     } else if (acao === 'boleto') {
       st.boletoId = el.dataset.id; render();
     } else if (acao === 'atendente') {
