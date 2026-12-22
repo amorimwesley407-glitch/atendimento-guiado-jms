@@ -170,3 +170,5 @@ textarea { resize: vertical; }
 .popup > :last-child { margin-bottom: 20px; }
 .popup-topo { position: sticky; top: 0; margin: 0; padding: 14px 20px; background: #fff; border-bottom: 1px solid var(--borda); display: flex; align-items: center; justify-content: space-between; z-index: 1; }
 .popup-topo h3 { margin: 0; }
+.onu-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.espera { color: var(--suave); font-weight: 400; }

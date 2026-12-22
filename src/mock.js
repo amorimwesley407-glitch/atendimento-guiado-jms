@@ -63,7 +63,7 @@ logins.push({ id: '94199', id_cliente: '1502', id_contrato: '84101', login: 'res
 const projetos = [{ id: '3', nome: 'Osasco Centro' }, { id: '5', nome: 'Osasco Norte' }];
 const perfis = [
   { id: '21', nome: 'Huawei - Router PPPoE', fabricante_modelo: 'HUAWEI', comando: 'nao-precisa-sair' },
-  { id: '22', nome: 'Huawei - Bridge', fabricante_modelo: 'HUAWEI', comando: 'nao-precisa-sair' },
+  { id: '22', nome: '9.1-ROTEADA 600 MEGAS', fabricante_modelo: 'HUAWEI', comando: 'nao-precisa-sair' },
   { id: '30', nome: 'ZTE - Router', fabricante_modelo: 'ZTE', comando: 'nao-precisa-sair' },
 ];
 const caixas = [
