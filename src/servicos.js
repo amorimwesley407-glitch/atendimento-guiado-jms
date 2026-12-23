@@ -85,6 +85,48 @@ function leituraRecente(t) {
 
 const estaOnline = (l) => ['s', 'sim', 'online', '1', 'true', 'conectado'].includes(String(l.online ?? l.status_online ?? l.conectado ?? '').toLowerCase());
 
+function classificarSinal(rx, tx) {
+  if (rx == null) return 'atencao';
+  if (rx < config.rxCritico || rx > config.rxMaximo || (tx != null && tx <= config.txCritico)) return 'ruim';
+  return rx < config.rxMinimoOk || rx > config.rxMaximoOk ? 'atencao' : 'bom';
+}
+
+const cadastroFibra = async (id) => (await fonte.listar('radpop_radio_cliente_fibra', { query: id, oper: '=', rp: 1 })).registros[0] || null;
+
+// O login do cadastro já conectou? Só consulta o IXC, não a OLT
+async function conexaoDaOnu(idFibra) {
+  const f = await cadastroFibra(idFibra);
+  if (!f) throw Object.assign(new Error('Cadastro não encontrado no IXC'), { status: 404 });
+  const l = idOuNull(f.id_login) && (await fonte.listar('radusuarios', { query: f.id_login, oper: '=', rp: 1 })).registros[0];
+  if (!l) throw Object.assign(new Error('O cadastro não está ligado a um login'), { status: 404 });
+  const desde = interpretarData(l.ultima_conexao_inicial);
+  return { online: estaOnline(l), desde: desde ? desde.toISOString() : null, login: l.login, serial: f.mac || '' };
+}
+
+// Lê o sinal na hora. O IXC pode gravar a leitura no cadastro ou só devolver o texto da OLT: tenta os dois
+async function sinalAgora(idFibra) {
+  const antes = await cadastroFibra(idFibra);
+  if (!antes) throw Object.assign(new Error('Cadastro não encontrado no IXC'), { status: 404 });
+  const leituraAnterior = antes.data_sinal;
+  const r = await fonte.lerPotencia(idFibra);
+  if (r?.type === 'error') throw new Error(`IXC: ${r.message || 'não leu a potência'}`);
+  const texto = (typeof r === 'string' ? r : JSON.stringify(r)).replace(/<[^>]*>/g, ' ').replace(/\\[nrt]/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+  const depois = await cadastroFibra(idFibra);
+  let rx = null; let tx = null;
+  if (depois?.data_sinal && depois.data_sinal !== leituraAnterior) {
+    rx = primeiroDbm(depois, CAMPOS_RX);
+    tx = primeiroDbm(depois, CAMPOS_TX);
+  }
+  // Huawei: "Rx optical power(dBm) : -19.39" é a ONU; "OLT Rx ONT optical power(dBm) : -21.37" é a OLT
+  const achar = (re) => normalizarDbm(re.exec(texto)?.[1]);
+  if (rx === null) rx = achar(/\bRx\s+optical\s+power\s*\(dBm\)\s*:\s*(-?\d+(?:[.,]\d+)?)/i);
+  if (tx === null) tx = achar(/OLT\s+Rx\s+ONT\s+optical\s+power\s*\(dBm\)\s*:\s*(-?\d+(?:[.,]\d+)?)/i);
+  return {
+    rx, tx, status: classificarSinal(rx, tx), padrao: `${config.rxMaximoOk} a ${config.rxMinimoOk} dBm`,
+    resposta: rx === null ? texto.trim().slice(0, 1500) : null, // para ajustar a leitura se vier em outro formato
+  };
+}
+
 async function fibraDoLogin(loginId, contratoId) {
   for (const [campo, valor] of [['id_login', loginId], ['id_contrato', contratoId]]) {
     if (!valor) continue;
@@ -285,9 +327,7 @@ async function conexaoDoContrato(idContrato, idCliente) {
         };
         const rx = item.fibra.rx;
         const tx = item.fibra.tx;
-        item.fibra.status = rx == null ? 'atencao'
-          : (rx < config.rxCritico || rx > config.rxMaximo || (tx != null && tx <= config.txCritico)) ? 'ruim'
-          : (rx < config.rxMinimoOk || rx > config.rxMaximoOk) ? 'atencao' : 'bom';
+        item.fibra.status = classificarSinal(rx, tx);
       }
     };
     const lerSessoes = async () => {
@@ -694,5 +734,5 @@ async function pdfDoBoleto(idAreceber) {
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas,
-  opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, loginPorId, fonte,
+  conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, loginPorId, fonte,
 };

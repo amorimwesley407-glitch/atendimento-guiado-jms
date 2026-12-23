@@ -35,6 +35,7 @@ async function liberar(p) {
   if (!situacao().podeLiberar) throw recusar('A gravação está travada no .env deste computador');
   const serial = String(p.serial || '').trim().toUpperCase();
   if (emAndamento.size) throw recusar('Há uma gravação em andamento. Aguarde.');
+  if (!String(p.atendente || '').trim()) throw recusar('Preencha o seu nome em "Atendente", no topo da tela. Ele fica no histórico.');
   if (serial.length < 8 || !/^[1-9]\d*$/.test(String(p.idLogin ?? ''))) throw recusar('ONU ou login inválido');
   if (String(p.confirma || '').trim().toUpperCase() !== serial.slice(-4)) throw recusar('Os 4 últimos caracteres não batem com o serial da ONU');
   const { login } = await servicos.loginPorId(p.idLogin);
@@ -177,13 +178,57 @@ const ETAPAS = {
   },
 };
 
+// Nomes só para o histórico ficar legível; o que vale para gravar são os ids
+function nomesDaTela(n) {
+  return Object.fromEntries(['cliente', 'olt', 'pon', 'caixa', 'perfil'].map((k) => [k, String(n?.[k] || '').slice(0, 120)]));
+}
+
+// Fim da autorização: lê conexão e sinal e guarda no histórico
+async function sinal(p) {
+  if (!/^[1-9]\d*$/.test(String(p.idFibra ?? ''))) throw recusar('Cadastro inválido');
+  const [conexao, leitura] = await Promise.all([
+    servicos.conexaoDaOnu(p.idFibra),
+    servicos.sinalAgora(p.idFibra).catch((e) => ({ rx: null, tx: null, status: 'atencao', erro: e.message })),
+  ]);
+  registrar({ evento: 'sinal', serial: conexao.serial.toUpperCase(), idFibra: String(p.idFibra), modo: config.modo, online: conexao.online, rx: leitura.rx, tx: leitura.tx, status: leitura.status });
+  return { ...leitura, online: conexao.online, desde: conexao.desde };
+}
+
+// Uma linha por tentativa, da mais nova para a mais antiga
+function historico() {
+  let linhas = [];
+  try { linhas = fs.readFileSync(REGISTRO, 'utf8').split('\n').filter(Boolean); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const lista = []; const ultima = new Map();
+  for (const l of linhas) {
+    let r;
+    try { r = JSON.parse(l); } catch { continue; } // linha cortada por queda de energia
+    if (r.modo !== config.modo || !r.serial) continue;
+    if (r.evento === 'inicio' && r.etapa.startsWith('1')) {
+      const t = { quando: r.quando, atendente: r.atendente, serial: r.serial, login: r.campos.nome, porta: r.campos.porta_ftth, vlan: r.campos.vlan, idCaixa: r.campos.id_caixa_ftth, ...r.nomes, idFibra: null, resultado: 'incompleta', mensagem: 'Parou na etapa 1' };
+      lista.push(t);
+      ultima.set(r.serial, t);
+    }
+    const t = ultima.get(r.serial);
+    if (!t) continue;
+    if (r.idFibra) t.idFibra = r.idFibra;
+    if (r.evento === 'sinal') Object.assign(t, { online: r.online, rx: r.rx, tx: r.tx, status: r.status });
+    if (r.evento === 'fim' || r.evento === 'erro') {
+      const concluiu = r.evento === 'fim' && r.ok && r.etapa.startsWith('3');
+      if (t.resultado === 'autorizada') continue; // um clique repetido depois não apaga o sucesso
+      t.resultado = concluiu ? 'autorizada' : r.evento === 'fim' && r.ok ? 'incompleta' : 'falhou';
+      t.mensagem = r.mensagem;
+    }
+  }
+  return { total: lista.length, itens: lista.reverse().slice(0, 300) };
+}
+
 async function executar(etapa, p) {
   const serial = String(p.serial || '').toUpperCase();
   if (emAndamento.has(serial)) throw recusar('Já há uma etapa em andamento para esta ONU. Aguarde.');
   emAndamento.add(serial);
   try {
     const dados = await validar(p);
-    const base = { etapa: `${etapa} - ${NOMES[etapa]}`, serial, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo, campos: dados.campos };
+    const base = { etapa: `${etapa} - ${NOMES[etapa]}`, serial, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo, campos: dados.campos, nomes: nomesDaTela(p.nomes) };
     registrar({ evento: 'inicio', ...base }); // se não conseguir registrar, não grava no IXC
     try {
       const r = await ETAPAS[etapa](p, dados);
@@ -200,4 +245,4 @@ async function executar(etapa, p) {
   }
 }
 
-module.exports = { executar, liberar, situacao };
+module.exports = { executar, liberar, sinal, historico, situacao };

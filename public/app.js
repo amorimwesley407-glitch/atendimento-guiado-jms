@@ -87,7 +87,7 @@
   // ---------- estado ----------
   function estadoInicial() {
     return {
-      tarefa: null, lista: null, aut: null, // tarefa null = menu inicial
+      tarefa: null, lista: null, aut: null, hist: null, // tarefa null = menu inicial
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
@@ -684,7 +684,7 @@
   // ---------- formulário de autorização (só leitura: ainda não grava) ----------
   async function abrirAutorizacao(id) {
     const onu = st.lista.dados.onus.find((o) => String(o.id) === id);
-    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, editar: false, projetoManual: '', textoLogin: '', login: null, logins: null, conferir: false, passos: [], gravando: 0, confirma: '', erroLiberar: '' };
+    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, editar: false, projetoManual: '', textoLogin: '', login: null, logins: null, conferir: false, passos: [], final: null, gravando: 0, confirma: '', erroLiberar: '' };
     st.aut = aut;
     render();
     window.scrollTo(0, 0);
@@ -995,7 +995,7 @@
       const resumo = `<div class="painel"><h3>Confira antes de autorizar <button class="mini" data-acao="copiar-autorizacao">Copiar dados</button></h3>
         ${linhas(linhasAutorizacao().map(([k, v]) => [k, esc(v)]))}</div>`;
       // Depois da primeira etapa, os campos ficam travados: só resta seguir ou sair
-      return a.passos.length || a.gravando ? `<div class="pilha">${topo}${resumo}${painelGravacao()}</div>`
+      return a.passos.length || a.gravando ? `<div class="pilha">${topo}${resumo}${painelGravacao()}${a.final ? `<div class="painel" id="final-onu" role="status">${painelFinal()}</div>` : ''}</div>`
         : `<div class="pilha">${topo}${login}${rede}${resumo}${painelGravacao()}</div>`;
     }
     return `<div class="pilha">${topo}${login}${rede}<div><button class="primario" data-acao="conferir-autorizacao" ${falta.length ? 'disabled' : ''}>Conferir</button>${falta.length ? ` <span class="dica">Falta: ${esc(falta.join(', '))}</span>` : ''}</div></div>`;
@@ -1059,6 +1059,7 @@
       r = await apiGravar(`/api/onus/autorizar/${n}`, {
         serial: a.onu.serial, idOlt: a.onu.idOlt, idLogin: a.login.id, idProjeto: projetoAtual().id, idCaixa: a.caixa.id,
         porta: a.porta, idPerfil: a.perfil, vlan: a.vlan, atendente: ler('jms_atendente') || '',
+        nomes: { cliente: a.login.cliente, olt: a.onu.olt, pon: a.onu.pon, caixa: a.caixa.nome, perfil: a.opcoes.perfis.find((x) => x.id === a.perfil)?.nome },
       });
     } catch (e) { r = { ok: false, mensagem: e.message }; }
     a.gravando = 0;
@@ -1067,17 +1068,105 @@
     if (st.aut === a) render();
     // Criar e salvar vão juntos: um cadastro pela metade pode sumir ou ser usado por outra pessoa no IXC
     if (n === 1 && r.ok && st.aut === a) await gravarEtapa(2);
+    if (n === 3 && r.ok && st.aut === a) acompanharConexao();
+  }
+
+  // ---------- depois de autorizar: conectou? qual o sinal? ----------
+  const ESPERA_CONEXAO = 3 * 60000;
+  async function acompanharConexao() {
+    const a = st.aut;
+    const { idFibra } = a.passos[2];
+    a.autorizadaEm = a.autorizadaEm || Date.now();
+    const f = { fase: 'conectando', inicio: Date.now(), online: false, desde: null, sinal: null, erro: '' };
+    a.final = f;
+    const valendo = () => st.aut === a && a.final === f;
+    while (valendo()) {
+      desenharFinal();
+      try { Object.assign(f, await api(`/api/onus/conexao/${idFibra}`), { erro: '' }); } catch (e) { f.erro = e.message; }
+      if (f.online || Date.now() - f.inicio > ESPERA_CONEXAO) break;
+      await new Promise((r) => { setTimeout(r, 10000); });
+    }
+    if (!valendo()) return;
+    f.fase = 'sinal';
+    desenharFinal();
+    try { f.sinal = await apiGravar('/api/onus/autorizar/sinal', { idFibra }); Object.assign(f, { online: f.sinal.online, desde: f.sinal.desde }); } catch (e) { f.sinal = { erro: e.message }; }
+    f.fase = 'pronto';
+    if (valendo()) desenharFinal();
+  }
+
+  function desenharFinal() {
+    const alvo = app.querySelector('#final-onu');
+    if (alvo) alvo.innerHTML = painelFinal(); else render();
+  }
+
+  const textoSinal = (x) => `RX ${x.rx ?? '—'} / TX ${x.tx ?? '—'} dBm`;
+  function painelFinal() {
+    const f = st.aut.final;
+    if (!f) return '';
+    const spin = '<span class="spin"></span> ';
+    const s = f.sinal;
+    // Conexão que começou antes da autorização não prova que esta ONU funcionou
+    const antiga = f.online && f.desde && new Date(f.desde) < st.aut.autorizadaEm - 60000;
+    const hora = f.desde ? ` às ${new Date(f.desde).toLocaleTimeString('pt-BR').slice(0, 5)}` : '';
+    const conexao = f.online ? [antiga ? `Online, mas desde ${dataHoraBr(f.desde)}, antes desta autorização` : `Conectou${hora}`, antiga ? 'atencao' : 'bom']
+      : f.fase === 'conectando' ? ['', ''] : ['Ainda não conectou', 'ruim'];
+    const sinal = !s ? ['', ''] : s.erro ? [`Não consegui ler: ${s.erro}`, 'atencao'] : s.rx === null ? ['O IXC respondeu, mas o painel não reconheceu o sinal', 'atencao']
+      : [`${textoSinal(s)} · ${{ bom: 'dentro do padrão', atencao: `fora do padrão (${s.padrao})`, ruim: 'crítico, confira conector e fibra' }[s.status]}`, s.status];
+    return `<h3>Resultado ${f.fase === 'pronto' ? '<button class="mini" data-acao="verificar-onu">↻ Verificar de novo</button>' : ''}</h3>
+      ${linhas([
+    ['Login PPPoE', conexao[0] ? esc(conexao[0]) : `${spin}Esperando conectar (até 3 minutos)…`, conexao[1]],
+    ['Sinal óptico', sinal[0] ? esc(sinal[0]) : f.fase === 'sinal' ? `${spin}Lendo na OLT…` : 'depois da conexão', sinal[1]],
+  ])}
+      ${f.erro ? `<div class="aviso sob">Consulta falhou: ${esc(f.erro)}</div>` : ''}
+      ${s?.resposta ? `<details><summary>Resposta do IXC (mande para ajuste)</summary><pre class="resumo-txt">${esc(s.resposta)}</pre></details>` : ''}
+      ${f.fase === 'pronto' && !f.online ? '<p class="dica">A ONU está autorizada. Confira se o roteador está ligado e com o login e a senha PPPoE certos, e verifique de novo.</p>' : ''}
+      ${f.fase === 'pronto' && f.online && !antiga && s?.status === 'bom' ? '<div class="aviso novidade sob">Tudo certo: cliente conectado e sinal bom.</div>' : ''}`;
+  }
+
+  // ---------- histórico ----------
+  async function abrirHistorico() {
+    const h = { dados: null, erro: '', filtro: '' };
+    st.hist = h;
+    render();
+    try { h.dados = await api('/api/onus/historico'); } catch (e) { h.erro = e.message; }
+    if (st.hist === h) render();
+  }
+
+  function corpoHistorico() {
+    const h = st.hist;
+    return `<div class="painel"><h3>Histórico de autorizações <button class="mini" data-acao="fechar-historico">← Lista de ONUs</button></h3>
+      ${h.erro ? `<div class="erro">${esc(h.erro)}</div>` : !h.dados ? '<p class="carregando"><span class="spin"></span> Abrindo…</p>' : `
+      <div class="filtros onus"><input type="search" data-acao="hist-filtro" data-id="hist" value="${esc(h.filtro)}" placeholder="Filtrar por cliente, login, serial, caixa ou atendente" aria-label="Filtrar histórico" autocomplete="off"></div>
+      <div id="lista-hist">${listaHistorico()}</div>`}
+      <p class="dica">Mostra o que foi autorizado por este painel, neste computador. O que for feito direto no IXC não aparece.</p></div>`;
+  }
+
+  function listaHistorico() {
+    const h = st.hist; const t = compacto(h.filtro);
+    const itens = h.dados.itens.filter((x) => !t || [x.cliente, x.login, x.serial, x.caixa, x.atendente].some((v) => compacto(v || '').includes(t)));
+    if (!itens.length) return `<p class="dica">${h.dados.total ? 'Nada com esse filtro.' : 'Nenhuma autorização feita por aqui ainda.'}</p>`;
+    const selo = { autorizada: ['vaga', '✓ Autorizada'], falhou: ['ocupada', '✕ Falhou'], incompleta: ['propria', 'Incompleta'] };
+    return `<div class="rolagem"><table class="tabela"><thead><tr><th>Quando</th><th>Atendente</th><th>Cliente / login</th><th>ONU</th><th>Caixa / porta</th><th>Resultado</th><th>Sinal</th></tr></thead><tbody>
+      ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${esc(x.atendente || '—')}</td>
+        <td><b>${esc(x.cliente || x.login)}</b>${x.cliente ? `<br><small>${esc(x.login)}</small>` : ''}</td>
+        <td>${esc(x.serial)}<br><small>${esc([x.olt, x.pon && `PON ${x.pon}`, x.idFibra && `cadastro ${x.idFibra}`].filter(Boolean).join(' · '))}</small></td>
+        <td>${esc(x.caixa || `cód. ${x.idCaixa}`)} / ${esc(x.porta)}</td>
+        <td><span class="situacao ${selo[x.resultado][0]}">${selo[x.resultado][1]}</span>${x.resultado === 'autorizada' ? '' : `<br><small>${esc(x.mensagem || '')}</small>`}</td>
+        <td class="${x.rx != null ? x.status : ''}">${x.rx != null ? esc(textoSinal(x)) : '—'}${x.online === false ? '<br><small>não conectou na hora</small>' : ''}</td></tr>`).join('')}
+    </tbody></table></div>${h.dados.total > h.dados.itens.length ? `<p class="dica">Mostrando as ${h.dados.itens.length} mais recentes de ${h.dados.total}.</p>` : ''}`;
   }
 
   function corpoOnus() {
     if (st.aut) return corpoAutorizar();
+    if (st.hist) return corpoHistorico();
     const l = st.lista;
     return `<div class="aviso">${modo.gravacaoOnu?.podeLiberar ? 'Para autorizar pelo painel, preencha o formulário e libere a gravação no fim da tela. Função em teste.' : modo.gravacaoOnu?.ativa ? `Neste computador, o painel só grava a ONU ${esc(modo.gravacaoOnu.serial)}. As demais continuam no IXC.` : 'Neste computador o painel não grava: a autorização continua no IXC.'}</div>
       <div class="painel"><div class="filtros onus">
         <input type="search" data-acao="onu-filtro" data-id="filtro" value="${esc(l.filtro || '')}" placeholder="Filtrar por serial, PON ou modelo" aria-label="Filtrar ONUs" autocomplete="off">
         <select data-acao="onu-olt" aria-label="OLT">${opcoesOlt()}</select>
         <label><input type="checkbox" data-acao="onu-auto" ${l.auto === false ? '' : 'checked'}> Atualizar a cada minuto</label>
-        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></div>
+        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button>
+        <button class="mini" data-acao="abrir-historico">Histórico</button></div>
       <div id="lista-onus">${listaOnus()}</div></div>`;
   }
 
@@ -1212,6 +1301,9 @@
       case 'menu': if (!st.aut?.gravando) sairPara(null); break;
       case 'tarefa': irPara(el.dataset.t); break;
       case 'autorizar': abrirAutorizacao(el.dataset.id); break;
+      case 'verificar-onu': acompanharConexao(); break;
+      case 'abrir-historico': abrirHistorico(); break;
+      case 'fechar-historico': st.hist = null; render(); atualizarOnus(); break;
       case 'gravar-etapa': gravarEtapa(Number(el.dataset.n)); break;
       case 'fechar-autorizar':
         if (st.aut.gravando) break;
@@ -1275,7 +1367,7 @@
     const el = ev.target;
     const acao = el.dataset.acao;
     if (acao === 'campo') st.campos[el.dataset.id] = el.value;
-    else if (acao === 'aut-confirma') st.aut.confirma = el.value;
+    else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;
     else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {
       // Texto mudou: o que estava escolhido deixa de valer até buscar de novo
       if (el.dataset.id === 'login') {

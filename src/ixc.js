@@ -133,4 +133,7 @@ function gravar(metodo, caminho, corpo) {
   return requisicao(caminho, corpo, { metodo, timeoutMs: 120000, token: config.ixcTokenGravacao || undefined });
 }
 
-module.exports = { listar, gravar, listarPorGrid, getPix, getBoletoBase64, requisicao };
+// Botão "Potência/Resumo ONU": só lê, mas consulta a OLT na hora e pode demorar
+const lerPotencia = (idFibra) => requisicao('botao_rel_22991', { id: String(idFibra) }, { timeoutMs: 60000 });
+
+module.exports = { listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, requisicao };

@@ -199,9 +199,18 @@ async function gravar(metodo, caminho, corpo) {
     Object.assign(fibra.find((x) => x.id === caminho.split('/')[1]), corpo);
     return { type: 'success', message: 'Registro atualizado (simulado)' };
   }
-  fibra.find((x) => x.id === corpo.id).onu_numero = '52';
+  const nova = fibra.find((x) => x.id === corpo.id);
+  nova.onu_numero = '52';
+  setTimeout(() => { logins.find((l) => l.id === nova.id_login).online = 'S'; }, 3000).unref();
   onusPendentes.splice(onusPendentes.findIndex((x) => x.mac === fibra.find((f) => f.id === corpo.id).mac), 1);
   return { type: 'success', message: 'Dispositivo gravado (simulado)' };
 }
 
-module.exports = { listar, gravar, listarPorGrid, getPix, getBoletoBase64 };
+async function lerPotencia(idFibra) {
+  const f = fibra.find((x) => x.id === String(idFibra));
+  Object.assign(f, { sinal_rx: '-19.40', sinal_tx: '-21.90', data_sinal: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ') });
+  logins.find((l) => l.id === f.id_login).online = 'S';
+  return 'ONT optical information (simulado)';
+}
+
+module.exports = { listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64 };

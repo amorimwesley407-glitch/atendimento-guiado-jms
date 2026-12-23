@@ -98,6 +98,10 @@ autorizar na OLT. O painel relê o cadastro depois de cada uma e para se algo n�
 bater. Tudo fica registrado em `dados/autorizacoes.jsonl`. Troca de equipamento
 (login que já tem ONU) ainda não é feita pelo painel.
 
+Depois de autorizar, o painel espera o login conectar (até 3 minutos) e lê o
+sinal na OLT. O botão **Histórico** mostra as autorizações feitas neste
+computador (lidas de `dados/autorizacoes.jsonl`).
+
 As VLANs de cada OLT ficam em `window.VLANS`, no `public/flows.js`.
 
 Permissões de leitura a mais: `radpop_radio_cliente_fibra_perfil`, `rad_caixa_ftth`, `df_projeto`, `fh_onu_nao_autorizadas` e `radpop_radio` (nome da
