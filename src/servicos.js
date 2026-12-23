@@ -100,7 +100,14 @@ async function conexaoDaOnu(idFibra) {
   const l = idOuNull(f.id_login) && (await fonte.listar('radusuarios', { query: f.id_login, oper: '=', rp: 1 })).registros[0];
   if (!l) throw Object.assign(new Error('O cadastro não está ligado a um login'), { status: 404 });
   const desde = interpretarData(l.ultima_conexao_inicial);
-  return { online: estaOnline(l), desde: desde ? desde.toISOString() : null, login: l.login, serial: f.mac || '' };
+  // Se o contrato não puder ser lido, a conexão e o sinal continuam valendo
+  const idContrato = idOuNull(l.id_contrato) || idOuNull(f.id_contrato);
+  const c = idContrato && (await fonte.listar('cliente_contrato', { query: idContrato, oper: '=', rp: 1 }).catch(() => null))?.registros[0];
+  const ct = c && mapContrato(c);
+  return {
+    online: estaOnline(l), desde: desde ? desde.toISOString() : null, login: l.login, serial: f.mac || '',
+    contrato: ct ? { id: String(ct.id), status: ct.status, texto: ct.statusTexto, acesso: ct.statusInternet, acessoTexto: ct.statusInternetTexto } : null,
+  };
 }
 
 // Lê o sinal na hora. O IXC pode gravar a leitura no cadastro ou só devolver o texto da OLT: tenta os dois

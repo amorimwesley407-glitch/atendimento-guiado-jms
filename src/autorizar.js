@@ -264,7 +264,7 @@ async function sinal(p) {
     servicos.sinalAgora(p.idFibra).catch((e) => ({ rx: null, tx: null, status: 'atencao', erro: e.message })),
   ]);
   registrar({ evento: 'sinal', tentativa: String(p.tentativa || '').slice(0, 40) || undefined, serial: conexao.serial.toUpperCase(), idFibra: String(p.idFibra), modo: config.modo, online: conexao.online, rx: leitura.rx, tx: leitura.tx, status: leitura.status });
-  return { ...leitura, online: conexao.online, desde: conexao.desde };
+  return { ...leitura, online: conexao.online, desde: conexao.desde, contrato: conexao.contrato };
 }
 
 // Uma linha por tentativa, da mais nova para a mais antiga

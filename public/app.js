@@ -1279,12 +1279,13 @@
       desenharFinal();
       try { Object.assign(f, await api(`/api/onus/conexao/${idFibra}`), { erro: '' }); } catch (e) { f.erro = e.message; }
       if ((f.online && !sessaoAntiga(f)) || Date.now() - f.inicio > ESPERA_CONEXAO) break;
+      if (valendo()) desenharFinal(); // mostra contrato e acesso sem esperar a próxima consulta
       await new Promise((r) => { setTimeout(r, 10000); });
     }
     if (!valendo()) return;
     f.fase = 'sinal';
     desenharFinal();
-    try { f.sinal = await apiGravar('/api/onus/autorizar/sinal', { idFibra, tentativa: a.tentativa }); Object.assign(f, { online: f.sinal.online, desde: f.sinal.desde }); } catch (e) { f.sinal = { erro: e.message }; }
+    try { f.sinal = await apiGravar('/api/onus/autorizar/sinal', { idFibra, tentativa: a.tentativa }); Object.assign(f, { online: f.sinal.online, desde: f.sinal.desde, contrato: f.sinal.contrato }); } catch (e) { f.sinal = { erro: e.message }; }
     f.fase = 'pronto';
     if (valendo()) desenharFinal();
   }
@@ -1304,19 +1305,26 @@
     const spin = '<span class="spin"></span> ';
     const s = f.sinal;
     const antiga = sessaoAntiga(f);
-    const conexao = antiga && f.fase === 'conectando' ? ['', ''] : f.online ? [antiga ? `Online, mas desde ${dataHoraBr(f.desde)}, antes desta autorização` : f.desde ? `Online desde ${dataHoraBr(f.desde)}` : 'Online', antiga ? 'atencao' : 'bom']
-      : f.fase === 'conectando' ? ['', ''] : ['Ainda não conectou', 'ruim'];
+    const conexao = f.fase === 'conectando' && (antiga || !f.online) ? ['', '']
+      : f.online ? [antiga ? `Sim, mas desde ${dataHoraBr(f.desde)}, antes desta autorização` : `Sim${f.desde ? ` · desde ${dataHoraBr(f.desde)}` : ''}`, antiga ? 'atencao' : 'bom'] : ['Não', 'ruim'];
+    const c = f.contrato;
+    const doContrato = (texto, ok) => (c ? [esc(texto), ok ? 'bom' : 'ruim'] : f.contrato === undefined ? [`${spin}Consultando…`, ''] : ['Não consegui consultar', 'atencao']);
+    const contratoOk = c?.status === 'A'; const acessoOk = c?.acesso === 'A';
+    const pendencias = !c ? [] : [!contratoOk && `contrato ${c.texto.toLowerCase()}`, !acessoOk && `acesso: ${c.acessoTexto.toLowerCase()}`].filter(Boolean);
     const sinal = !s ? ['', ''] : s.erro ? [`Não consegui ler: ${s.erro}`, 'atencao'] : s.rx === null ? ['O IXC respondeu, mas o painel não reconheceu o sinal', 'atencao']
       : [`${textoSinal(s)} · ${{ bom: 'dentro do padrão', atencao: `fora do padrão (${s.padrao})`, ruim: 'crítico, confira conector e fibra' }[s.status]}`, s.status];
     return `<h3>Resultado ${f.fase === 'pronto' ? '<button class="mini" data-acao="verificar-onu">↻ Verificar de novo</button>' : ''}</h3>
       ${linhas([
-    ['Login PPPoE', conexao[0] ? esc(conexao[0]) : `${spin}Esperando conectar (até 3 minutos)…`, conexao[1]],
+    ['Status do contrato', ...doContrato(c?.texto, contratoOk)],
+    ['Status de acesso', ...doContrato(c?.acessoTexto, acessoOk)],
+    ['Online', conexao[0] ? esc(conexao[0]) : `${spin}Ainda não. Esperando conectar (até 3 minutos)…`, conexao[1]],
     ['Sinal óptico', sinal[0] ? esc(sinal[0]) : f.fase === 'sinal' ? `${spin}Lendo na OLT…` : 'depois da conexão', sinal[1]],
   ])}
       ${f.erro ? `<div class="aviso sob">Consulta falhou: ${esc(f.erro)}</div>` : ''}
       ${s?.resposta ? `<details><summary>Resposta do IXC (mande para ajuste)</summary><pre class="resumo-txt">${esc(s.resposta)}</pre></details>` : ''}
       ${f.fase === 'pronto' && !f.online ? `<p class="dica">${st.aut.mesma ? 'A caixa foi trocada, mas o login está offline.' : 'A ONU está autorizada.'} Confira se o roteador está ligado e com o login e a senha PPPoE certos, e verifique de novo.</p>` : ''}
-      ${f.fase === 'pronto' && f.online && !antiga && s?.status === 'bom' ? '<div class="aviso novidade sob">Tudo certo: cliente conectado e sinal bom.</div>' : ''}`;
+      ${pendencias.length ? `<div class="aviso sob"><b>Atenção:</b> ${esc(pendencias.join(' e '))}. Resolva no IXC antes de finalizar, porque o cliente pode ficar sem internet.</div>` : ''}
+      ${f.fase === 'pronto' && f.online && !antiga && s?.status === 'bom' && contratoOk && acessoOk ? '<div class="aviso novidade sob">Tudo certo: contrato e acesso ativos, cliente online e sinal bom.</div>' : ''}`;
   }
 
   function passoFinal() {
@@ -1329,7 +1337,8 @@
   function textoRegistro() {
     const a = st.aut; const f = a.final || {}; const s = f.sinal;
     return [...linhasAutorizacao(),
-      ['Conexão', f.fase !== 'pronto' ? 'ainda verificando' : f.online && !sessaoAntiga(f) ? 'online' : 'não conectou até agora'],
+      ['Status do contrato', f.contrato?.texto || 'não consultado'], ['Status de acesso', f.contrato?.acessoTexto || 'não consultado'],
+      ['Online', f.fase !== 'pronto' ? 'ainda verificando' : f.online && !sessaoAntiga(f) ? 'Sim' : 'Não'],
       ['Sinal', s && !s.erro && s.rx !== null ? textoSinal(s) : 'não lido'], ['Atendente', ler('jms_atendente') || '—'], ['Data', new Date().toLocaleString('pt-BR').slice(0, 17)],
     ].map(([k, v]) => `${k}: ${v}`).join('\n').replace('(será apagada)', '(apagada)');
   }

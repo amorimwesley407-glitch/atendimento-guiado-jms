@@ -248,3 +248,6 @@ textarea { resize: vertical; }
   .primario, .secundario, .perigo, .mini, .opcao, .cartao { transition: none; }
   :is(.primario, .secundario, .perigo, .mini, .opcao, .cartao):active { transform: none !important; }
 }
+
+.linhas .spin { display: inline-block; vertical-align: -4px; margin-right: 4px; }
+.dica + .primario { margin-top: 14px; }
