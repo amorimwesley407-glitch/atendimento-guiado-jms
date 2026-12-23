@@ -64,10 +64,10 @@ button, input, textarea { font: inherit; }
 .painel h3 .mini { margin-left: auto; }
 
 .linhas { margin: 0; }
-.linhas div { display: grid; grid-template-columns: 42% 58%; padding: 9px 0; border-bottom: 1px solid #edf1f5; }
+.linhas div { display: grid; grid-template-columns: minmax(110px, 240px) minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid #edf1f5; }
 .linhas div:last-child { border-bottom: 0; }
 .linhas dt { color: var(--suave); }
-.linhas dd { margin: 0; font-weight: 600; }
+.linhas dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .bom { color: var(--verde); }
 .ruim { color: var(--vermelho); }
 .atencao { color: var(--amarelo); }
@@ -103,7 +103,7 @@ textarea { resize: vertical; }
 .motivo-diag { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #edf1f5; }
 
 .carregando { display: flex; align-items: center; gap: 10px; color: var(--suave); }
-.spin { width: 18px; height: 18px; border: 3px solid #cfd9e3; border-top-color: var(--navy); border-radius: 50%; animation: gira .8s linear infinite; }
+.spin { width: 18px; height: 18px; border: 3px solid #cfd9e3; border-top-color: var(--navy); border-radius: 50%; flex: none; animation: gira .6s linear infinite; }
 @keyframes gira { to { transform: rotate(360deg); } }
 
 .tabela { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
@@ -207,3 +207,44 @@ textarea { resize: vertical; }
 .problema p { margin: 6px 0 0; }
 .passo-rodape { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .passo-rodape:empty { display: none; }
+
+/* ---------- acabamento ----------
+   Referência: github.com/emilkowalski/skills (MIT), emil-design-eng e break-ui.
+   Sem animação ao trocar de passo: a equipe repete isso o dia todo e só ficaria mais lento. */
+:root { --saida: cubic-bezier(0.23, 1, 0.32, 1); }
+.titulo h1, .instrucao h2 { letter-spacing: -.02em; text-wrap: balance; }
+.instrucao p, .problema p, .fala p { max-width: 65ch; }
+.tabela { font-variant-numeric: tabular-nums; }
+.tabela .acoes { flex-wrap: nowrap; }
+.conteudo:has(.processo), .conteudo:has(#total-onus) { max-width: 1100px; }
+
+/* O botão responde na hora em que é apertado */
+.primario, .secundario, .perigo, .mini, .opcao, .cartao { transition: transform 140ms var(--saida), background-color 140ms ease, border-color 140ms ease, filter 140ms ease; }
+:is(.primario, .secundario, .perigo, .mini):active:not(:disabled) { transform: scale(.97); }
+:is(.opcao, .cartao):active { transform: scale(.99); }
+.perigo { flex: none; }
+.mini:disabled { cursor: not-allowed; }
+@media (hover: hover) and (pointer: fine) {
+  :is(.primario, .perigo):hover:not(:disabled) { filter: brightness(.95); }
+  .secundario:hover:not(:disabled) { border-color: var(--navy); }
+  .mini.claro:hover { background: var(--navy-2); }
+  .tabela tbody tr:not(.sel):hover td { background: #f7f9fb; }
+}
+/* Quem usa o teclado enxerga onde está */
+:is(.primario, .secundario, .perigo, .sugestao, summary):focus-visible { outline: 3px solid var(--azul-borda); outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .topo, .conteudo { padding-left: 16px; padding-right: 16px; }
+  .marca { font-size: 17px; }
+  .topo-dir { flex-wrap: wrap; gap: 10px; }
+  .modo { white-space: nowrap; }
+  .painel h3 { flex-wrap: wrap; }
+  .linhas div { grid-template-columns: 105px minmax(0, 1fr); }
+  .opcoes.duas { grid-template-columns: 1fr; }
+  .filtros.onus select { width: 100%; margin-left: 0; }
+  .tabela { width: max-content; min-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .primario, .secundario, .perigo, .mini, .opcao, .cartao { transition: none; }
+  :is(.primario, .secundario, .perigo, .mini, .opcao, .cartao):active { transform: none !important; }
+}

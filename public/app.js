@@ -1418,7 +1418,7 @@
     const onus = onusFiltradas(); const temFiltro = onus.length !== d.onus.length;
     const hora = l.atualizadoEm?.toLocaleTimeString('pt-BR').slice(0, 5);
     return `${listaEstado()}
-      <h3>${temFiltro ? `${onus.length} de ${d.total}` : d.total} ONU(s) aguardando autorização <small>atualizado às ${esc(hora)}</small></h3>
+      <h3>${temFiltro ? `${onus.length} de ` : ''}${d.total} ${d.total === 1 ? 'ONU' : 'ONUs'} aguardando autorização <small>atualizado às ${esc(hora)}</small></h3>
       ${l.novas.size ? `<div class="aviso novidade" role="status">${l.novas.size === 1 ? 'Chegou 1 ONU nova' : `Chegaram ${l.novas.size} ONUs novas`} desde que você abriu a lista.</div>` : ''}
       ${l.falhou ? `<div class="aviso">Não consegui atualizar agora: ${esc(l.falhou)}. A lista abaixo é das ${esc(hora)}.</div>` : ''}
       ${d.avisos?.length ? `<div class="aviso">${d.avisos.map(esc).join('<br>')}</div>` : ''}
