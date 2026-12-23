@@ -498,11 +498,35 @@ function onuDasCelulas(o, nomes) {
   };
 }
 
-async function onusNaoAutorizadas() {
-  const geral = await fonte.listar('fh_onu_nao_autorizadas', { query: '1', oper: '>=', rp: 200 });
+// Consulta cada OLT, como o botão "Consultar todas" do IXC. Demora (o IXC entra em cada OLT) e pesa nas
+// OLTs: o resultado vale para todos os usuários por um tempo, e pedidos ao mesmo tempo esperam a mesma consulta
+const INTERVALO_CONSULTA_OLTS = 45000;
+let consultaOlts = null;
+function onusNaoAutorizadas({ consultar = false } = {}) {
+  if (!consultar) return lerOnusPendentes(false);
+  if (!consultaOlts || Date.now() - consultaOlts.quando > INTERVALO_CONSULTA_OLTS) {
+    const atual = { quando: Date.now() };
+    atual.promessa = lerOnusPendentes(true).catch((e) => { if (consultaOlts === atual) consultaOlts = null; throw e; });
+    consultaOlts = atual;
+  }
+  return consultaOlts.promessa;
+}
+
+async function porPartes(itens, simultaneos, fn) {
+  const fila = [...itens];
+  const resultados = [];
+  await Promise.all(Array.from({ length: Math.min(simultaneos, fila.length) }, async () => {
+    while (fila.length) resultados.push(await fn(fila.shift()));
+  }));
+  return resultados;
+}
+
+async function lerOnusPendentes(consultarOlts) {
+  // Consultando as OLTs, a lista guardada no IXC não interessa: só os nomes das OLTs
+  const geral = consultarOlts ? { total: 0, registros: [] } : await fonte.listar('fh_onu_nao_autorizadas', { query: '1', oper: '>=', rp: 200 });
   const nomes = new Map();
   const avisos = [];
-  if (geral.total || geral.registros.length) {
+  if (consultarOlts || geral.total || geral.registros.length) {
     try {
       // radpop_radio também devolve login e senha da OLT: só id e nome saem daqui
       const olts = await fonte.listar('radpop_radio', { query: '1', oper: '>=', rp: 200 });
@@ -512,13 +536,14 @@ async function onusNaoAutorizadas() {
     }
   }
 
+  if (consultarOlts && !nomes.size) throw new Error(avisos[0] || 'O IXC não devolveu nenhuma OLT');
   let registros = geral.registros;
-  if (!registros.length && geral.total) {
-    // O IXC informou um total mas não mandou as ONUs: tenta OLT por OLT
-    const partes = await Promise.all([...nomes.keys()].map((id) => fonte
-      .listarPorGrid('fh_onu_nao_autorizadas', [{ TB: 'id_olt', OP: '=', P: id }])
+  if (consultarOlts || (!registros.length && geral.total)) {
+    // OLT por OLT: é assim que o IXC vai até a OLT ver as ONUs novas
+    const partes = await porPartes([...nomes.keys()], 4, (id) => fonte
+      .listarPorGrid('fh_onu_nao_autorizadas', [{ TB: 'id_olt', OP: '=', P: id }], { timeoutMs: 60000 })
       .then((x) => x.registros.map((o) => ({ ...o, id_olt: o.id_olt || id })))
-      .catch((e) => { if (!/nenhuma onu/i.test(e.message)) avisos.push(`${nomes.get(id) || `OLT #${id}`}: ${e.message}`); return []; })));
+      .catch((e) => { if (!/nenhuma onu/i.test(e.message)) avisos.push(`${nomes.get(id) || `OLT #${id}`}: ${e.message}`); return []; }));
     // Se o IXC ignorar o filtro, a mesma ONU volta em todas as OLTs
     registros = [...new Map(partes.flat().map((o) => [String(o.id), o])).values()];
   }
@@ -539,6 +564,7 @@ async function onusNaoAutorizadas() {
     total: Math.max(geral.total, onus.length),
     onus,
     avisos,
+    oltsConsultadasEm: consultarOlts ? new Date().toISOString() : null,
     // Total informado sem nenhuma ONU: descreve a resposta (só nomes de campos, sem valores)
     formatoRecebido: !onus.length ? geral.formato : null,
     // Só os nomes dos campos, para ajustar a leitura se o IXC usar outros

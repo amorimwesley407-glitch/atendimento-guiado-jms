@@ -96,7 +96,7 @@ const rotas = [
     status: q.get('status') || '', ordem: q.get('ordem') || 'asc', pagina: Number(q.get('pagina')) || 1,
   })],
 
-  ['GET', /^\/api\/onus$/, async () => servicos.onusNaoAutorizadas()],
+  ['GET', /^\/api\/onus$/, async (q) => servicos.onusNaoAutorizadas({ consultar: q.get('consultar') === '1' })],
 
   ['GET', /^\/api\/onus\/historico$/, async (q, m, u) => autorizar.historico(u)],
 

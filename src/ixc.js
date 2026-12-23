@@ -74,9 +74,10 @@ async function listar(tabela, { qtype, query, oper = '=', page = 1, rp = 100, so
   return lerLista(await requisicao(tabela, corpo, { listar: true }));
 }
 
-// Listagem só com grid_param, sem qtype (forma que a documentação usa para ONUs por OLT)
-async function listarPorGrid(tabela, grid) {
-  return lerLista(await requisicao(tabela, { grid_param: JSON.stringify(grid) }, { listar: true }));
+// Listagem só com grid_param, sem qtype (forma que a documentação usa para ONUs por OLT).
+// Em fh_onu_nao_autorizadas, filtrar por id_olt faz o IXC consultar a OLT na hora (o "Consultar todas" da tela)
+async function listarPorGrid(tabela, grid, { rp = 1000, timeoutMs = 20000 } = {}) {
+  return lerLista(await requisicao(tabela, { grid_param: JSON.stringify(grid), page: '1', rp: String(rp) }, { listar: true, timeoutMs }));
 }
 
 // Células da grade podem trazer HTML (ícones, links): fica só o texto

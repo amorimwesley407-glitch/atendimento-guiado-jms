@@ -192,6 +192,7 @@ async function getBoletoBase64() {
 }
 
 async function listarPorGrid(tabela, grid) {
+  if (tabela === 'fh_onu_nao_autorizadas') await new Promise((r) => { setTimeout(r, 1500); }); // a OLT demora a responder
   return listar(tabela, { qtype: `${tabela}.id`, query: '', oper: '!=', grid });
 }
 
