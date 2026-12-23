@@ -36,7 +36,7 @@
     mais: '<path d="M12 5v14M5 12h14"/>',
   };
   const icone = (nome, classe = '') => `<svg class="ico ${classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] || ''}</svg>`;
-  const ICONE_TAREFA = { atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', onus: 'onus', usuarios: 'usuarios' };
+  const ICONE_TAREFA = { atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', atendimentos: 'fala', onus: 'onus', usuarios: 'usuarios' };
 
   // ---------- utilidades ----------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -269,7 +269,7 @@
     recuperado = false;
     apagarRascunho();
     if (tarefa === 'onus') carregarStatus(); // a gravação pode ter sido pausada ou o perfil mudado
-    if (tarefa === 'os' || tarefa === 'onus') carregarLista(); // já desenha a tela
+    if (tarefa === 'os' || tarefa === 'atendimentos' || tarefa === 'onus') carregarLista(); // já desenha a tela
     else render();
     if (tarefa === 'usuarios') carregarUsuarios();
     window.scrollTo(0, 0);
@@ -311,7 +311,7 @@
     render();
     try {
       const q = new URLSearchParams({ status: lista.status, ordem: lista.ordem, pagina: lista.pagina });
-      lista.dados = await api(st.tarefa === 'onus' ? '/api/onus' : `/api/os?${q}`);
+      lista.dados = await api(st.tarefa === 'onus' ? '/api/onus' : `/api/${st.tarefa === 'atendimentos' ? 'atendimentos' : 'os'}?${q}`);
       lista.atualizadoEm = new Date();
       lista.falhou = null;
       lista.novas = new Set();
@@ -703,19 +703,37 @@
   }
 
   function corpoOs() {
-    const l = st.lista; const d = l.dados;
+    return corpoListaAberta({
+      nome: 'OS', itens: (d) => d.os, vazio: 'Nenhuma OS com este filtro.',
+      colunas: ['OS', 'Assunto', 'Status', 'Aberta em', 'Dias', 'Agenda', 'ID do cliente'],
+      linha: (o) => `<td><b>${esc(o.id)}</b></td><td>${esc(o.assunto)}</td><td>${esc(o.statusTexto)}</td><td>${esc(dataBr(o.abertura))}</td>
+          <td>${o.diasAberta ?? '—'}</td><td>${esc(dataBr(o.agenda))}</td><td>${esc(o.idCliente || '—')}</td>`,
+    });
+  }
+
+  function corpoAtendimentos() {
+    return corpoListaAberta({
+      nome: 'atendimentos', itens: (d) => d.atendimentos, vazio: 'Nenhum atendimento com este filtro.',
+      colunas: ['Atendimento', 'Protocolo', 'Assunto', 'Status', 'Aberto em', 'Dias', 'ID do cliente'],
+      linha: (a) => `<td><b>${esc(a.id)}</b></td><td>${esc(a.protocolo || '—')}</td><td>${esc(a.assunto)}${a.descricao ? `<div class="dica">${esc(a.descricao)}</div>` : ''}</td>
+          <td>${esc(a.statusTexto)}</td><td>${esc(dataBr(a.abertura))}</td><td>${a.diasAberto ?? '—'}</td><td>${esc(a.idCliente || '—')}</td>`,
+    });
+  }
+
+  // Lista paginada do IXC com filtro de status e ordem (OS e atendimentos)
+  function corpoListaAberta({ nome, itens, vazio, colunas, linha }) {
+    const l = st.lista; const d = l.dados; const lista = d ? itens(d) : [];
     const ultima = d ? Math.max(1, Math.ceil(d.total / d.porPagina)) : 1;
     const op = (v, texto, atual) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(texto)}</option>`;
-    return `<div class="painel"><h3>${d ? `${d.total} OS em aberto` : 'OS em aberto'} <button class="mini" data-acao="recarregar-lista">${icone('atualizar')} Atualizar</button></h3>
+    return `<div class="painel"><h3>${d ? `${d.total} ${nome} em aberto` : `${nome[0].toUpperCase()}${nome.slice(1)} em aberto`} <button class="mini" data-acao="recarregar-lista">${icone('atualizar')} Atualizar</button></h3>
       <div class="filtros">
         <label>Status <select data-acao="os-status">${op('', 'Todos', l.status)}${(d?.status || []).map((x) => op(x.valor, x.texto, l.status)).join('')}</select></label>
         <label>Ordem <select data-acao="os-ordem">${op('asc', 'Mais antigas primeiro', l.ordem)}${op('desc', 'Mais recentes primeiro', l.ordem)}</select></label>
       </div>
       ${listaEstado()}
-      ${d && !d.os.length ? '<p class="dica">Nenhuma OS com este filtro.</p>' : ''}
-      ${d && d.os.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>OS</th><th>Assunto</th><th>Status</th><th>Aberta em</th><th>Dias</th><th>Agenda</th><th>ID do cliente</th></tr></thead><tbody>
-        ${d.os.map((o) => `<tr><td><b>${esc(o.id)}</b></td><td>${esc(o.assunto)}</td><td>${esc(o.statusTexto)}</td><td>${esc(dataBr(o.abertura))}</td>
-          <td>${o.diasAberta ?? '—'}</td><td>${esc(dataBr(o.agenda))}</td><td>${esc(o.idCliente || '—')}</td></tr>`).join('')}
+      ${d && !lista.length ? `<p class="dica">${vazio}</p>` : ''}
+      ${d && lista.length ? `<div class="rolagem"><table class="tabela"><thead><tr>${colunas.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>
+        ${lista.map((x) => `<tr>${linha(x)}</tr>`).join('')}
       </tbody></table></div>
       <div class="paginas"><button class="mini" data-acao="pagina" data-p="${l.pagina - 1}" ${l.pagina <= 1 ? 'disabled' : ''}>${icone('esquerda')} Anterior</button>
         Página ${l.pagina} de ${ultima}
@@ -1489,7 +1507,7 @@
 
   function telaTarefa() {
     const m = [...MENU, MENU_USUARIOS].find((x) => x.tarefa === st.tarefa);
-    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
+    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, atendimentos: corpoAtendimentos, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
     // Dentro de um processo, o título é o nome dele e a seta volta um nível. Para o menu, só o botão do topo
     const dentro = st.aut ? [PROCESSOS_ONU[st.aut.processo].nome, 'fechar-autorizar'] : st.hist ? ['Histórico de autorizações', 'fechar-historico'] : null;
     return `<main class="conteudo">${avisosGerais()}

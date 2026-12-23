@@ -51,6 +51,7 @@ queda na tabela de fibra, a regra de "0 dBm = sem leitura", a validade da leitur
 | `radpop_radio_cliente_fibra` | Potência RX/TX da ONU |
 | `fn_areceber` | Boletos em aberto e pagos |
 | `su_oss_chamado` | OS em andamento |
+| `su_ticket` | Atendimentos em aberto |
 | `get_pix` / `get_boleto` | Pix copia e cola e PDF do boleto |
 
 ### Conferir campos (depuração)

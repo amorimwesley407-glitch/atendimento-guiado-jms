@@ -12,6 +12,10 @@ const STATUS_OS = {
   DS: 'Em deslocamento', EX: 'Em execução', F: 'Finalizada', RAG: 'Aguardando reagendamento',
 };
 
+// su_ticket.su_status. Solucionado (S) e cancelado (C) contam como fechados
+const STATUS_ATENDIMENTO = { N: 'Novo', P: 'Pendente', EP: 'Em progresso', S: 'Solucionado', C: 'Cancelado' };
+const ATENDIMENTO_FECHADO = ['S', 'C'];
+
 const soDigitos = (s) => String(s || '').replace(/\D/g, '');
 
 function formatarDocumento(d) {
@@ -414,6 +418,43 @@ async function osEmAberto({ status = '', ordem = 'asc', pagina = 1 } = {}) {
   };
 }
 
+function mapAtendimento(t) {
+  return (async () => {
+    const abertura = t.data_criacao || t.data_abertura || '';
+    return {
+      id: t.id,
+      protocolo: t.protocolo || '',
+      idCliente: t.id_cliente && String(t.id_cliente) !== '0' ? t.id_cliente : null,
+      status: t.su_status,
+      statusTexto: STATUS_ATENDIMENTO[t.su_status] || t.su_status || '—',
+      assunto: (await nomeAssunto(t.id_assunto)) || t.titulo || 'Sem assunto',
+      descricao: String(t.menssagem || t.mensagem || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+      abertura,
+      diasAberto: diasDesde(abertura),
+    };
+  })();
+}
+
+// Atendimentos (tickets) em aberto de todos os clientes, 50 por página
+async function atendimentosEmAberto({ status = '', ordem = 'asc', pagina = 1 } = {}) {
+  const porPagina = 50;
+  const abertos = Object.keys(STATUS_ATENDIMENTO).filter((k) => !ATENDIMENTO_FECHADO.includes(k));
+  const grid = abertos.includes(status)
+    ? [{ TB: 'su_ticket.su_status', OP: '=', P: status }]
+    : ATENDIMENTO_FECHADO.map((s) => ({ TB: 'su_ticket.su_status', OP: '!=', P: s }));
+  const r = await fonte.listar('su_ticket', {
+    qtype: 'su_ticket.id', query: '1', oper: '>=', rp: porPagina, page: Math.max(1, pagina),
+    sortname: 'su_ticket.id', sortorder: ordem === 'desc' ? 'desc' : 'asc', grid,
+  });
+  return {
+    total: r.total || r.registros.length,
+    pagina: Math.max(1, pagina),
+    porPagina,
+    status: abertos.map((valor) => ({ valor, texto: STATUS_ATENDIMENTO[valor] })),
+    atendimentos: await Promise.all(r.registros.map(mapAtendimento)),
+  };
+}
+
 // ONUs que a OLT enxerga e ainda não foram autorizadas (somente consulta)
 const CAMPOS_SERIAL = ['mac', 'onu_mac', 'serial', 'sn', 'onu_sn', 'onu_serial', 'phy_id', 'phyid', 'mac_serial'];
 const CAMPOS_PON = ['ponid', 'pon_id', 'pon', 'porta_pon', 'ponno', 'interface'];
@@ -745,6 +786,6 @@ async function pdfDoBoleto(idAreceber) {
 
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
-  pixDoBoleto, pdfDoBoleto, osEmAberto, onusNaoAutorizadas,
+  pixDoBoleto, pdfDoBoleto, osEmAberto, atendimentosEmAberto, onusNaoAutorizadas,
   conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, loginPorId, fonte,
 };

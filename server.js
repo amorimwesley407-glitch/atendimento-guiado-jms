@@ -18,7 +18,7 @@ const TIPOS = {
 const COOKIE = 'jms_sessao';
 
 // Tabelas que o modo de depuração pode listar (somente leitura)
-const TABELAS_DEBUG = ['cliente', 'cliente_contrato', 'radusuarios', 'radpop_radio_cliente_fibra', 'radacct', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto'];
+const TABELAS_DEBUG = ['cliente', 'cliente_contrato', 'radusuarios', 'radpop_radio_cliente_fibra', 'radacct', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto', 'su_ticket'];
 
 function json(res, status, dados, cabecalhos = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cabecalhos });
@@ -89,6 +89,10 @@ const rotas = [
   ['GET', /^\/api\/contratos\/(\d+)\/financeiro$/, async (q, m) => servicos.financeiroDoContrato(m[1], q.get('cliente'))],
 
   ['GET', /^\/api\/os$/, async (q) => servicos.osEmAberto({
+    status: q.get('status') || '', ordem: q.get('ordem') || 'asc', pagina: Number(q.get('pagina')) || 1,
+  })],
+
+  ['GET', /^\/api\/atendimentos$/, async (q) => servicos.atendimentosEmAberto({
     status: q.get('status') || '', ordem: q.get('ordem') || 'asc', pagina: Number(q.get('pagina')) || 1,
   })],
 

@@ -110,6 +110,13 @@ const os = [
   { id: '7002', id_cliente: '1501', id_login: '3001', id_assunto: '20', status: 'A', mensagem: 'Cliente pediu ponto adicional de Wi-Fi', data_abertura: dataHora(-9, '14:00:00'), data_agenda: '0000-00-00 00:00:00' },
 ];
 
+const tickets = [
+  { id: '8101', protocolo: '202612230001', id_cliente: '1501', id_assunto: '12', titulo: 'Sem conexão', su_status: 'N', menssagem: 'Cliente relata internet caindo à noite', data_criacao: dataHora(0, '09:20:00') },
+  { id: '8102', protocolo: '202612200014', id_cliente: '1502', id_assunto: '20', titulo: 'Wi-Fi fraco', su_status: 'EP', menssagem: 'Sinal fraco no quarto, avaliar repetidor', data_criacao: dataHora(-3, '15:40:00') },
+  { id: '8103', protocolo: '202612150007', id_cliente: '1501', id_assunto: '0', titulo: 'Dúvida na fatura', su_status: 'P', menssagem: 'Aguardando retorno do financeiro', data_criacao: dataHora(-8, '10:05:00') },
+  { id: '8104', protocolo: '202612100003', id_cliente: '1502', id_assunto: '12', titulo: 'Sem conexão', su_status: 'S', menssagem: 'Resolvido', data_criacao: dataHora(-13, '11:00:00') },
+];
+
 // Nomes de campo supostos: a documentação do IXC não descreve o retorno desta tabela
 const onusPendentes = [
   { id: '51', id_olt: '1', mac: '54504C47AA0001', ponid: '0/1/7', onu_tipo: 'XC220-G3', data: dataHora(0, '08:45:00') },
@@ -136,6 +143,7 @@ const tabelas = {
   radacct,
   fn_areceber: areceber,
   su_oss_chamado: os,
+  su_ticket: tickets,
 };
 
 function comparar(valor, oper, alvo) {
@@ -162,7 +170,7 @@ async function listar(tabela, { qtype, query, oper = '=', grid = [], rp = 100, p
     res = res.filter((r) => comparar(r[c], g.OP, g.P));
   }
   // O IXC ordena no servidor; aqui basta pelo id, quando é numérico
-  if (tabela === 'su_oss_chamado') res = [...res].sort((a, b) => (sortorder === 'asc' ? a.id - b.id : b.id - a.id));
+  if (tabela === 'su_oss_chamado' || tabela === 'su_ticket') res = [...res].sort((a, b) => (sortorder === 'asc' ? a.id - b.id : b.id - a.id));
   if (tabela === 'radusuarios') res = [...res].sort((a, b) => a.login.localeCompare(b.login));
   const inicio = (Number(page) - 1) * Number(rp);
   return { total: res.length, registros: res.slice(inicio, inicio + Number(rp)) };

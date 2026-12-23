@@ -6,12 +6,13 @@
 
 window.ETAPAS = ['Início', 'Identificação', 'Contrato', 'Motivo', 'Procedimento', 'Finalização'];
 
-// Tela inicial. "tarefa" precisa ser uma destas: atendimento, consulta, boletos, onus, os.
+// Tela inicial. "tarefa" precisa ser uma destas: atendimento, consulta, boletos, onus, os, atendimentos.
 // Pode mudar textos e ordem, ou remover itens.
 window.MENU = [
-  { tarefa: 'atendimento', label: 'Iniciar atendimento', desc: 'Roteiro guiado, com falas e procedimentos', destaque: true },
-  { tarefa: 'consulta', label: 'Consultar cliente', desc: 'Contrato, conexão, sinal da ONU e OS, sem o roteiro' },
+  { tarefa: 'atendimento', label: 'Atendimento guiado', desc: 'Roteiro guiado, com falas e procedimentos', destaque: true },
+  { tarefa: 'consulta', label: 'Iniciar atendimento', desc: 'Contrato, conexão, sinal da ONU e OS, sem o roteiro' },
   { tarefa: 'boletos', label: 'Segunda via / Pix', desc: 'Boletos em aberto, Pix, linha digitável e PDF' },
+  { tarefa: 'atendimentos', label: 'Atendimentos em aberto', desc: 'Atendimentos abertos no IXC, com assunto, status e dias' },
   { tarefa: 'os', label: 'OS em aberto', desc: 'Assunto, status e há quantos dias está aberta' },
   { tarefa: 'onus', label: 'Autorizar ONU', desc: 'Passo a passo: instalação, troca de roteador ou mudança de endereço' },
 ];
