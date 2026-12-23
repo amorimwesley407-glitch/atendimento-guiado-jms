@@ -143,7 +143,11 @@ textarea { resize: vertical; }
 .cartao.destaque { grid-column: 1 / -1; background: var(--lima-claro); border-color: var(--verde); }
 .cartao:focus-visible, .mini:focus-visible, .opcao:focus-visible { outline: 3px solid var(--azul-borda); outline-offset: 2px; }
 .pilha { display: flex; flex-direction: column; gap: 16px; }
-.voltar-menu { margin-bottom: 12px; }
+.voltar-nivel { display: block; background: none; border: 0; padding: 4px 0; margin-bottom: 4px; color: var(--suave); font: inherit; font-size: 15px; cursor: pointer; }
+.voltar-nivel:hover { color: var(--texto); text-decoration: underline; }
+.voltar-nivel:disabled { opacity: .5; cursor: default; text-decoration: none; }
+.voltar-nivel:focus-visible { outline: 3px solid var(--azul-borda); outline-offset: 2px; }
+.processo .stepper { border: 1px solid var(--borda); border-radius: 10px; padding: 8px 12px; }
 .filtros { display: flex; gap: 16px; flex-wrap: wrap; color: var(--suave); font-size: 14px; }
 .filtros select { font: inherit; border: 1px solid var(--borda); border-radius: 6px; padding: 5px 8px; background: #fff; margin-left: 4px; }
 .rolagem { overflow-x: auto; }

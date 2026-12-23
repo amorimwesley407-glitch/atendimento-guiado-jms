@@ -1011,7 +1011,6 @@
     const travado = a.passos.length || a.gravando;
     const seguir = ['onu', 'login', 'primaria', 'dados'].includes(p.tipo) || (p.tipo === 'conferir' && liberadaAqui());
     return `<div class="pilha processo">
-      <div class="onu-topo"><b>${esc(PROCESSOS_ONU[a.processo].nome)}</b><button class="mini" data-acao="fechar-autorizar" ${a.gravando ? 'disabled' : ''}>Sair do processo</button></div>
       <nav class="stepper" aria-label="Passos do processo">${lista.map((x, n) => `<span class="${n < i ? 'feito' : n === i ? 'atual' : ''}" ${n === i ? 'aria-current="step"' : ''}>${n < i ? '✓' : n === i ? '●' : '○'} ${esc(x.curto)}</span>`).join('')}</nav>
       <div class="instrucao"><small>Passo ${i + 1} de ${lista.length}</small><h2>${esc(p.titulo)}</h2><p>${esc(a.mesma && p.instrucaoMesma ? p.instrucaoMesma : p.instrucao)}</p></div>
       ${corpoP}
@@ -1354,8 +1353,7 @@
 
   function corpoHistorico() {
     const h = st.hist;
-    return `<div class="painel"><h3>Histórico de autorizações <button class="mini" data-acao="fechar-historico">← Voltar</button></h3>
-      ${h.erro ? `<div class="erro">${esc(h.erro)}</div>` : !h.dados ? '<p class="carregando"><span class="spin"></span> Abrindo…</p>' : `
+    return `<div class="painel">${h.erro ? `<div class="erro">${esc(h.erro)}</div>` : !h.dados ? '<p class="carregando"><span class="spin"></span> Abrindo…</p>' : `
       <div class="filtros onus"><input type="search" data-acao="hist-filtro" data-id="hist" value="${esc(h.filtro)}" placeholder="Filtrar por cliente, login, serial, caixa ou atendente" aria-label="Filtrar histórico" autocomplete="off"></div>
       <div id="lista-hist">${listaHistorico()}</div>`}
       <p class="dica">Mostra o que foi autorizado por este painel, neste computador. O que for feito direto no IXC não aparece.</p></div>`;
@@ -1444,9 +1442,11 @@
   function telaTarefa() {
     const m = MENU.find((x) => x.tarefa === st.tarefa);
     const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, onus: corpoOnus }[st.tarefa]();
+    // Dentro de um processo, o título é o nome dele e a seta volta um nível. Para o menu, só o botão do topo
+    const dentro = st.aut ? [PROCESSOS_ONU[st.aut.processo].nome, 'fechar-autorizar'] : st.hist ? ['Histórico de autorizações', 'fechar-historico'] : null;
     return `<main class="conteudo">${avisosGerais()}
-      <button class="mini voltar-menu" data-acao="menu">← Menu</button>
-      <div class="titulo"><h1>${esc(m?.label || '')}</h1></div>${corpoT}</main>`;
+      ${dentro ? `<button class="voltar-nivel" data-acao="${dentro[1]}" ${st.aut?.gravando ? 'disabled' : ''}>← ${esc(m?.label || 'Voltar')}</button>` : ''}
+      <div class="titulo"><h1>${esc(dentro ? dentro[0] : m?.label || '')}</h1></div>${corpoT}</main>`;
   }
 
   // ---------- render ----------
@@ -1505,7 +1505,7 @@
         <span class="modo ${modo.modo === 'ixc' ? 'real' : 'mock'}">${modo.modo === 'ixc' ? 'IXC · dados reais' : 'Dados simulados'}</span>
         <label>Atendente <input type="text" data-acao="atendente" value="${esc(nome)}" placeholder="seu nome"></label>
         ${st.tarefa ? '<button class="mini claro" data-acao="menu">Menu</button>' : ''}
-        <button class="mini claro" data-acao="novo">Novo atendimento</button>
+        ${st.aut ? '' : '<button class="mini claro" data-acao="novo">Novo atendimento</button>'}
       </div></header>`;
   }
 
