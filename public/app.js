@@ -14,6 +14,30 @@
     return;
   }
 
+  // ---------- ícones (traço de 2px, desenhados para 24×24) ----------
+  const ICONES = {
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    atualizar: '<path d="M20 11a8 8 0 0 0-14.9-3.5L3 10"/><path d="M3 4v6h6"/><path d="M4 13a8 8 0 0 0 14.9 3.5L21 14"/><path d="M21 20v-6h-6"/>',
+    esquerda: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
+    direita: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    seta: '<path d="m9 6 6 6-6 6"/>',
+    fala: '<path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.5L3 20.5l1.6-5A8.5 8.5 0 1 1 21 11.5z"/>',
+    copiar: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    atendimento: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+    consulta: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    boletos: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+    os: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h4"/>',
+    onus: '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M11 16.5h.01"/><path d="M8.5 9.5a5 5 0 0 1 7 0M6 7a8.5 8.5 0 0 1 12 0"/>',
+    usuarios: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+    sair: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/>',
+    chave: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
+    menu: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+    mais: '<path d="M12 5v14M5 12h14"/>',
+  };
+  const icone = (nome, classe = '') => `<svg class="ico ${classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] || ''}</svg>`;
+  const ICONE_TAREFA = { atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', onus: 'onus', usuarios: 'usuarios' };
+
   // ---------- utilidades ----------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -76,11 +100,11 @@
       t.value = texto; document.body.appendChild(t); t.select();
       document.execCommand('copy'); t.remove();
     }
-    if (botao) {
-      const antes = botao.textContent;
-      botao.textContent = 'Copiado ✓';
+    if (botao && !botao.classList.contains('ok')) {
+      const antes = botao.innerHTML;
+      botao.innerHTML = `${icone('check')} Copiado`;
       botao.classList.add('ok');
-      setTimeout(() => { botao.textContent = antes; botao.classList.remove('ok'); }, 1400);
+      setTimeout(() => { botao.innerHTML = antes; botao.classList.remove('ok'); }, 1400);
     }
   }
 
@@ -207,6 +231,7 @@
     const [ok] = podeAvancar();
     if (!ok) return;
     registrarPasso();
+    direcao = 1;
     const t = tela();
     const next = proximaTela();
     if (t.tipo === 'finalizacao' && !next) {
@@ -233,6 +258,7 @@
   function voltar() {
     if (!st.historico.length) return irPara(null);
     st.tela = st.historico.pop();
+    direcao = -1;
     render();
   }
 
@@ -438,7 +464,7 @@
     const rx = login?.fibra?.rx;
     const corRx = login?.fibra?.status || '';
     return `
-      <div class="painel"><h3>Resumo do contrato <button class="mini" data-acao="atualizar">↻ Atualizar dados</button></h3>
+      <div class="painel"><h3>Resumo do contrato <button class="mini" data-acao="atualizar">${icone('atualizar')} Atualizar dados</button></h3>
         ${linhas([
           ['Contrato', esc(`${c.id} · ${c.plano}`)],
           ['Status do contrato', esc(c.statusTexto), c.status === 'A' ? 'bom' : 'atencao'],
@@ -462,7 +488,7 @@
 
   function painelConsultas() {
     const r = st.resumo; const login = r.conexao[0];
-    return `<div class="painel"><h3>Consultas automáticas <button class="mini" data-acao="atualizar">↻</button></h3>
+    return `<div class="painel"><h3>Consultas automáticas <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>
       ${linhas([
         ['Ocorrência na região', 'Verificar no IXC (etapa 2)', 'atencao'],
         ['Status financeiro', r.financeiro.vencidos.length ? `${r.financeiro.vencidos.length} vencido(s)` : 'Em dia', r.financeiro.vencidos.length ? 'ruim' : 'bom'],
@@ -474,7 +500,7 @@
         ['OS em andamento', r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', r.os.length ? 'atencao' : ''],
       ])}
       <p class="motivo-diag"><b>Leitura do sistema:</b> ${esc(r.diagnostico.motivo)}</p>
-      ${r.diagnostico.alertas.map((a) => `<p class="alerta">⚠ ${esc(a)}</p>`).join('')}
+      ${r.diagnostico.alertas.map((a) => `<p class="alerta">${esc(a)}</p>`).join('')}
     </div>`;
   }
 
@@ -527,7 +553,7 @@
   function painelFinanceiro() {
     const r = st.resumo; const fin = r.financeiro;
     const antigo = fin.abertos[0];
-    return `<div class="painel"><h3>Consulta financeira <button class="mini" data-acao="atualizar">↻</button></h3>
+    return `<div class="painel"><h3>Consulta financeira <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>
       ${linhas([
         ['Boletos em aberto', String(fin.abertos.length), fin.vencidos.length ? 'ruim' : ''],
         ['Fatura mais antiga', antigo ? `${dataBr(antigo.vencimento)} · ${brl(antigo.valorAberto)}` : '—'],
@@ -641,19 +667,26 @@
   }
 
   function corpoFinalizacao(t) {
-    return `<div class="grade"><div class="painel"><h3>Resumo do atendimento <button class="mini" data-acao="copiar-resumo">Copiar resumo</button></h3>
+    return `<div class="grade"><div class="painel"><h3>Resumo do atendimento <button class="mini" data-acao="copiar-resumo">${icone('copiar')} Copiar resumo</button></h3>
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
         <p class="dica">Cole este resumo no atendimento do Opa e no IXC. O registro automático entra na etapa 2.</p>
       </div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
   // ---------- menu inicial e tarefas ----------
+  const saudacao = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; };
+
   function telaMenu() {
+    // Os cartões chegam em onda só logo depois de entrar. Nas outras vezes, aparecem de uma vez
+    const cascata = entrada.cascata; entrada.cascata = false;
     return `<main class="conteudo">${avisosGerais()}
-      <div class="titulo"><h1>O que você precisa fazer?</h1></div>
-      <div class="menu">${[...MENU, ...(eu?.perfil === 'admin' ? [MENU_USUARIOS] : [])].map((m) => `
+      <div class="titulo"><h1>${saudacao()}, ${esc(primeiroNome(eu?.nome))}.</h1></div>
+      <p class="saudacao">O que você precisa fazer?</p>
+      <div class="menu ${cascata ? 'cascata' : ''}">${[...MENU, ...(eu?.perfil === 'admin' ? [MENU_USUARIOS] : [])].map((m) => `
         <button class="cartao ${m.destaque ? 'destaque' : ''}" data-acao="tarefa" data-t="${esc(m.tarefa)}">
-          <b>${esc(m.label)}</b><small>${esc(m.desc || '')}</small></button>`).join('')}
+          <span class="icone">${icone(ICONE_TAREFA[m.tarefa] || 'seta')}</span>
+          <span><b>${esc(m.label)}</b><small>${esc(m.desc || '')}</small></span>
+          <span class="seta">${icone('seta')}</span></button>`).join('')}
       </div></main>`;
   }
 
@@ -662,7 +695,7 @@
     if (!st.contrato || !st.identidadeValidada) return html;
     if (st.resumo) {
       html += avisosResumo() + (st.tarefa === 'boletos'
-        ? `<div class="painel"><h3>Boletos em aberto · contrato ${esc(st.contrato.id)} <button class="mini" data-acao="atualizar">↻ Atualizar</button></h3>${tabelaBoletos(true, false)}</div>`
+        ? `<div class="painel"><h3>Boletos em aberto · contrato ${esc(st.contrato.id)} <button class="mini" data-acao="atualizar">${icone('atualizar')} Atualizar</button></h3>${tabelaBoletos(true, false)}</div>`
         : `<div class="grade">${painelContrato()}</div>`);
     } else if (st.carregando) html += carregandoHtml('Consultando o contrato no IXC…');
     else html += '<div><button class="mini" data-acao="atualizar">Tentar novamente</button></div>';
@@ -673,7 +706,7 @@
     const l = st.lista; const d = l.dados;
     const ultima = d ? Math.max(1, Math.ceil(d.total / d.porPagina)) : 1;
     const op = (v, texto, atual) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(texto)}</option>`;
-    return `<div class="painel"><h3>${d ? `${d.total} OS em aberto` : 'OS em aberto'} <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></h3>
+    return `<div class="painel"><h3>${d ? `${d.total} OS em aberto` : 'OS em aberto'} <button class="mini" data-acao="recarregar-lista">${icone('atualizar')} Atualizar</button></h3>
       <div class="filtros">
         <label>Status <select data-acao="os-status">${op('', 'Todos', l.status)}${(d?.status || []).map((x) => op(x.valor, x.texto, l.status)).join('')}</select></label>
         <label>Ordem <select data-acao="os-ordem">${op('asc', 'Mais antigas primeiro', l.ordem)}${op('desc', 'Mais recentes primeiro', l.ordem)}</select></label>
@@ -684,9 +717,9 @@
         ${d.os.map((o) => `<tr><td><b>${esc(o.id)}</b></td><td>${esc(o.assunto)}</td><td>${esc(o.statusTexto)}</td><td>${esc(dataBr(o.abertura))}</td>
           <td>${o.diasAberta ?? '—'}</td><td>${esc(dataBr(o.agenda))}</td><td>${esc(o.idCliente || '—')}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="paginas"><button class="mini" data-acao="pagina" data-p="${l.pagina - 1}" ${l.pagina <= 1 ? 'disabled' : ''}>← Anterior</button>
+      <div class="paginas"><button class="mini" data-acao="pagina" data-p="${l.pagina - 1}" ${l.pagina <= 1 ? 'disabled' : ''}>${icone('esquerda')} Anterior</button>
         Página ${l.pagina} de ${ultima}
-        <button class="mini" data-acao="pagina" data-p="${l.pagina + 1}" ${l.pagina >= ultima ? 'disabled' : ''}>Próxima →</button></div>` : ''}
+        <button class="mini" data-acao="pagina" data-p="${l.pagina + 1}" ${l.pagina >= ultima ? 'disabled' : ''}>Próxima ${icone('direita')}</button></div>` : ''}
     </div>`;
   }
 
@@ -728,6 +761,7 @@
 
   function mudarPasso(n) {
     st.aut.passo += n;
+    direcao = n > 0 ? 1 : -1;
     if (passoAtual().tipo === 'onu') atualizarOnus();
     render();
     window.scrollTo(0, 0);
@@ -935,7 +969,7 @@
     const vagas = portas.filter((n) => !ocupantes(n).length).length;
     const linha = (n, x) => {
       const bloqueada = portaDeOutro(n);
-      const selo = !x ? '<span class="situacao vaga">✓ Disponível</span>' : bloqueada ? '<span class="situacao ocupada">✕ Indisponível</span>' : '<span class="situacao propria">Deste login</span>';
+      const selo = !x ? '<span class="situacao vaga">Disponível</span>' : bloqueada ? '<span class="situacao ocupada">Indisponível</span>' : '<span class="situacao propria">Deste login</span>';
       return `<tr class="${a.porta === n && !bloqueada ? 'sel' : ''}"><td><b>${n}</b></td><td>${selo}</td><td>${esc(x?.idContrato || '')}</td><td>${esc(x?.statusContrato || '')}</td>
         <td>${esc(x?.idLogin || '')}</td><td>${esc(x?.login || '')}</td><td>${esc(x ? x.onu || 'sem ONU' : '')}</td>
         <td>${bloqueada ? '' : `<button class="mini ${a.porta === n ? 'ok' : ''}" data-acao="aut-porta" data-p="${n}">${a.porta === n ? 'Selecionada ✓' : 'Selecionar'}</button>`}</td></tr>`;
@@ -1016,7 +1050,7 @@
     const travado = a.passos.length || a.gravando;
     const seguir = ['onu', 'login', 'primaria', 'dados'].includes(p.tipo) || (p.tipo === 'conferir' && liberadaAqui());
     return `<div class="pilha processo">
-      <nav class="stepper" aria-label="Passos do processo">${lista.map((x, n) => `<span class="${n < i ? 'feito' : n === i ? 'atual' : ''}" ${n === i ? 'aria-current="step"' : ''}>${n < i ? '✓' : n === i ? '●' : '○'} ${esc(x.curto)}</span>`).join('')}</nav>
+      <nav class="stepper" aria-label="Passos do processo">${barraDeEtapas(lista.map((x) => x.curto), i)}</nav>
       <div class="instrucao"><small>Passo ${i + 1} de ${lista.length}</small><h2>${esc(p.titulo)}</h2><p>${esc(a.mesma && p.instrucaoMesma ? p.instrucaoMesma : p.instrucao)}</p></div>
       ${corpoP}
       ${p.problema ? `<details class="problema"><summary>Deu problema neste passo?</summary><p>${esc(p.problema)}</p></details>` : ''}
@@ -1105,8 +1139,8 @@
     if (a.verPortas && !cx) porta = a.achadas ? '' : '<p class="dica">Digite a caixa acima para listar as portas.</p>';
     else if (cx && !a.verPortas && a.ocupadas?.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
     if (cx && a.verPortas) {
-      porta = `<dialog class="popup" aria-label="Portas da caixa"><div class="popup-topo"><h3>Portas da caixa</h3>
-        <button class="mini" type="button" data-acao="aut-fechar-portas">Fechar ✕</button></div>
+      porta = `<dialog class="popup" data-entra="popup-portas" aria-label="Portas da caixa"><div class="popup-topo"><h3>Portas da caixa</h3>
+        <button class="mini" type="button" data-acao="aut-fechar-portas">${icone('x')} Fechar</button></div>
         ${!a.ocupadas ? '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>'
     : a.ocupadas.erro ? `<div class="erro">${esc(a.ocupadas.erro)}</div>` : tabelaPortas()}</dialog>`;
     }
@@ -1205,7 +1239,7 @@
     return `<div class="painel"><ol class="etapas">${etapas.map((n, i) => {
     const e = ETAPAS_ONU[n]; const p = a.passos[i]; const vez = i === feitas && !falhou;
     return `<li class="${p ? (p.ok ? 'ok' : 'falhou') : ''}"><div><b>${i + 1}. ${esc(e.nome)}</b><small>${esc(e.desc)}</small>
-        ${p ? `<p class="resultado">${p.ok ? '✓' : '✕'} ${esc(p.mensagem)}</p>` : ''}
+        ${p ? `<p class="resultado" data-entra="resultado-${esc(n)}-${i}">${esc(p.mensagem)}</p>` : ''}
         ${p?.conferencia?.some((x) => !x.ok) ? `<table class="tabela"><thead><tr><th>Campo</th><th>Pedido</th><th>Gravado</th></tr></thead><tbody>${p.conferencia.filter((x) => !x.ok).map((x) => `<tr><td>${esc(x.campo)}</td><td>${esc(x.esperado)}</td><td>${esc(x.gravado || 'vazio')}</td></tr>`).join('')}</tbody></table>` : ''}
         ${p?.resposta ? `<details><summary>Resposta do IXC</summary><pre class="resumo-txt">${esc(p.resposta)}</pre></details>` : ''}</div>
         ${a.gravando === n ? '<span class="carregando"><span class="spin"></span> Aguarde…</span>'
@@ -1300,7 +1334,7 @@
 
   function desenharFinal() {
     const alvo = app.querySelector('#final-onu');
-    if (alvo) alvo.innerHTML = painelFinal(); else render();
+    if (alvo) { alvo.innerHTML = painelFinal(); animar(); } else render();
   }
 
   const textoSinal = (x) => `RX ${x.rx ?? '—'} / TX ${x.tx ?? '—'} dBm`;
@@ -1318,7 +1352,7 @@
     const pendencias = !c ? [] : [!contratoOk && `contrato ${c.texto.toLowerCase()}`, !acessoOk && `acesso: ${c.acessoTexto.toLowerCase()}`].filter(Boolean);
     const sinal = !s ? ['', ''] : s.erro ? [`Não consegui ler: ${s.erro}`, 'atencao'] : s.rx === null ? ['O IXC respondeu, mas o painel não reconheceu o sinal', 'atencao']
       : [`${textoSinal(s)} · ${{ bom: 'dentro do padrão', atencao: `fora do padrão (${s.padrao})`, ruim: 'crítico, confira conector e fibra' }[s.status]}`, s.status];
-    return `<h3>Resultado ${f.fase === 'pronto' ? '<button class="mini" data-acao="verificar-onu">↻ Verificar de novo</button>' : ''}</h3>
+    return `<h3>Resultado ${f.fase === 'pronto' ? `<button class="mini" data-acao="verificar-onu">${icone('atualizar')} Verificar de novo</button>` : ''}</h3>
       ${linhas([
     ['Status do contrato', ...doContrato(c?.texto, contratoOk)],
     ['Status de acesso', ...doContrato(c?.acessoTexto, acessoOk)],
@@ -1329,7 +1363,7 @@
       ${s?.resposta ? `<details><summary>Resposta do IXC (mande para ajuste)</summary><pre class="resumo-txt">${esc(s.resposta)}</pre></details>` : ''}
       ${f.fase === 'pronto' && !f.online ? `<p class="dica">${st.aut.mesma ? 'A caixa foi trocada, mas o login está offline.' : 'A ONU está autorizada.'} Confira se o roteador está ligado e com o login e a senha PPPoE certos, e verifique de novo.</p>` : ''}
       ${pendencias.length ? `<div class="aviso sob"><b>Atenção:</b> ${esc(pendencias.join(' e '))}. Resolva no IXC antes de finalizar, porque o cliente pode ficar sem internet.</div>` : ''}
-      ${f.fase === 'pronto' && f.online && !antiga && s?.status === 'bom' && contratoOk && acessoOk ? '<div class="aviso novidade sob">Tudo certo: contrato e acesso ativos, cliente online e sinal bom.</div>' : ''}`;
+      ${f.fase === 'pronto' && f.online && !antiga && s?.status === 'bom' && contratoOk && acessoOk ? '<div class="aviso novidade sob" data-entra="tudo-certo">Tudo certo: contrato e acesso ativos, cliente online e sinal bom.</div>' : ''}`;
   }
 
   function passoFinal() {
@@ -1377,7 +1411,7 @@
     const h = st.hist; const t = compacto(h.filtro);
     const itens = h.dados.itens.filter((x) => !t || [x.cliente, x.login, x.serial, x.caixa, x.atendente].some((v) => compacto(v || '').includes(t)));
     if (!itens.length) return `<p class="dica">${h.dados.total ? 'Nada com esse filtro.' : 'Nenhuma autorização feita por aqui ainda.'}</p>`;
-    const selo = { autorizada: ['vaga', '✓ Concluída'], falhou: ['ocupada', '✕ Falhou'], incompleta: ['propria', 'Incompleta'] };
+    const selo = { autorizada: ['vaga', 'Concluída'], falhou: ['ocupada', 'Falhou'], incompleta: ['propria', 'Incompleta'] };
     return `<div class="rolagem"><table class="tabela"><thead><tr><th>Quando</th><th>Atendente</th><th>Processo</th><th>Cliente / login</th><th>ONU</th><th>Caixa / porta</th><th>Resultado</th><th>Sinal</th></tr></thead><tbody>
       ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${esc(x.atendente || '—')}</td><td>${esc(PROCESSOS_ONU[x.processo]?.nome || x.processo)}</td>
         <td><b>${esc(x.cliente || x.login)}</b>${x.cliente ? `<br><small>${esc(x.login)}</small>` : ''}</td>
@@ -1410,7 +1444,7 @@
         <input type="search" data-acao="onu-filtro" data-id="filtro" value="${esc(l.filtro || '')}" placeholder="Filtrar por serial, PON ou modelo" aria-label="Filtrar ONUs" autocomplete="off">
         <select data-acao="onu-olt" aria-label="OLT">${opcoesOlt()}</select>
         <label><input type="checkbox" data-acao="onu-auto" ${l.auto === false ? '' : 'checked'}> Atualizar a cada minuto</label>
-        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></div>
+        <button class="mini" data-acao="recarregar-lista">${icone('atualizar')} Atualizar</button></div>
       <div id="lista-onus">${listaOnus()}</div></div>`;
   }
 
@@ -1459,12 +1493,13 @@
     // Dentro de um processo, o título é o nome dele e a seta volta um nível. Para o menu, só o botão do topo
     const dentro = st.aut ? [PROCESSOS_ONU[st.aut.processo].nome, 'fechar-autorizar'] : st.hist ? ['Histórico de autorizações', 'fechar-historico'] : null;
     return `<main class="conteudo">${avisosGerais()}
-      ${dentro ? `<button class="voltar-nivel" data-acao="${dentro[1]}" ${st.aut?.gravando ? 'disabled' : ''}>← ${esc(m?.label || 'Voltar')}</button>` : ''}
+      ${dentro ? `<button class="voltar-nivel" data-acao="${dentro[1]}" ${st.aut?.gravando ? 'disabled' : ''}>${icone('esquerda')} ${esc(m?.label || 'Voltar')}</button>` : ''}
       <div class="titulo"><h1>${esc(dentro ? dentro[0] : m?.label || '')}</h1></div>${corpoT}</main>`;
   }
 
   // ---------- login ----------
-  const topoSimples = () => '<header class="topo"><div class="marca"><span class="logo">//</span> JMS TELECOM <span class="sep"></span> Atendimento guiado</div></header>';
+  // Login e senha: sem barra no topo, a marca fica no próprio cartão
+  const topoSimples = () => '';
   const botaoEnviar = (texto) => `<button class="primario" type="submit" ${entrada.enviando ? 'disabled' : ''}>${entrada.enviando ? 'Aguarde…' : texto}</button>`;
   const erroEntrada = () => (entrada.erro ? `<div class="erro" role="alert">${esc(entrada.erro)}</div>` : '');
 
@@ -1476,7 +1511,7 @@
     }
     if (entrada.primeiroAcesso) {
       return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="primeiro-acesso">
-        <h3>Primeiro acesso</h3>
+        <div class="marca-grande"><span class="logo">//</span> JMS Telecom · Atendimento guiado</div><h3>Primeiro acesso</h3>
         <p class="dica sob">O painel ainda não tem usuários. Crie o seu: você será o <b>Administrador</b> e depois cadastra o resto da equipe.</p>
         <label class="campo"><span>Seu nome (aparece nas falas e no histórico)</span><input name="nome" required maxlength="60" autocomplete="name"></label>
         <label class="campo"><span>Usuário (para entrar)</span><input name="usuario" required maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex.: wesley"></label>
@@ -1485,7 +1520,7 @@
         ${erroEntrada()}${botaoEnviar('Criar e entrar')}</form></main>`;
     }
     return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="entrar">
-      <h3>Entrar</h3>
+      <div class="marca-grande"><span class="logo">//</span> JMS Telecom · Atendimento guiado</div><h3>Entrar</h3>
       <label class="campo"><span>Usuário</span><input name="usuario" required maxlength="60" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(entrada.usuario)}" ${entrada.usuario ? '' : 'autofocus'}></label>
       <label class="campo"><span>Senha</span><input name="senha" type="password" required autocomplete="current-password" ${entrada.usuario ? 'autofocus' : ''}></label>
       ${erroEntrada()}${botaoEnviar('Entrar')}
@@ -1495,6 +1530,7 @@
   function telaSenha() {
     const obrigatoria = eu.trocarSenha;
     return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="nova-senha">
+      <div class="marca-grande"><span class="logo">//</span> JMS Telecom · Atendimento guiado</div>
       <h3>${obrigatoria ? 'Crie a sua senha' : 'Trocar a senha'}</h3>
       ${obrigatoria ? `<p class="dica sob">Olá, ${esc(primeiroNome(eu.nome))}. Troque a senha temporária por uma só sua para continuar.</p>` : ''}
       <input type="text" name="usuario" value="${esc(eu.usuario)}" autocomplete="username" hidden>
@@ -1509,10 +1545,11 @@
   }
 
   // Depois de entrar: outra pessoa na mesma aba não herda o atendimento de quem saiu
-  async function aposEntrar(usuario) {
+  // acabouDeEntrar: veio da tela de login (não de um F5 com a sessão aberta), então o menu chega em onda
+  async function aposEntrar(usuario, acabouDeEntrar = true) {
     const anterior = eu?.usuario || entrada.ultimo;
     eu = usuario;
-    Object.assign(entrada, { erro: '', enviando: false, primeiroAcesso: false, ultimo: usuario.usuario });
+    Object.assign(entrada, { erro: '', enviando: false, primeiroAcesso: false, ultimo: usuario.usuario, cascata: acabouDeEntrar });
     if (anterior && anterior !== usuario.usuario) { st = estadoInicial(); apagarRascunho(); }
     if (eu.trocarSenha) return render();
     await carregarStatus();
@@ -1598,7 +1635,7 @@
           : 'Ligada para Suporte/NOC e Administrador, uma ONU por vez para cada um.';
     const botao = g.modo === 'desligada' ? '' : g.pausada
       ? '<button class="primario" data-acao="gravacao-pausa" data-v="false">Retomar gravação</button>'
-      : '<button class="perigo" data-acao="gravacao-pausa" data-v="true">Pausar gravação</button>';
+      : '<button class="secundario vermelho" data-acao="gravacao-pausa" data-v="true">Pausar gravação</button>';
     return `<div class="painel"><h3>Gravação de ONU <span class="situacao ${g.pausada || g.modo === 'desligada' ? 'ocupada' : 'vaga'}">${g.pausada ? 'Pausada' : g.modo === 'desligada' ? 'Desligada' : 'Ligada'}</span></h3>
       <p>${esc(texto)}</p>
       ${g.liberadas.length ? `<p class="dica sob">Liberadas agora: ${g.liberadas.map((l) => `<b>${esc(l.nome)}</b> com a ONU ${esc(l.serial)} (login ${esc(l.login)})`).join('; ')}.</p>` : ''}
@@ -1649,7 +1686,44 @@
       + (recuperado ? '<div class="aviso">Atendimento recuperado após recarregar a página. Para descartar, clique em “Novo atendimento”.</div>' : '');
   }
 
+  // ---------- movimento ----------
+  // A tela inteira é redesenhada a cada clique. Para não repetir animação a cada tecla, só anima o que
+  // é novo de verdade: a tela que acabou de abrir, ou um elemento com data-entra que não estava antes.
+  let telaAnterior = null;
+  let vistos = new Set();
+  let direcao = 0; // 1 = avançou, -1 = voltou: a tela nova entra pelo lado certo
+
+  function chaveTela() {
+    if (!eu) return entrada.primeiroAcesso ? 'primeiro-acesso' : 'entrar';
+    if (eu.trocarSenha || trocandoSenha) return 'senha';
+    if (st.tarefa === 'atendimento') return st.finalizado ? 'finalizado' : `tela:${st.tela}`;
+    if (!st.tarefa) return 'menu';
+    return `${st.tarefa}:${st.aut ? `${st.aut.processo}:${st.aut.passo}` : st.hist ? 'historico' : ''}`;
+  }
+
+  function animar() {
+    const main = app.querySelector('main');
+    const chave = chaveTela();
+    const novaTela = chave !== telaAnterior;
+    if (main && novaTela) main.classList.add('entra', ...(direcao ? [direcao > 0 ? 'frente' : 'tras'] : []));
+    telaAnterior = chave;
+    direcao = 0;
+    const agora = new Set();
+    app.querySelectorAll('[data-entra]').forEach((el) => {
+      const k = el.dataset.entra;
+      agora.add(k);
+      // Uma entrada por vez: se a tela toda está entrando, o que está dentro dela já vem junto
+      if (!vistos.has(k) && !(novaTela && main?.contains(el))) el.classList.add('entra');
+    });
+    vistos = agora;
+  }
+
   function render() {
+    desenhar();
+    animar();
+  }
+
+  function desenhar() {
     if (!eu || eu.trocarSenha || trocandoSenha) {
       const f = document.activeElement;
       const foco = f?.matches?.('#app form input[name]') && f.name;
@@ -1670,9 +1744,10 @@
     }
     if (st.finalizado) {
       app.innerHTML = `${cabecalho()}<main class="conteudo"><div class="final">
+        <span class="selo-ok">${icone('check', 'desenha')}</span>
         <h1>Atendimento finalizado</h1><p>Resultado: <b>${esc(st.resultado)}</b></p>
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
-        <div class="acoes-final"><button class="mini" data-acao="copiar-resumo">Copiar resumo</button>
+        <div class="acoes-final"><button class="mini" data-acao="copiar-resumo">${icone('copiar')} Copiar resumo</button>
         <button class="mini" data-acao="menu">Menu</button>
         <button class="primario" data-acao="novo">Novo atendimento</button></div></div></main>`;
       return;
@@ -1687,32 +1762,41 @@
         ${avisosGerais()}
         <div class="titulo"><h1>${esc(t.titulo)}</h1>
           <span class="ref">${st.contrato ? `Contrato ${esc(st.contrato.id)}${st.cliente ? ' · ' + esc(primeiroNome(st.cliente.nome)) : ''}` : ''}</span></div>
-        <div class="fala"><span class="aspas">“</span><div><small>FALA SUGERIDA AO CLIENTE</small><p>${esc(falaDe(t))}</p></div>
-          <button class="mini" data-acao="copiar-fala">Copiar</button></div>
+        <div class="fala"><span class="aspas">${icone('fala')}</span><div><small>Fala sugerida</small><p>${esc(falaDe(t))}</p></div>
+          <button class="mini" data-acao="copiar-fala">${icone('copiar')} Copiar</button></div>
         ${corpo(t)}
       </main>
       <footer class="rodape">
-        <button class="secundario" data-acao="voltar">← ${st.historico.length ? 'Voltar' : 'Menu'}</button>
-        <span class="status ${ok ? 'ok' : ''}">● ${esc(dica)}</span>
+        <button class="secundario" data-acao="voltar">${icone('esquerda')} ${st.historico.length ? 'Voltar' : 'Menu'}</button>
+        <span class="status ${ok ? 'ok' : ''}">${esc(dica)}</span>
         <span class="num">Tela ${esc(t.num)}</span>
-        <button class="primario" data-acao="avancar" ${ok ? '' : 'disabled'}>${esc(t.botao || 'Próximo')} →</button>
+        <button class="primario" data-acao="avancar" ${ok ? '' : 'disabled'}>${esc(t.botao || 'Próximo')} ${icone('direita')}</button>
       </footer>`;
   }
 
+  const iniciais = (nome) => String(nome || '').trim().split(/\s+/).filter(Boolean).map((p, i, a) => (i === 0 || i === a.length - 1 ? p[0] : '')).join('').slice(0, 2).toUpperCase();
+
   function cabecalho() {
-    return `<header class="topo"><div class="marca"><span class="logo">//</span> JMS TELECOM <span class="sep"></span> Atendimento guiado</div>
+    return `<header class="topo"><div class="marca"><span class="logo">//</span> JMS Telecom <span class="sep"></span> <span>Atendimento guiado</span></div>
       <div class="topo-dir">
         <span class="modo ${modo.modo === 'ixc' ? 'real' : 'mock'}">${modo.modo === 'ixc' ? 'IXC · dados reais' : 'Dados simulados'}</span>
-        <span class="quem"><b>${esc(eu.nome)}</b> · ${esc(eu.perfilNome)}</span>
-        <button class="mini claro" data-acao="trocar-senha">Senha</button>
-        <button class="mini claro" data-acao="sair">Sair</button>
-        ${st.tarefa ? '<button class="mini claro" data-acao="menu">Menu</button>' : ''}
-        ${st.aut ? '' : '<button class="mini claro" data-acao="novo">Novo atendimento</button>'}
+        ${st.tarefa ? `<button class="mini claro" data-acao="menu" title="Menu">${icone('menu')}<span class="rotulo">Menu</span></button>` : ''}
+        ${st.aut ? '' : `<button class="mini claro" data-acao="novo" title="Novo atendimento">${icone('mais')}<span class="rotulo">Novo atendimento</span></button>`}
+        <span class="topo-sep"></span>
+        <span class="quem"><span class="avatar" aria-hidden="true">${esc(iniciais(eu.nome))}</span><span class="np"><b>${esc(eu.nome)}</b> · ${esc(eu.perfilNome)}</span></span>
+        <button class="mini claro" data-acao="trocar-senha" title="Trocar a senha" aria-label="Trocar a senha">${icone('chave')}</button>
+        <button class="mini claro" data-acao="sair" title="Sair" aria-label="Sair">${icone('sair')}</button>
       </div></header>`;
   }
 
+  // Barra de etapas: número, ou check quando feita; a linha entre elas preenche conforme avança
+  function barraDeEtapas(nomes, atual, rotuloAria) {
+    return nomes.map((nome, n) => `${n ? `<i class="${n <= atual ? 'feito' : ''}"></i>` : ''}<span class="passo ${n < atual ? 'feito' : n === atual ? 'atual' : ''}" ${n === atual ? 'aria-current="step"' : ''}>
+      <span class="bola">${n < atual ? icone('check') : n + 1}</span><span class="rotulo">${esc(nome)}</span></span>`).join('');
+  }
+
   function stepper(t) {
-    return `<nav class="stepper">${ETAPAS.map((e, i) => `<span class="${i < t.etapa ? 'feito' : i === t.etapa ? 'atual' : ''}">${i < t.etapa ? '✓' : i === t.etapa ? '●' : '○'} ${esc(e)}</span>`).join('<i></i>')}
+    return `<nav class="stepper" aria-label="Etapas do atendimento">${barraDeEtapas(ETAPAS, t.etapa)}
       <b class="area">${esc(t.area)}</b></nav>`;
   }
 
@@ -1880,7 +1964,7 @@
     const b = app.querySelector('[data-acao="avancar"]');
     const s = app.querySelector('.rodape .status');
     if (b) b.disabled = !ok;
-    if (s) { s.textContent = '● ' + dica; s.classList.toggle('ok', ok); }
+    if (s) { s.textContent = dica; s.classList.toggle('ok', ok); }
   }
 
   // ---------- início ----------
@@ -1889,7 +1973,7 @@
     try {
       const r = await api('/api/eu');
       Object.assign(entrada, { primeiroAcesso: r.primeiroAcesso, daqui: r.daqui });
-      if (r.usuario) return await aposEntrar(r.usuario).finally(() => { entrada.pronto = true; render(); });
+      if (r.usuario) { entrada.pronto = true; return await aposEntrar(r.usuario, false); }
     } catch (e) { entrada.erro = `Não consegui falar com o painel: ${e.message}`; }
     entrada.pronto = true;
     render();
