@@ -297,7 +297,7 @@
     document.title = n && document.hidden ? `(${n}) ONU nova · ${TITULO}` : TITULO;
   };
 
-  const vendoPendentes = () => Boolean(st.aut?.processo && passoAtual().tipo === 'onu');
+  const vendoPendentes = () => Boolean(st.aut && passoAtual().tipo === 'onu');
   // Atualiza sem redesenhar a tela inteira: o filtro e o cursor ficam como estão
   async function atualizarOnus() {
     const l = st.lista;
@@ -320,6 +320,8 @@
   function desenharOnus() {
     const alvo = app.querySelector('#lista-onus');
     if (alvo) alvo.innerHTML = listaOnus();
+    const total = app.querySelector('#total-onus');
+    if (total) total.innerHTML = totalPendentes();
     const seletor = app.querySelector('[data-acao="onu-olt"]');
     if (seletor && seletor.options.length !== oltsDaLista().length + 1) seletor.innerHTML = opcoesOlt();
   }
@@ -692,7 +694,7 @@
     };
     if (onu) {
       escolherOnu(onu);
-      if (processo && passoAtual().tipo === 'onu') st.aut.passo = 1;
+      if (passoAtual().tipo === 'onu') st.aut.passo = 1;
     }
     render();
     window.scrollTo(0, 0);
@@ -1003,10 +1005,6 @@
   // ---------- telas de cada passo ----------
   function corpoAutorizar() {
     const a = st.aut;
-    if (!a.processo) {
-      return `<div class="pilha"><div class="onu-topo"><span><b>ONU ${esc(a.onu.serial)}</b> · ${esc([a.onu.modelo, a.onu.olt, `PON ${a.onu.pon}`].filter(Boolean).join(' · '))}</span>
-        <button class="mini" data-acao="fechar-autorizar">← Voltar</button></div>${escolhaDoProcesso()}</div>`;
-    }
     const lista = passosDoProcesso(); const p = passoAtual(); const i = a.passo;
     const corpoP = { onu: passoOnu, login: passoLogin, primaria: passoPrimaria, dados: passoDados, conferir: passoConferir, gravar: painelGravacao, final: passoFinal }[p.tipo]();
     const falta = faltaNoPasso();
@@ -1381,16 +1379,26 @@
   function corpoOnus() {
     if (st.aut) return corpoAutorizar();
     if (st.hist) return corpoHistorico();
-    return `<div class="pilha">${escolhaDoProcesso()}${painelPendentes('<button class="mini" data-acao="abrir-historico">Histórico</button>')}</div>`;
+    return `<div class="pilha">${escolhaDoProcesso()}
+      <div class="onu-topo"><span class="dica" id="total-onus">${totalPendentes()}</span><button class="mini" data-acao="abrir-historico">Histórico</button></div></div>`;
   }
 
-  function painelPendentes(extra = '') {
+  // A lista completa fica no passo "Escolha a ONU"; aqui basta a quantidade
+  function totalPendentes() {
+    const l = st.lista;
+    if (l.carregando) return 'Vendo as ONUs pendentes…';
+    if (!l.dados) return `Não consegui ver as ONUs pendentes: ${esc(l.erro || '')}`;
+    const n = l.dados.total;
+    return !n ? 'Nenhuma ONU aguardando autorização' : n === 1 ? '1 ONU aguardando autorização' : `${n} ONUs aguardando autorização`;
+  }
+
+  function painelPendentes() {
     const l = st.lista;
     return `<div class="painel"><div class="filtros onus">
         <input type="search" data-acao="onu-filtro" data-id="filtro" value="${esc(l.filtro || '')}" placeholder="Filtrar por serial, PON ou modelo" aria-label="Filtrar ONUs" autocomplete="off">
         <select data-acao="onu-olt" aria-label="OLT">${opcoesOlt()}</select>
         <label><input type="checkbox" data-acao="onu-auto" ${l.auto === false ? '' : 'checked'}> Atualizar a cada minuto</label>
-        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button>${extra}</div>
+        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button></div>
       <div id="lista-onus">${listaOnus()}</div></div>`;
   }
 
@@ -1423,7 +1431,7 @@
       ${onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th>${d.onus.some((o) => o.data) ? '<th>Data</th>' : ''}${d.onus.some((o) => o.outros) ? '<th>Outros dados do IXC</th>' : ''}<th></th></tr></thead><tbody>
         ${onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b>${l.novas.has(chaveOnu(o)) ? ' <span class="situacao vaga">Nova</span>' : ''}</td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td>${d.onus.some((x) => x.data) ? `<td>${esc(!o.data ? '—' : o.data.includes('/') ? o.data : dataBr(o.data))}</td>` : ''}${d.onus.some((x) => x.outros) ? `<td>${esc(o.outros || '—')}</td>` : ''}
           <td class="acoes">${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}
-            ${o.serial && o.idOlt && o.pon ? `<button class="mini forte" data-acao="autorizar" data-id="${esc(o.id)}">${!st.aut ? 'Autorizar' : st.aut.onu && chaveOnu(st.aut.onu) === chaveOnu(o) ? 'Escolhida ✓' : 'Escolher'}</button>` : ''}</td></tr>`).join('')}
+            ${o.serial && o.idOlt && o.pon ? `<button class="mini forte" data-acao="autorizar" data-id="${esc(o.id)}">${st.aut.onu && chaveOnu(st.aut.onu) === chaveOnu(o) ? 'Escolhida ✓' : 'Escolher'}</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : ''}`;
   }
 
@@ -1527,10 +1535,11 @@
       case 'autorizar': {
         const onu = st.lista.dados?.onus.find((o) => String(o.id) === el.dataset.id);
         if (!onu) break;
-        if (!st.aut) abrirProcesso(null, onu); else { escolherOnu(onu); window.scrollTo(0, 0); }
+        escolherOnu(onu);
+        window.scrollTo(0, 0);
         break;
       }
-      case 'processo': abrirProcesso(el.dataset.p, st.aut?.onu); break;
+      case 'processo': abrirProcesso(el.dataset.p); break;
       case 'trocar-processo': trocarProcesso(el.dataset.p); break;
       case 'primaria': responderPrimaria(el.dataset.v === 'true'); break;
       case 'passo-seguir': if (!faltaNoPasso()) mudarPasso(1); break;
