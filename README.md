@@ -75,7 +75,34 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 - A janela preta não mostra CPF, CNPJ nem telefone: os parâmetros das consultas
   aparecem como `***`.
 - O rascunho do atendimento (para sobreviver ao F5) fica só na aba do navegador.
-  Some ao fechar a aba, ao iniciar um novo atendimento ou depois de 12 h.
+  Some ao fechar a aba, ao iniciar um novo atendimento, ao sair ou depois de 12 h.
+- Sem login, nenhuma consulta responde. O painel só atende pelos endereços
+  `localhost` e `127.0.0.1` e pelos que estiverem em `PAINEL_HOSTS` no `.env`.
+
+## Usuários e perfis
+
+Cada pessoa entra com o próprio usuário e senha. O nome dela aparece nas falas,
+no resumo do atendimento e no histórico de autorizações.
+
+| Perfil | O que pode |
+|---|---|
+| Atendente | Atendimento e consultas. Vê a lista de ONUs e o próprio histórico, mas não grava. |
+| Suporte/NOC | Tudo do Atendente, mais liberar e gravar ONU. |
+| Administrador | Tudo, mais a tela **Usuários**, pausar a gravação e ver o histórico de todos. |
+
+- **Primeiro acesso:** com o painel sem usuários, abra `http://localhost:3000`
+  no computador onde ele roda e crie o seu usuário. Ele já nasce Administrador.
+  Pela rede, essa tela não funciona.
+- **Novo usuário:** menu **Usuários** → Novo usuário. O painel gera uma senha
+  temporária, que aparece uma vez só. A pessoa cria a própria senha ao entrar.
+- **Esqueceu a senha:** o Administrador usa **Redefinir senha**. Se o único
+  Administrador esquecer a dele, feche o painel e rode
+  `node src/usuarios.js senha SEU_USUARIO` nesta pasta.
+- **Desativar** tira a pessoa na hora, em todos os computadores.
+- O login vale 12 h. Cinco senhas erradas seguidas bloqueiam o usuário por 5 minutos.
+  Reiniciar o painel pede login de novo a todos.
+- Os usuários ficam em `dados/usuarios.json`, só com o hash da senha. Inclua a
+  pasta `dados/` no backup.
 
 ## Menu inicial
 
@@ -97,10 +124,14 @@ São três processos, cada um com seu passo a passo:
 Os textos ficam em `window.PROCESSOS_ONU`, no `public/flows.js`. Os `tipo` e a
 ordem dos passos não podem mudar.
 
-No passo Conferir, digite os 4 últimos caracteres do serial para liberar a
-gravação. A liberação vale só para aquela ONU e aquele login, até concluir ou
-fechar o painel. Para impedir a gravação num computador, use
-`GRAVACAO_ONU=desligada` no `.env` (é o que vem no `.env.example`).
+Só os perfis Suporte/NOC e Administrador gravam. No passo Conferir, digite os
+4 últimos caracteres do serial para liberar a gravação. A liberação é de quem
+liberou: vale só para aquela ONU e aquele login, até concluir, sair ou reiniciar
+o painel. Duas pessoas não liberam a mesma ONU nem o mesmo login ao mesmo tempo.
+
+O Administrador pode **pausar a gravação** para todos na tela Usuários. Para
+impedir a gravação de vez num painel, use `GRAVACAO_ONU=desligada` no `.env`
+(é o que vem no `.env.example`).
 
 O painel relê o IXC depois de cada etapa e para se algo não bater. Nada é
 repetido sozinho. A antiga só é retirada se a nova ainda estiver na lista de
@@ -111,8 +142,8 @@ O token precisa de permissão para `botao_excluir_dispositivo_22434` e para
 apagar em `radpop_radio_cliente_fibra`.
 
 Depois de autorizar, o painel espera o login conectar (até 3 minutos) e lê o
-sinal na OLT. O botão **Histórico** mostra as autorizações feitas neste
-computador (lidas de `dados/autorizacoes.jsonl`).
+sinal na OLT. O botão **Histórico** mostra as autorizações feitas por você
+neste painel; o Administrador vê as de todos (lidas de `dados/autorizacoes.jsonl`).
 
 As VLANs de cada OLT ficam em `window.VLANS`, no `public/flows.js`.
 
@@ -130,6 +161,8 @@ digitação aparecem na janela preta e no topo do painel.
 ```
 server.js          servidor local e rotas /api
 src/env.js         leitura do .env
+src/usuarios.js    usuários, perfis, senhas e sessões
+src/autorizar.js   autorização de ONU (a única parte que grava)
 src/ixc.js         cliente da API do IXC (Basic + header ixcsoft:listar)
 src/mock.js        dados simulados no formato do IXC
 src/servicos.js    regras: busca, resumo do contrato, diagnóstico, Pix, boleto

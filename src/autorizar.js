@@ -5,7 +5,8 @@
 //  - mudanca (mesma primária): a ONU sobe sozinha; só troca a caixa e a porta no cadastro
 //
 // Travas:
-//  - só grava a ONU e o login liberados: um par por vez, na tela (vale até concluir ou fechar o painel) ou no .env
+//  - só grava quem tem perfil Suporte/NOC ou Administrador, e só a ONU e o login que ele liberou:
+//    um par por usuário, na tela (vale até concluir, sair ou reiniciar o painel) ou no .env
 //  - o navegador só manda as escolhas; ids e situação atual são sempre relidos do IXC
 //  - nenhuma etapa é repetida sozinha, nem quando o IXC demora ou não responde
 //  - cada etapa é registrada em dados/autorizacoes.jsonl antes e depois da chamada
@@ -13,8 +14,10 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./env');
 const servicos = require('./servicos');
+const usuarios = require('./usuarios');
 
 const REGISTRO = path.join(__dirname, '..', 'dados', 'autorizacoes.jsonl');
+const AJUSTES = path.join(__dirname, '..', 'dados', 'ajustes.json');
 const FIBRA = 'radpop_radio_cliente_fibra';
 const NOMES = { 1: 'Criar o cadastro', 2: 'Salvar os dados', 3: 'Autorizar na OLT', desautorizar: 'Desautorizar a antiga', apagar: 'Apagar o cadastro antigo', caixa: 'Trocar caixa e porta' };
 const COM_ANTIGA = ['troca', 'mudanca'];
@@ -26,28 +29,70 @@ const vazio = (v) => ['', '0', 'null', 'undefined'].includes(String(v ?? '').tri
 const recusar = (msg) => Object.assign(new Error(msg), { status: 400 });
 const esperar = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-let liberada = null; // { serial, login } liberados pela tela, só na memória
+const liberadas = new Map(); // usuário → { serial, login, nome } liberados pela tela, só na memória
 
-function situacao() {
+// Pausa feita pelo administrador na tela. Fica guardada: vale também depois de reiniciar
+let pausada = false;
+try { pausada = JSON.parse(fs.readFileSync(AJUSTES, 'utf8')).gravacaoPausada === true; } catch (e) { /* sem ajustes: não pausada */ }
+
+const MOTIVOS = {
+  desligada: 'A gravação está desligada no .env deste painel (GRAVACAO_ONU=desligada).',
+  pausada: 'A gravação de ONU está pausada pelo administrador.',
+  perfil: 'O seu perfil não grava ONU. Peça a alguém do Suporte/NOC.',
+};
+const travada = (motivo) => ({ ativa: false, podeLiberar: false, serial: '', login: '', motivo, mensagem: MOTIVOS[motivo] });
+
+// O que este usuário pode gravar agora
+function situacao(u) {
   const { modo, serial, login } = config.gravacaoOnu;
-  if (modo === 'teste' && serial && login) return { ativa: true, podeLiberar: false, serial, login };
-  const podeLiberar = modo !== 'desligada';
-  return podeLiberar && liberada ? { ativa: true, podeLiberar, ...liberada } : { ativa: false, podeLiberar, serial: '', login: '' };
+  if (modo === 'desligada') return travada('desligada');
+  if (pausada) return travada('pausada');
+  if (!usuarios.pode(u, 'gravar')) return travada('perfil');
+  if (modo === 'teste' && serial && login) return { ativa: true, podeLiberar: false, serial, login, motivo: 'teste' };
+  const l = liberadas.get(u.usuario);
+  return l ? { ativa: true, podeLiberar: true, ...l } : { ativa: false, podeLiberar: true, serial: '', login: '' };
+}
+
+// Para a janela preta e para o administrador: como a gravação está neste painel
+function configuracao() {
+  const { modo, serial, login } = config.gravacaoOnu;
+  return { modo, pausada, teste: modo === 'teste' && serial && login ? { serial, login } : null, liberadas: [...liberadas].map(([usuario, l]) => ({ usuario, ...l })) };
+}
+
+function pausar(ligar, u) {
+  pausada = ligar === true;
+  fs.mkdirSync(path.dirname(AJUSTES), { recursive: true });
+  fs.writeFileSync(AJUSTES, JSON.stringify({ gravacaoPausada: pausada }));
+  if (pausada) liberadas.clear();
+  registrar({ evento: pausada ? 'pausada' : 'retomada', usuario: u.usuario, atendente: u.nome, modo: config.modo });
+  return configuracao();
+}
+
+// Ao sair, a liberação de quem saiu deixa de valer
+function esquecer(u) {
+  if (u) liberadas.delete(u.usuario);
 }
 
 // Libera a gravação para uma ONU e um login. Quem libera digita o final do serial, para não ser um clique distraído
-async function liberar(p) {
-  if (!situacao().podeLiberar) throw recusar('A gravação está travada no .env deste computador');
+async function liberar(p, u) {
+  const s = situacao(u);
+  if (!s.podeLiberar) throw recusar(s.mensagem || 'A gravação está travada neste painel');
   const serial = String(p.serial || '').trim().toUpperCase();
-  if (emAndamento.size) throw recusar('Há uma gravação em andamento. Aguarde.');
-  if (!String(p.atendente || '').trim()) throw recusar('Preencha o seu nome em "Atendente", no topo da tela. Ele fica no histórico.');
+  const anterior = liberadas.get(u.usuario);
+  if (anterior && emAndamento.has(anterior.serial)) throw recusar('Há uma gravação sua em andamento. Aguarde.');
   if (serial.length < 8 || !/^[1-9]\d*$/.test(String(p.idLogin ?? ''))) throw recusar('ONU ou login inválido');
   if (String(p.confirma || '').trim().toUpperCase() !== serial.slice(-4)) throw recusar('Os 4 últimos caracteres não batem com o serial da ONU');
   const { login } = await servicos.loginPorId(p.idLogin);
   if (login.atual && !ehAntiga(p, login) && serialHex(login.atual.serial) !== serialHex(serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Use o processo de troca ou de mudança.`);
-  registrar({ evento: 'liberada', tentativa: String(p.tentativa || '').slice(0, 40), serial, login: login.login, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo });
-  liberada = { serial, login: login.login };
-  return situacao();
+  // Duas pessoas no mesmo cliente ou na mesma ONU ao mesmo tempo: só uma grava
+  for (const [quem, l] of liberadas) {
+    if (quem !== u.usuario && (serialHex(l.serial) === serialHex(serial) || igual(l.login, login.login))) {
+      throw recusar(`${l.nome} já está gravando ${serialHex(l.serial) === serialHex(serial) ? 'esta ONU' : 'este login'}. Espere concluir.`);
+    }
+  }
+  registrar({ evento: 'liberada', tentativa: String(p.tentativa || '').slice(0, 40), serial, login: login.login, usuario: u.usuario, atendente: u.nome, modo: config.modo });
+  liberadas.set(u.usuario, { serial, login: login.login, nome: u.nome });
+  return situacao(u);
 }
 
 // O cadastro atual do login é mesmo o que o processo vai substituir?
@@ -92,9 +137,9 @@ async function cadastroCriado(serial, campos) {
 }
 
 // Confere tudo de novo no servidor; devolve o que será gravado
-async function validar(etapa, p) {
-  const s = situacao();
-  if (!s.ativa) throw recusar('A gravação não está liberada para esta ONU');
+async function validar(etapa, p, u) {
+  const s = situacao(u);
+  if (!s.ativa) throw recusar(s.mensagem || 'A gravação não está liberada para esta ONU');
   if (!igual(p.serial, s.serial)) throw recusar(`A gravação está liberada só para a ONU ${s.serial}`);
   for (const [campo, nome] of [['idLogin', 'Login'], ['idCaixa', 'Caixa'], ['porta', 'Porta'],
     ...(etapa === 'caixa' ? [] : [['idOlt', 'Transmissor'], ['idProjeto', 'Projeto'], ['idPerfil', 'Perfil'], ['vlan', 'VLAN']])]) {
@@ -257,18 +302,18 @@ function nomesDaTela(n) {
 }
 
 // Fim da autorização: lê conexão e sinal e guarda no histórico
-async function sinal(p) {
+async function sinal(p, u) {
   if (!/^[1-9]\d*$/.test(String(p.idFibra ?? ''))) throw recusar('Cadastro inválido');
   const [conexao, leitura] = await Promise.all([
     servicos.conexaoDaOnu(p.idFibra),
     servicos.sinalAgora(p.idFibra).catch((e) => ({ rx: null, tx: null, status: 'atencao', erro: e.message })),
   ]);
-  registrar({ evento: 'sinal', tentativa: String(p.tentativa || '').slice(0, 40) || undefined, serial: conexao.serial.toUpperCase(), idFibra: String(p.idFibra), modo: config.modo, online: conexao.online, rx: leitura.rx, tx: leitura.tx, status: leitura.status });
+  registrar({ evento: 'sinal', tentativa: String(p.tentativa || '').slice(0, 40) || undefined, usuario: u.usuario, serial: conexao.serial.toUpperCase(), idFibra: String(p.idFibra), modo: config.modo, online: conexao.online, rx: leitura.rx, tx: leitura.tx, status: leitura.status });
   return { ...leitura, online: conexao.online, desde: conexao.desde, contrato: conexao.contrato };
 }
 
-// Uma linha por tentativa, da mais nova para a mais antiga
-function historico() {
+// Uma linha por tentativa, da mais nova para a mais antiga. Cada um vê as suas; o administrador vê todas
+function historico(u) {
   let linhas = [];
   try { linhas = fs.readFileSync(REGISTRO, 'utf8').split('\n').filter(Boolean); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const lista = []; const ultima = new Map();
@@ -278,7 +323,7 @@ function historico() {
     if (r.modo !== config.modo || (!r.serial && !r.tentativa)) continue;
     const chave = r.tentativa || r.serial; // registros antigos não têm tentativa
     if (r.evento === 'inicio' && (r.tentativa ? !ultima.has(chave) : r.etapa.startsWith('1'))) {
-      const t = { quando: r.quando, atendente: r.atendente, processo: r.processo || 'instalacao', serial: r.serial, login: r.login || r.campos.nome, porta: r.campos.porta_ftth, idCaixa: r.campos.id_caixa_ftth, ...r.nomes, idFibra: null, resultado: 'incompleta', mensagem: '' };
+      const t = { quando: r.quando, usuario: r.usuario, atendente: r.atendente, processo: r.processo || 'instalacao', serial: r.serial, login: r.login || r.campos.nome, porta: r.campos.porta_ftth, idCaixa: r.campos.id_caixa_ftth, ...r.nomes, idFibra: null, resultado: 'incompleta', mensagem: '' };
       lista.push(t);
       ultima.set(chave, t);
     }
@@ -293,21 +338,23 @@ function historico() {
       t.mensagem = t.resultado === 'incompleta' ? `Parou depois de: ${r.mensagem}` : r.mensagem;
     }
   }
-  return { total: lista.length, itens: lista.reverse().slice(0, 300) };
+  const todas = usuarios.pode(u, 'admin');
+  const minhas = todas ? lista : lista.filter((t) => t.usuario === u.usuario);
+  return { total: minhas.length, todas, itens: minhas.reverse().slice(0, 300) };
 }
 
-async function executar(etapa, p) {
+async function executar(etapa, p, u) {
   const serial = String(p.serial || '').toUpperCase();
   if (emAndamento.has(serial)) throw recusar('Já há uma etapa em andamento para esta ONU. Aguarde.');
   emAndamento.add(serial);
   try {
-    const dados = await validar(etapa, p);
-    const base = { etapa: `${etapa} - ${NOMES[etapa]}`, serial, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo, processo: String(p.processo || 'instalacao'), tentativa: String(p.tentativa || '').slice(0, 40) || undefined, login: dados.login.login, idAntigo: p.idAntigo || undefined, confirmadoNaMao: p.confirmado === true || undefined, campos: dados.campos, nomes: nomesDaTela(p.nomes) };
+    const dados = await validar(etapa, p, u);
+    const base = { etapa: `${etapa} - ${NOMES[etapa]}`, serial, usuario: u.usuario, atendente: u.nome, modo: config.modo, processo: String(p.processo || 'instalacao'), tentativa: String(p.tentativa || '').slice(0, 40) || undefined, login: dados.login.login, idAntigo: p.idAntigo || undefined, confirmadoNaMao: p.confirmado === true || undefined, campos: dados.campos, nomes: nomesDaTela(p.nomes) };
     registrar({ evento: 'inicio', ...base }); // se não conseguir registrar, não grava no IXC
     try {
       const r = await ETAPAS[etapa](p, dados);
       registrar({ evento: 'fim', ...base, ok: r.ok, idFibra: r.idFibra, mensagem: r.mensagem, resposta: r.resposta });
-      if ((etapa === '3' || etapa === 'caixa') && r.ok) liberada = null; // concluiu: a próxima ONU precisa de nova liberação
+      if ((etapa === '3' || etapa === 'caixa') && r.ok) liberadas.delete(u.usuario); // concluiu: a próxima ONU precisa de nova liberação
       return { etapa, ...r };
     } catch (e) {
       registrar({ evento: 'erro', ...base, mensagem: e.message });
@@ -319,4 +366,4 @@ async function executar(etapa, p) {
   }
 }
 
-module.exports = { executar, liberar, sinal, historico, situacao };
+module.exports = { executar, liberar, sinal, historico, situacao, configuracao, pausar, esquecer };

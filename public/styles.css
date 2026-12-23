@@ -251,3 +251,15 @@ textarea { resize: vertical; }
 
 .linhas .spin { display: inline-block; vertical-align: -4px; margin-right: 4px; }
 .dica + .primario { margin-top: 14px; }
+
+/* Login e usuários */
+.entrada { max-width: 440px; padding-top: 48px; }
+.entrada .painel h3 { font-size: 22px; }
+.entrada .primario { width: 100%; }
+.entrada .acoes-final .primario { width: auto; }
+.quem { white-space: nowrap; }
+.senha-temp { font-family: Consolas, "Courier New", monospace; font-size: 17px; letter-spacing: .5px; background: #fff; padding: 2px 8px; border-radius: 6px; user-select: all; }
+.form-linha { display: grid; grid-template-columns: 2fr 1.5fr 1fr; gap: 12px; }
+@media (max-width: 760px) { .form-linha { grid-template-columns: 1fr; } }
+.tabela select { width: auto; padding: 5px 8px; }
+.tabela tr.inativo td { color: var(--suave); }

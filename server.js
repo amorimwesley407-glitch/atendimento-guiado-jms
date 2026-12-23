@@ -6,6 +6,7 @@ const path = require('path');
 const config = require('./src/env');
 const servicos = require('./src/servicos');
 const autorizar = require('./src/autorizar');
+const usuarios = require('./src/usuarios');
 const { validarFluxo } = require('./src/validar-fluxo');
 
 const PUBLICO = path.join(__dirname, 'public');
@@ -14,12 +15,13 @@ const TIPOS = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
 };
+const COOKIE = 'jms_sessao';
 
 // Tabelas que o modo de depuração pode listar (somente leitura)
 const TABELAS_DEBUG = ['cliente', 'cliente_contrato', 'radusuarios', 'radpop_radio_cliente_fibra', 'radacct', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto'];
 
-function json(res, status, dados) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+function json(res, status, dados, cabecalhos = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cabecalhos });
   res.end(JSON.stringify(dados));
 }
 
@@ -38,25 +40,34 @@ function log(...a) {
   console.log(new Date().toLocaleTimeString('pt-BR'), ...a.map(mascarar));
 }
 
+const erro = (msg, status = 400) => Object.assign(new Error(msg), { status });
+
+// ---------- rotas ----------
+// [método, caminho, função, permissão]. Sem permissão: qualquer usuário logado.
+// GET recebe (parâmetros da URL, partes do caminho, usuário); POST recebe (corpo, partes do caminho, usuário).
 const rotas = [
-  ['GET', /^\/api\/status$/, async () => ({
+  ['GET', /^\/api\/status$/, async (q, m, u) => ({
     modo: config.usarIxc ? 'ixc' : 'mock',
     ixcConfigurado: config.ixcConfigurado,
-    ixcUrl: config.usarIxc ? config.ixcUrl : null,
     debug: config.debugApi,
-    pid: process.pid,
     iniciadoEm: INICIO,
-    env: {
-      arquivo: config.infoEnv.arquivo,
-      encontrado: config.infoEnv.encontrado,
-      modoLido: config.modo,
-      chavesLidas: config.infoEnv.chavesLidas,
-      ixcUrlPreenchido: Boolean(config.ixcUrl),
-      ixcTokenPreenchido: Boolean(config.ixcToken),
-      aviso: config.infoEnv.aviso,
-    },
+    usuario: u,
+    // Detalhes da instalação só para o administrador
+    ...(usuarios.pode(u, 'admin') ? {
+      ixcUrl: config.usarIxc ? config.ixcUrl : null,
+      pid: process.pid,
+      env: {
+        arquivo: config.infoEnv.arquivo,
+        encontrado: config.infoEnv.encontrado,
+        modoLido: config.modo,
+        chavesLidas: config.infoEnv.chavesLidas,
+        ixcUrlPreenchido: Boolean(config.ixcUrl),
+        ixcTokenPreenchido: Boolean(config.ixcToken),
+        aviso: config.infoEnv.aviso,
+      },
+    } : {}),
     fluxo: validarFluxo(),
-    gravacaoOnu: autorizar.situacao(),
+    gravacaoOnu: autorizar.situacao(u),
   })],
 
   ['GET', /^\/api\/teste-conexao$/, async () => {
@@ -67,7 +78,7 @@ const rotas = [
 
   ['GET', /^\/api\/clientes$/, async (q) => {
     const termo = q.get('busca') || '';
-    if (termo.replace(/\D/g, '').length < 3) throw Object.assign(new Error('Informe CPF/CNPJ ou número do contrato'), { status: 400 });
+    if (termo.replace(/\D/g, '').length < 3) throw erro('Informe CPF/CNPJ ou número do contrato');
     return { clientes: await servicos.buscarClientes(termo) };
   }],
 
@@ -83,20 +94,20 @@ const rotas = [
 
   ['GET', /^\/api\/onus$/, async () => servicos.onusNaoAutorizadas()],
 
-  ['GET', /^\/api\/onus\/historico$/, async () => autorizar.historico()],
+  ['GET', /^\/api\/onus\/historico$/, async (q, m, u) => autorizar.historico(u)],
 
   ['GET', /^\/api\/onus\/conexao\/(\d+)$/, async (q, m) => servicos.conexaoDaOnu(m[1])],
 
   ['GET', /^\/api\/onus\/opcoes$/, async (q) => {
     const idOlt = q.get('olt') || '';
     const pon = q.get('pon') || '';
-    if (!/^\d+$/.test(idOlt) || !/^[\d/-]{3,12}$/.test(pon)) throw Object.assign(new Error('OLT ou PON não identificada'), { status: 400 });
+    if (!/^\d+$/.test(idOlt) || !/^[\d/-]{3,12}$/.test(pon)) throw erro('OLT ou PON não identificada');
     return servicos.opcoesAutorizacao({ idOlt, pon });
   }],
 
   ['GET', /^\/api\/caixas$/, async (q) => {
     const termo = (q.get('busca') || '').trim();
-    if (!termo) throw Object.assign(new Error('Digite o código ou o nome da caixa'), { status: 400 });
+    if (!termo) throw erro('Digite o código ou o nome da caixa');
     return servicos.buscarCaixas(termo.slice(0, 60));
   }],
 
@@ -104,7 +115,7 @@ const rotas = [
 
   ['GET', /^\/api\/logins$/, async (q) => {
     const termo = (q.get('busca') || '').trim();
-    if (termo.length < 3) throw Object.assign(new Error('Digite pelo menos 3 letras do login'), { status: 400 });
+    if (termo.length < 3) throw erro('Digite pelo menos 3 letras do login');
     return q.get('sugerir') ? servicos.sugerirLogins(termo.slice(0, 80)) : servicos.buscarLogins(termo.slice(0, 80));
   }],
 
@@ -113,80 +124,154 @@ const rotas = [
   ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m) => servicos.pixDoBoleto(m[1])],
 
   ['GET', /^\/api\/debug\/([a-z_]+)$/, async (q, m) => {
-    if (!config.debugApi) throw Object.assign(new Error('Modo de depuração desligado (DEBUG_API=false)'), { status: 403 });
+    if (!config.debugApi) throw erro('Modo de depuração desligado (DEBUG_API=false)', 403);
     const tabela = m[1];
-    if (!TABELAS_DEBUG.includes(tabela)) throw Object.assign(new Error('Tabela não permitida'), { status: 400 });
+    if (!TABELAS_DEBUG.includes(tabela)) throw erro('Tabela não permitida');
     const campo = q.get('campo') || 'id';
     return servicos.fonte.listar(tabela, {
       qtype: `${tabela}.${campo}`, query: q.get('valor') || '', oper: q.get('oper') || '=', rp: Math.min(Number(q.get('rp') || 5), 50),
     });
-  }],
+  }, 'admin'],
+
+  // ---- Autorizar ONU (grava no IXC e na OLT) ----
+  ['POST', /^\/api\/onus\/autorizar\/liberar$/, async (corpo, m, u) => {
+    const g = await autorizar.liberar(corpo, u);
+    log(`GRAVAÇÃO liberada por ${u.usuario}: ONU ${g.serial}, login ${g.login}`);
+    return g;
+  }, 'gravar'],
+
+  ['POST', /^\/api\/onus\/autorizar\/sinal$/, async (corpo, m, u) => autorizar.sinal(corpo, u), 'gravar'],
+
+  ['POST', /^\/api\/onus\/autorizar\/([123]|desautorizar|apagar|caixa)$/, async (corpo, m, u) => {
+    const r = await autorizar.executar(m[1], corpo, u);
+    log(`GRAVAÇÃO etapa ${m[1]} por ${u.usuario}: ${r.ok ? 'ok' : 'NÃO CONFIRMADA'} — ${r.mensagem}`);
+    return r;
+  }, 'gravar'],
+
+  // ---- Conta e administração ----
+  ['POST', /^\/api\/senha$/, async (corpo, m, u, token) => ({ usuario: usuarios.trocarSenha(u.usuario, corpo.atual, corpo.nova, token) })],
+
+  ['GET', /^\/api\/usuarios$/, async () => ({ usuarios: usuarios.listar(), perfis: usuarios.PERFIS, gravacao: autorizar.configuracao() }), 'admin'],
+
+  ['POST', /^\/api\/usuarios$/, async (corpo, m, u) => {
+    const r = usuarios.criar({ usuario: corpo.usuario, nome: corpo.nome, perfil: corpo.perfil });
+    log(`USUÁRIO ${r.usuario.usuario} criado por ${u.usuario} (${r.usuario.perfilNome})`);
+    return r;
+  }, 'admin'],
+
+  ['POST', /^\/api\/usuarios\/([a-z0-9._-]{1,30})$/, async (corpo, m, u) => {
+    const mudancas = Object.fromEntries(['nome', 'perfil', 'ativo', 'redefinirSenha'].filter((k) => k in corpo).map((k) => [k, corpo[k]]));
+    const r = usuarios.alterar(u, m[1], mudancas);
+    if (!r.usuario.ativo || 'perfil' in mudancas) autorizar.esquecer(r.usuario); // liberação de gravação não sobrevive à mudança
+    log(`USUÁRIO ${m[1]} alterado por ${u.usuario}: ${Object.keys(mudancas).join(', ')}`);
+    return r;
+  }, 'admin'],
+
+  ['POST', /^\/api\/gravacao$/, async (corpo, m, u) => {
+    const g = autorizar.pausar(corpo.pausada === true, u);
+    log(`GRAVAÇÃO ${g.pausada ? 'PAUSADA' : 'retomada'} por ${u.usuario}`);
+    return g;
+  }, 'admin'],
 ];
 
-// Só aceita gravação pedida pela própria página do painel. O cabeçalho próprio obriga o navegador
-// a pedir permissão quando a origem é outro site, e o servidor nunca a concede.
-function pedidoDoPainel(req) {
-  const host = `(localhost|127\\.0\\.0\\.1):${config.porta}`;
-  return new RegExp(`^${host}$`).test(req.headers.host || '')
-    && new RegExp(`^http://${host}$`).test(req.headers.origin || '')
-    && req.headers['x-painel'] === '1';
+// ---------- proteção ----------
+// Só responde pelos endereços conhecidos: um site que aponte o próprio nome para esta máquina é recusado
+function hostPermitido(req) {
+  const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+  return config.hostsPermitidos.includes(host);
 }
+
+// POST só da própria página do painel. O cabeçalho próprio obriga o navegador a pedir permissão
+// quando a origem é outro site, e o servidor nunca a concede.
+function pedidoDoPainel(req) {
+  const host = req.headers.host || '';
+  return [`http://${host}`, `https://${host}`].includes(req.headers.origin) && req.headers['x-painel'] === '1';
+}
+
+const doProprioComputador = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+
+function lerToken(req) {
+  const m = String(req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]+)`));
+  return m ? m[1] : null;
+}
+
+// HttpOnly: o JavaScript da página não lê. SameSite=Strict: outro site não consegue usar
+// (na VM com HTTPS, acrescentar Secure)
+const cookieSessao = (token) => `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${12 * 3600}`;
+const cookieApagado = `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 
 function lerCorpo(req) {
   return new Promise((resolve, reject) => {
     let t = '';
-    req.on('data', (c) => { t += c; if (t.length > 10000) { reject(new Error('Pedido grande demais')); req.destroy(); } });
-    req.on('end', () => { try { resolve(JSON.parse(t)); } catch { reject(new Error('Pedido inválido')); } });
+    req.on('data', (c) => { t += c; if (t.length > 10000) { reject(erro('Pedido grande demais', 413)); req.destroy(); } });
+    req.on('end', () => { try { const d = JSON.parse(t || '{}'); resolve(d && typeof d === 'object' ? d : {}); } catch { reject(erro('Pedido inválido')); } });
     req.on('error', reject);
   });
 }
 
 async function tratarApi(req, res, url) {
-  const mAut = url.pathname.match(/^\/api\/onus\/autorizar\/([123]|desautorizar|apagar|caixa|liberar|sinal)$/);
-  if (mAut && req.method === 'POST') {
-    if (!pedidoDoPainel(req)) return json(res, 403, { erro: 'Pedido recusado: não veio do painel' });
-    try {
-      if (mAut[1] === 'liberar') {
-        const g = await autorizar.liberar(await lerCorpo(req));
-        log(`GRAVAÇÃO liberada pela tela: ONU ${g.serial}, login ${g.login}`);
-        return json(res, 200, g);
-      }
-      if (mAut[1] === 'sinal') return json(res, 200, await autorizar.sinal(await lerCorpo(req)));
-      const r = await autorizar.executar(mAut[1], await lerCorpo(req));
-      log(`GRAVAÇÃO etapa ${mAut[1]}: ${r.ok ? 'ok' : 'NÃO CONFIRMADA'} — ${r.mensagem}`);
-      return json(res, 200, r);
-    } catch (e) {
-      log('ERRO', url.pathname, e.message);
-      return json(res, e.status || 502, { erro: e.message });
+  if (!hostPermitido(req)) return json(res, 403, { erro: `Endereço "${req.headers.host}" não permitido. Acrescente-o em PAINEL_HOSTS no .env.` });
+  if (req.method === 'POST' && !pedidoDoPainel(req)) return json(res, 403, { erro: 'Pedido recusado: não veio do painel' });
+  const token = lerToken(req);
+  const u = usuarios.daSessao(token);
+  const rota = `${req.method} ${url.pathname}`;
+  try {
+    // ---- sem login ----
+    if (rota === 'GET /api/eu') {
+      return json(res, 200, { usuario: u, primeiroAcesso: !usuarios.existeAlgum(), daqui: doProprioComputador(req) });
     }
-  }
-
-  // Boleto em PDF (resposta binária)
-  const mPdf = url.pathname.match(/^\/api\/boletos\/(\d+)\/pdf$/);
-  if (req.method === 'GET' && mPdf) {
-    try {
-      const pdf = await servicos.pdfDoBoleto(mPdf[1]);
-      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="boleto-${mPdf[1]}.pdf"` });
-      return res.end(pdf);
-    } catch (e) {
-      log('ERRO', url.pathname, e.message);
-      return json(res, 502, { erro: e.message });
-    }
-  }
-
-  for (const [metodo, padrao, fn] of rotas) {
-    const m = url.pathname.match(padrao);
-    if (m && req.method === metodo) {
+    if (rota === 'POST /api/entrar') {
+      const c = await lerCorpo(req);
       try {
-        const dados = await fn(url.searchParams, m);
-        return json(res, 200, dados);
+        const r = usuarios.entrar(c.usuario, c.senha);
+        log(`ENTROU ${r.usuario.usuario}`);
+        return json(res, 200, { usuario: r.usuario }, { 'Set-Cookie': cookieSessao(r.token) });
       } catch (e) {
-        log('ERRO', url.pathname, e.message);
-        return json(res, e.status || 502, { erro: e.message });
+        log(`LOGIN recusado para "${String(c.usuario || '').slice(0, 30)}": ${e.message}`);
+        throw e;
       }
     }
+    if (rota === 'POST /api/primeiro-acesso') {
+      // Só no computador onde o painel roda: ninguém da rede vira administrador
+      if (!doProprioComputador(req)) throw erro('O primeiro acesso só pode ser feito no computador onde o painel está rodando.', 403);
+      const c = await lerCorpo(req);
+      const r = usuarios.criarPrimeiro({ usuario: c.usuario, nome: c.nome, senha: c.senha });
+      log(`PRIMEIRO ACESSO: administrador ${r.usuario.usuario} criado`);
+      return json(res, 200, { usuario: r.usuario }, { 'Set-Cookie': cookieSessao(r.token) });
+    }
+    if (rota === 'POST /api/sair') {
+      autorizar.esquecer(u);
+      usuarios.sair(token);
+      if (u) log(`SAIU ${u.usuario}`);
+      return json(res, 200, { ok: true }, { 'Set-Cookie': cookieApagado });
+    }
+
+    // ---- com login ----
+    if (!u) return json(res, 401, { erro: 'Sua sessão terminou. Entre de novo.', sessao: false }, token ? { 'Set-Cookie': cookieApagado } : {});
+    if (u.trocarSenha && rota !== 'POST /api/senha') return json(res, 403, { erro: 'Troque a sua senha para continuar', trocarSenha: true });
+
+    // Boleto em PDF (resposta binária)
+    const mPdf = url.pathname.match(/^\/api\/boletos\/(\d+)\/pdf$/);
+    if (req.method === 'GET' && mPdf) {
+      const pdf = await servicos.pdfDoBoleto(mPdf[1]);
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="boleto-${mPdf[1]}.pdf"`, 'Cache-Control': 'no-store' });
+      return res.end(pdf);
+    }
+
+    for (const [metodo, padrao, fn, permissao] of rotas) {
+      const m = url.pathname.match(padrao);
+      if (!m || req.method !== metodo) continue;
+      if (permissao && !usuarios.pode(u, permissao)) {
+        throw erro(permissao === 'gravar' ? 'O seu perfil não grava ONU. Peça a alguém do Suporte/NOC.' : 'Só o administrador pode fazer isso.', 403);
+      }
+      const entrada = metodo === 'POST' ? await lerCorpo(req) : url.searchParams;
+      return json(res, 200, await fn(entrada, m, u, token));
+    }
+    return json(res, 404, { erro: 'Rota não encontrada' });
+  } catch (e) {
+    if (e.status !== 401) log('ERRO', url.pathname, e.message);
+    return json(res, e.status || 502, { erro: e.message });
   }
-  json(res, 404, { erro: 'Rota não encontrada' });
 }
 
 function servirArquivo(res, url) {
@@ -202,7 +287,8 @@ function servirArquivo(res, url) {
 }
 
 const servidor = http.createServer((req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  let url;
+  try { url = new URL(req.url, 'http://painel'); } catch { res.writeHead(400); return res.end(); }
   if (url.pathname.startsWith('/api/')) {
     const inicio = Date.now();
     res.on('finish', () => log(req.method, urlParaLog(url), res.statusCode, `${Date.now() - inicio}ms`));
@@ -236,9 +322,14 @@ servidor.listen(config.porta, '127.0.0.1', () => {
     console.log('  ATENÇÃO: MODO=ixc mas IXC_URL/IXC_TOKEN não estão preenchidos no .env');
   }
   if (config.ixcIgnorarSsl) console.log('  ATENÇÃO: verificação de certificado SSL do IXC desligada (IXC_IGNORAR_SSL=true)');
-  const g = autorizar.situacao();
-  console.log(`  Gravar:  ${g.ativa ? `TESTE LIGADO — só a ONU ${g.serial} com o login ${g.login}` : g.podeLiberar ? 'só quando liberado na tela, uma ONU por vez' : 'desligado (somente leitura)'}`);
-  if (config.gravacaoOnu.modo === 'teste' && !g.ativa) console.log('  ATENÇÃO: GRAVACAO_ONU=teste sem ONU_TESTE_SERIAL e ONU_TESTE_LOGIN no .env. A liberação será pela tela.');
+  const ativos = usuarios.listar().filter((x) => x.ativo).length;
+  console.log(`  Usuários: ${usuarios.existeAlgum() ? `${ativos} ativo(s)` : 'nenhum — abra o painel NESTE computador para criar o administrador'}`);
+  const g = autorizar.configuracao();
+  console.log(`  Gravar:  ${g.modo === 'desligada' ? 'desligado (somente leitura)'
+    : g.pausada ? 'PAUSADO pelo administrador'
+      : g.teste ? `TESTE LIGADO — só a ONU ${g.teste.serial} com o login ${g.teste.login}`
+        : 'Suporte/NOC e Administrador, liberando na tela, uma ONU por vez'}`);
+  if (g.modo === 'teste' && !g.teste) console.log('  ATENÇÃO: GRAVACAO_ONU=teste sem ONU_TESTE_SERIAL e ONU_TESTE_LOGIN no .env. A liberação será pela tela.');
   const fluxo = validarFluxo();
   if (fluxo.erros.length) {
     console.log(`  ERRO:    ${fluxo.erros.length} problema(s) em public/flows.js — o atendente vai travar nestes pontos:`);

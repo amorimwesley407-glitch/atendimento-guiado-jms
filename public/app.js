@@ -7,6 +7,7 @@
   const PROCESSOS_ONU = window.PROCESSOS_ONU;
   const MENU = window.MENU || [];
   const VLANS = window.VLANS || [];
+  const MENU_USUARIOS = { tarefa: 'usuarios', label: 'Usuários', desc: 'Equipe, perfis, senhas e pausa da gravação de ONU' }; // só para o administrador
   const app = document.getElementById('app');
   if (!FLUXO || !ETAPAS || !PROCESSOS_ONU) {
     app.innerHTML = '<main class="conteudo"><div class="erro"><b>O arquivo public/flows.js está com erro e não abriu.</b> Veja a linha indicada na janela preta do painel, corrija e recarregue a página.</div></main>';
@@ -52,22 +53,20 @@
     return p.length > 1 ? `${p[0]} ${p.slice(1).map((x) => x[0] + '.').join(' ')}` : p[0] || '';
   };
 
-  function guardar(chave, valor) { try { localStorage.setItem(chave, valor); } catch (e) { /* sem armazenamento */ } }
-  function ler(chave) { try { return localStorage.getItem(chave); } catch (e) { return null; } }
-
-  async function api(caminho) {
-    const r = await fetch(caminho, { headers: { Accept: 'application/json' } });
+  // Sessão vencida no meio do trabalho: pede a senha de novo e mantém a tela onde estava
+  async function pedir(caminho, opcoes) {
+    const r = await fetch(caminho, { credentials: 'same-origin', ...opcoes });
     const dados = await r.json().catch(() => ({}));
+    if (r.status === 401 && dados.sessao === false && eu) { eu = null; entrada.erro = dados.erro; render(); }
+    if (r.status === 403 && dados.trocarSenha && eu) { eu.trocarSenha = true; render(); }
     if (!r.ok) throw new Error(dados.erro || `Erro ${r.status}`);
     return dados;
   }
 
-  async function apiGravar(caminho, corpo) {
-    const r = await fetch(caminho, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Painel': '1' }, body: JSON.stringify(corpo) });
-    const dados = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(dados.erro || `Erro ${r.status}`);
-    return dados;
-  }
+  const api = (caminho) => pedir(caminho, { headers: { Accept: 'application/json' } });
+
+  // Todo POST leva o cabeçalho X-Painel: o servidor recusa pedidos que não vieram desta página
+  const apiGravar = (caminho, corpo) => pedir(caminho, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Painel': '1' }, body: JSON.stringify(corpo || {}) });
 
   async function copiar(texto, botao) {
     try {
@@ -98,6 +97,10 @@
   }
   let st = estadoInicial();
   let modo = { modo: '...', ixcConfigurado: false };
+  let eu = null; // usuário logado
+  const entrada = { pronto: false, erro: '', primeiroAcesso: false, daqui: false, usuario: '', enviando: false };
+  let trocandoSenha = false; // troca pedida pelo próprio usuário (a obrigatória vem de eu.trocarSenha)
+  const nomeAtendente = () => eu?.nome || '';
 
   // ---------- rascunho (sobrevive ao F5) ----------
   // sessionStorage: fica só nesta aba e some quando ela é fechada, porque contém dados do cliente.
@@ -123,7 +126,7 @@
     const { resumo, pix, clientes, lista, aut, carregando, erro, ...dados } = st;
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
-        salvoEm: Date.now(), modo: modo.modo, versaoFluxo, tinhaResumo: !!resumo, dados,
+        salvoEm: Date.now(), modo: modo.modo, usuario: eu?.usuario, versaoFluxo, tinhaResumo: !!resumo, dados,
       }));
     } catch (e) { /* sem armazenamento */ }
   }
@@ -132,7 +135,7 @@
     let r = null;
     try { r = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO)); } catch (e) { /* inválido */ }
     if (!r) return;
-    const valido = r.dados && r.modo === modo.modo && r.versaoFluxo === versaoFluxo
+    const valido = r.dados && r.modo === modo.modo && r.usuario === eu?.usuario && r.versaoFluxo === versaoFluxo
       && Date.now() - r.salvoEm < VALIDADE_RASCUNHO && FLUXO[r.dados.tela];
     if (!valido) return apagarRascunho();
     st = { ...estadoInicial(), ...r.dados, tarefa: 'atendimento' };
@@ -145,7 +148,7 @@
   const falaDe = (t) => {
     const txt = typeof t.fala === 'function' ? t.fala(st) : t.fala || '';
     return txt
-      .replace(/\{atendente\}/g, ler('jms_atendente') || '[nome do atendente]')
+      .replace(/\{atendente\}/g, nomeAtendente() || '[nome do atendente]')
       .replace(/\{primeiroNome\}/g, primeiroNome(st.cliente?.nome) || 'cliente')
       .replace(/\{nome\}/g, st.cliente?.nome || '[nome]');
   };
@@ -239,8 +242,10 @@
     st.tarefa = tarefa;
     recuperado = false;
     apagarRascunho();
+    if (tarefa === 'onus') carregarStatus(); // a gravação pode ter sido pausada ou o perfil mudado
     if (tarefa === 'os' || tarefa === 'onus') carregarLista(); // já desenha a tela
     else render();
+    if (tarefa === 'usuarios') carregarUsuarios();
     window.scrollTo(0, 0);
   }
 
@@ -618,7 +623,7 @@
     const agora = new Date();
     const linhasTxt = [
       `ATENDIMENTO GUIADO JMS — ${agora.toLocaleDateString('pt-BR')} ${agora.toLocaleTimeString('pt-BR').slice(0, 5)}`,
-      `Atendente: ${ler('jms_atendente') || '—'}`,
+      `Atendente: ${nomeAtendente() || '—'}`,
     ];
     if (st.cliente) linhasTxt.push(`Cliente: ${st.cliente.nome} (${st.cliente.documento}) · ID ${st.cliente.id}`);
     if (st.contrato) linhasTxt.push(`Contrato: ${st.contrato.id} · ${st.contrato.plano}`);
@@ -646,7 +651,7 @@
   function telaMenu() {
     return `<main class="conteudo">${avisosGerais()}
       <div class="titulo"><h1>O que você precisa fazer?</h1></div>
-      <div class="menu">${MENU.map((m) => `
+      <div class="menu">${[...MENU, ...(eu?.perfil === 'admin' ? [MENU_USUARIOS] : [])].map((m) => `
         <button class="cartao ${m.destaque ? 'destaque' : ''}" data-acao="tarefa" data-t="${esc(m.tarefa)}">
           <b>${esc(m.label)}</b><small>${esc(m.desc || '')}</small></button>`).join('')}
       </div></main>`;
@@ -1167,7 +1172,7 @@
     const a = st.aut; const g = modo.gravacaoOnu || {}; const { serial } = onuDoProcesso();
     const resumo = `<div class="painel"><h3>Confira tudo <button class="mini" data-acao="copiar-autorizacao">Copiar dados</button></h3>${linhas(linhasAutorizacao().map(([k, v]) => [k, esc(v)]))}</div>`;
     if (liberadaAqui()) return resumo;
-    if (!g.podeLiberar) return `${resumo}<div class="aviso">${g.ativa ? `Neste computador, a gravação só funciona com a ONU ${esc(g.serial)} e o login ${esc(g.login)}.` : 'A gravação está travada neste computador.'} Para esta, use “Copiar dados” e faça no IXC.</div>`;
+    if (!g.podeLiberar) return `${resumo}<div class="aviso">${g.ativa ? `Neste painel, a gravação só funciona com a ONU ${esc(g.serial)} e o login ${esc(g.login)}.` : esc(g.mensagem || 'A gravação está travada neste painel.')} Para esta, use “Copiar dados” e faça no IXC.</div>`;
     return `${resumo}<div class="painel"><h3>Está tudo certo?</h3>
       <p>${a.mesma ? 'Isto grava no cadastro do IXC' : 'Isto grava no IXC e na OLT'}, para <b>${esc(a.login.cliente || a.login.login)}</b>.${comAntiga() && !a.mesma ? ' <b>O cliente fica sem internet</b> desde a retirada da ONU antiga até a nova conectar.' : ''}</p>
       <form data-acao="liberar-onu"><label class="campo"><span>Para liberar, digite os 4 últimos caracteres do serial ${esc(serial)}</span>
@@ -1225,7 +1230,7 @@
 
   const dadosDoProcesso = () => {
     const a = st.aut;
-    return { processo: a.processo, tentativa: a.tentativa, serial: onuDoProcesso().serial, idLogin: a.login.id, idAntigo: comAntiga() ? a.login.atual?.id : undefined, atendente: ler('jms_atendente') || '' };
+    return { processo: a.processo, tentativa: a.tentativa, serial: onuDoProcesso().serial, idLogin: a.login.id, idAntigo: comAntiga() ? a.login.atual?.id : undefined };
   };
 
   async function gravarEtapa(n, extra = {}) {
@@ -1339,7 +1344,7 @@
     return [...linhasAutorizacao(),
       ['Status do contrato', f.contrato?.texto || 'não consultado'], ['Status de acesso', f.contrato?.acessoTexto || 'não consultado'],
       ['Online', f.fase !== 'pronto' ? 'ainda verificando' : f.online && !sessaoAntiga(f) ? 'Sim' : 'Não'],
-      ['Sinal', s && !s.erro && s.rx !== null ? textoSinal(s) : 'não lido'], ['Atendente', ler('jms_atendente') || '—'], ['Data', new Date().toLocaleString('pt-BR').slice(0, 17)],
+      ['Sinal', s && !s.erro && s.rx !== null ? textoSinal(s) : 'não lido'], ['Atendente', nomeAtendente() || '—'], ['Data', new Date().toLocaleString('pt-BR').slice(0, 17)],
     ].map(([k, v]) => `${k}: ${v}`).join('\n').replace('(será apagada)', '(apagada)');
   }
 
@@ -1365,7 +1370,7 @@
     return `<div class="painel">${h.erro ? `<div class="erro">${esc(h.erro)}</div>` : !h.dados ? '<p class="carregando"><span class="spin"></span> Abrindo…</p>' : `
       <div class="filtros onus"><input type="search" data-acao="hist-filtro" data-id="hist" value="${esc(h.filtro)}" placeholder="Filtrar por cliente, login, serial, caixa ou atendente" aria-label="Filtrar histórico" autocomplete="off"></div>
       <div id="lista-hist">${listaHistorico()}</div>`}
-      <p class="dica">Mostra o que foi autorizado por este painel, neste computador. O que for feito direto no IXC não aparece.</p></div>`;
+      <p class="dica">${h.dados && !h.dados.todas ? 'Mostra só as autorizações feitas por você neste painel.' : 'Mostra o que foi autorizado por este painel.'} O que for feito direto no IXC não aparece.</p></div>`;
   }
 
   function listaHistorico() {
@@ -1449,13 +1454,192 @@
   }
 
   function telaTarefa() {
-    const m = MENU.find((x) => x.tarefa === st.tarefa);
-    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, onus: corpoOnus }[st.tarefa]();
+    const m = [...MENU, MENU_USUARIOS].find((x) => x.tarefa === st.tarefa);
+    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
     // Dentro de um processo, o título é o nome dele e a seta volta um nível. Para o menu, só o botão do topo
     const dentro = st.aut ? [PROCESSOS_ONU[st.aut.processo].nome, 'fechar-autorizar'] : st.hist ? ['Histórico de autorizações', 'fechar-historico'] : null;
     return `<main class="conteudo">${avisosGerais()}
       ${dentro ? `<button class="voltar-nivel" data-acao="${dentro[1]}" ${st.aut?.gravando ? 'disabled' : ''}>← ${esc(m?.label || 'Voltar')}</button>` : ''}
       <div class="titulo"><h1>${esc(dentro ? dentro[0] : m?.label || '')}</h1></div>${corpoT}</main>`;
+  }
+
+  // ---------- login ----------
+  const topoSimples = () => '<header class="topo"><div class="marca"><span class="logo">//</span> JMS TELECOM <span class="sep"></span> Atendimento guiado</div></header>';
+  const botaoEnviar = (texto) => `<button class="primario" type="submit" ${entrada.enviando ? 'disabled' : ''}>${entrada.enviando ? 'Aguarde…' : texto}</button>`;
+  const erroEntrada = () => (entrada.erro ? `<div class="erro" role="alert">${esc(entrada.erro)}</div>` : '');
+
+  function telaEntrar() {
+    if (!entrada.pronto) return `${topoSimples()}<main class="conteudo"><p class="carregando"><span class="spin"></span> Abrindo…</p></main>`;
+    if (entrada.primeiroAcesso && !entrada.daqui) {
+      return `${topoSimples()}<main class="conteudo entrada"><div class="painel"><h3>Painel sem usuários</h3>
+        <p>O primeiro acesso cria o administrador e só pode ser feito no computador onde o painel está rodando, em <b>http://localhost</b>.</p></div></main>`;
+    }
+    if (entrada.primeiroAcesso) {
+      return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="primeiro-acesso">
+        <h3>Primeiro acesso</h3>
+        <p class="dica sob">O painel ainda não tem usuários. Crie o seu: você será o <b>Administrador</b> e depois cadastra o resto da equipe.</p>
+        <label class="campo"><span>Seu nome (aparece nas falas e no histórico)</span><input name="nome" required maxlength="60" autocomplete="name"></label>
+        <label class="campo"><span>Usuário (para entrar)</span><input name="usuario" required maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex.: wesley"></label>
+        <label class="campo"><span>Senha (mínimo 8 caracteres)</span><input name="senha" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label class="campo"><span>Repita a senha</span><input name="confirma" type="password" required minlength="8" autocomplete="new-password"></label>
+        ${erroEntrada()}${botaoEnviar('Criar e entrar')}</form></main>`;
+    }
+    return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="entrar">
+      <h3>Entrar</h3>
+      <label class="campo"><span>Usuário</span><input name="usuario" required maxlength="60" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(entrada.usuario)}" ${entrada.usuario ? '' : 'autofocus'}></label>
+      <label class="campo"><span>Senha</span><input name="senha" type="password" required autocomplete="current-password" ${entrada.usuario ? 'autofocus' : ''}></label>
+      ${erroEntrada()}${botaoEnviar('Entrar')}
+      <p class="dica">Esqueceu a senha? Peça ao administrador para redefinir.</p></form></main>`;
+  }
+
+  function telaSenha() {
+    const obrigatoria = eu.trocarSenha;
+    return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="nova-senha">
+      <h3>${obrigatoria ? 'Crie a sua senha' : 'Trocar a senha'}</h3>
+      ${obrigatoria ? `<p class="dica sob">Olá, ${esc(primeiroNome(eu.nome))}. Troque a senha temporária por uma só sua para continuar.</p>` : ''}
+      <input type="text" name="usuario" value="${esc(eu.usuario)}" autocomplete="username" hidden>
+      <label class="campo"><span>${obrigatoria ? 'Senha temporária' : 'Senha atual'}</span><input name="atual" type="password" required autocomplete="current-password" autofocus></label>
+      <label class="campo"><span>Senha nova (mínimo 8 caracteres)</span><input name="nova" type="password" required minlength="8" autocomplete="new-password"></label>
+      <label class="campo"><span>Repita a senha nova</span><input name="confirma" type="password" required minlength="8" autocomplete="new-password"></label>
+      ${erroEntrada()}<div class="acoes-final">${obrigatoria ? '<button class="secundario" type="button" data-acao="sair">Sair</button>' : '<button class="secundario" type="button" data-acao="cancelar-senha">Cancelar</button>'}${botaoEnviar('Salvar senha')}</div></form></main>`;
+  }
+
+  async function carregarStatus() {
+    try { modo = await api('/api/status'); } catch (e) { /* o aviso aparece na própria tarefa */ }
+  }
+
+  // Depois de entrar: outra pessoa na mesma aba não herda o atendimento de quem saiu
+  async function aposEntrar(usuario) {
+    const anterior = eu?.usuario || entrada.ultimo;
+    eu = usuario;
+    Object.assign(entrada, { erro: '', enviando: false, primeiroAcesso: false, ultimo: usuario.usuario });
+    if (anterior && anterior !== usuario.usuario) { st = estadoInicial(); apagarRascunho(); }
+    if (eu.trocarSenha) return render();
+    await carregarStatus();
+    if (!podeSalvar) { recuperarRascunho(); podeSalvar = true; }
+    render();
+  }
+
+  async function enviarEntrada(form) {
+    const d = Object.fromEntries(new FormData(form));
+    const acao = form.dataset.acao;
+    if (d.confirma !== undefined && d.confirma !== (acao === 'nova-senha' ? d.nova : d.senha)) {
+      entrada.erro = 'As duas senhas não são iguais.';
+      return render();
+    }
+    entrada.usuario = d.usuario || entrada.usuario;
+    entrada.enviando = true; entrada.erro = ''; render();
+    try {
+      if (acao === 'entrar') return await aposEntrar((await apiGravar('/api/entrar', { usuario: d.usuario, senha: d.senha })).usuario);
+      if (acao === 'primeiro-acesso') return await aposEntrar((await apiGravar('/api/primeiro-acesso', { usuario: d.usuario, nome: d.nome, senha: d.senha })).usuario);
+      const r = await apiGravar('/api/senha', { atual: d.atual, nova: d.nova });
+      trocandoSenha = false;
+      return await aposEntrar(r.usuario);
+    } catch (e) {
+      entrada.erro = e.message;
+    }
+    entrada.enviando = false;
+    render();
+  }
+
+  async function sair() {
+    if (!podeSairDaOnu() || (emAndamento() && !confirm('Há um atendimento em andamento. Sair vai descartá-lo. Continuar?'))) return;
+    try { await apiGravar('/api/sair'); } catch (e) { /* a sessão pode já ter acabado */ }
+    entrada.ultimo = eu?.usuario;
+    entrada.usuario = eu?.usuario || '';
+    eu = null; trocandoSenha = false;
+    st = estadoInicial();
+    apagarRascunho();
+    Object.assign(entrada, { erro: '', enviando: false });
+    render();
+  }
+
+  // ---------- usuários (administrador) ----------
+  async function carregarUsuarios() {
+    const u = st.usr || (st.usr = { dados: null, erro: '', aviso: null });
+    try { u.dados = await api('/api/usuarios'); u.erro = ''; } catch (e) { u.erro = e.message; }
+    if (st.usr === u) render();
+  }
+
+  async function mudarUsuario(alvo, mudancas, pergunta) {
+    const u = st.usr;
+    if (pergunta && !confirm(pergunta)) return render(); // desfaz o select mudado na tela
+    try {
+      const r = await apiGravar(`/api/usuarios/${encodeURIComponent(alvo)}`, mudancas);
+      u.aviso = r.senhaTemporaria ? { usuario: alvo, senha: r.senhaTemporaria } : null;
+      u.erroAcao = '';
+    } catch (e) { u.erroAcao = e.message; }
+    carregarUsuarios();
+  }
+
+  async function criarUsuario(form) {
+    const u = st.usr;
+    const d = Object.fromEntries(new FormData(form));
+    u.form = d;
+    try {
+      const r = await apiGravar('/api/usuarios', d);
+      Object.assign(u, { aviso: { usuario: r.usuario.usuario, senha: r.senhaTemporaria, novo: true }, form: null, erroForm: '' });
+    } catch (e) { u.erroForm = e.message; }
+    carregarUsuarios();
+  }
+
+  async function pausarGravacao(pausada) {
+    const u = st.usr;
+    if (pausada && !confirm('Pausar a gravação de ONU para todos?\n\nQuem estiver com uma ONU liberada perde a liberação. Uma etapa que já começou termina normalmente.')) return;
+    try { u.dados.gravacao = await apiGravar('/api/gravacao', { pausada }); u.erroAcao = ''; } catch (e) { u.erroAcao = e.message; }
+    await carregarStatus();
+    carregarUsuarios();
+  }
+
+  function painelGravacaoAdmin(g) {
+    const texto = g.modo === 'desligada' ? 'Desligada no .env deste painel (GRAVACAO_ONU=desligada). Só leitura para todos.'
+      : g.pausada ? 'Pausada. Ninguém grava ONU até você retomar.'
+        : g.teste ? `Modo de teste: só a ONU ${g.teste.serial} com o login ${g.teste.login}.`
+          : 'Ligada para Suporte/NOC e Administrador, uma ONU por vez para cada um.';
+    const botao = g.modo === 'desligada' ? '' : g.pausada
+      ? '<button class="primario" data-acao="gravacao-pausa" data-v="false">Retomar gravação</button>'
+      : '<button class="perigo" data-acao="gravacao-pausa" data-v="true">Pausar gravação</button>';
+    return `<div class="painel"><h3>Gravação de ONU <span class="situacao ${g.pausada || g.modo === 'desligada' ? 'ocupada' : 'vaga'}">${g.pausada ? 'Pausada' : g.modo === 'desligada' ? 'Desligada' : 'Ligada'}</span></h3>
+      <p>${esc(texto)}</p>
+      ${g.liberadas.length ? `<p class="dica sob">Liberadas agora: ${g.liberadas.map((l) => `<b>${esc(l.nome)}</b> com a ONU ${esc(l.serial)} (login ${esc(l.login)})`).join('; ')}.</p>` : ''}
+      ${botao}</div>`;
+  }
+
+  function corpoUsuarios() {
+    const u = st.usr;
+    if (!u?.dados) return u?.erro ? `<div class="erro">${esc(u.erro)}</div>` : '<p class="carregando"><span class="spin"></span> Abrindo…</p>';
+    const { usuarios, perfis, gravacao } = u.dados;
+    const f = u.form || {};
+    const opcoesPerfil = (atual) => Object.entries(perfis).map(([k, v]) => `<option value="${k}" ${k === atual ? 'selected' : ''}>${esc(v)}</option>`).join('');
+    const av = u.aviso;
+    return `<div class="pilha">
+      ${av ? `<div class="aviso" role="status">${av.novo ? `Usuário <b>${esc(av.usuario)}</b> criado.` : `Senha de <b>${esc(av.usuario)}</b> redefinida.`}
+        Senha temporária: <b class="senha-temp">${esc(av.senha)}</b> <button class="mini" data-acao="copiar-texto" data-texto="${esc(av.senha)}">Copiar</button>
+        <br><small>Passe para a pessoa. Ela cria a própria senha ao entrar. Esta senha não aparece de novo.</small></div>` : ''}
+      ${u.erroAcao ? `<div class="erro">${esc(u.erroAcao)}</div>` : ''}
+      ${u.erro ? `<div class="erro">${esc(u.erro)}</div>` : ''}
+      ${painelGravacaoAdmin(gravacao)}
+      <div class="painel"><h3>Equipe <small>${usuarios.filter((x) => x.ativo).length} ativo(s)</small></h3>
+        <div class="rolagem"><table class="tabela"><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
+        ${usuarios.map((x) => {
+    const proprio = x.usuario === eu.usuario;
+    return `<tr class="${x.ativo ? '' : 'inativo'}"><td><b>${esc(x.nome)}</b>${proprio ? ' <small>(você)</small>' : ''}</td><td>${esc(x.usuario)}</td>
+          <td><select data-acao="usr-perfil" data-id="${esc(x.usuario)}" aria-label="Perfil de ${esc(x.nome)}" ${proprio ? 'disabled' : ''}>${opcoesPerfil(x.perfil)}</select></td>
+          <td>${x.ativo ? (x.trocarSenha ? '<span class="situacao propria">Aguardando 1º acesso</span>' : '<span class="situacao vaga">Ativo</span>') : '<span class="situacao ocupada">Desativado</span>'}</td>
+          <td>${esc(x.ultimoAcesso ? dataHoraBr(x.ultimoAcesso) : '—')}</td>
+          <td class="acoes">${proprio ? '' : `<button class="mini" data-acao="usr-senha" data-id="${esc(x.usuario)}">Redefinir senha</button>
+            <button class="mini" data-acao="usr-ativo" data-id="${esc(x.usuario)}" data-v="${x.ativo ? 'false' : 'true'}">${x.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`;
+  }).join('')}</tbody></table></div>
+        <p class="dica">Atendente: atendimento e consultas, vê a lista de ONUs mas não grava. Suporte/NOC: também libera e grava ONU. Administrador: tudo, mais esta tela e o histórico de todos.</p></div>
+      <form class="painel" data-acao="novo-usuario"><h3>Novo usuário</h3>
+        <div class="form-linha">
+          <label class="campo"><span>Nome</span><input name="nome" required maxlength="60" value="${esc(f.nome || '')}" placeholder="ex.: Maria Souza"></label>
+          <label class="campo"><span>Usuário</span><input name="usuario" required maxlength="30" autocapitalize="none" spellcheck="false" value="${esc(f.usuario || '')}" placeholder="ex.: maria.souza"></label>
+          <label class="campo"><span>Perfil</span><select name="perfil">${opcoesPerfil(f.perfil || 'atendente')}</select></label>
+        </div>
+        ${u.erroForm ? `<div class="erro">${esc(u.erroForm)}</div>` : ''}
+        <button class="primario" type="submit">Criar usuário</button>
+        <p class="dica">O painel gera uma senha temporária para você passar à pessoa.</p></form></div>`;
   }
 
   // ---------- render ----------
@@ -1466,6 +1650,14 @@
   }
 
   function render() {
+    if (!eu || eu.trocarSenha || trocandoSenha) {
+      const f = document.activeElement;
+      const foco = f?.matches?.('#app form input[name]') && f.name;
+      app.innerHTML = eu ? telaSenha() : telaEntrar();
+      const campo = (foco && app.querySelector(`input[name="${foco}"]`)) || app.querySelector('[autofocus]');
+      if (campo && !entrada.enviando) campo.focus();
+      return;
+    }
     salvarRascunho();
     if (st.tarefa !== 'atendimento') {
       const f = document.activeElement;
@@ -1508,11 +1700,12 @@
   }
 
   function cabecalho() {
-    const nome = ler('jms_atendente') || '';
     return `<header class="topo"><div class="marca"><span class="logo">//</span> JMS TELECOM <span class="sep"></span> Atendimento guiado</div>
       <div class="topo-dir">
         <span class="modo ${modo.modo === 'ixc' ? 'real' : 'mock'}">${modo.modo === 'ixc' ? 'IXC · dados reais' : 'Dados simulados'}</span>
-        <label>Atendente <input type="text" data-acao="atendente" value="${esc(nome)}" placeholder="seu nome"></label>
+        <span class="quem"><b>${esc(eu.nome)}</b> · ${esc(eu.perfilNome)}</span>
+        <button class="mini claro" data-acao="trocar-senha">Senha</button>
+        <button class="mini claro" data-acao="sair">Sair</button>
         ${st.tarefa ? '<button class="mini claro" data-acao="menu">Menu</button>' : ''}
         ${st.aut ? '' : '<button class="mini claro" data-acao="novo">Novo atendimento</button>'}
       </div></header>`;
@@ -1582,6 +1775,12 @@
       case 'copiar-resumo': copiar(textoResumo(), el); break;
       case 'copiar-texto': copiar(el.dataset.texto, el); break;
       case 'pix': pegarPix(el.dataset.id, el); break;
+      case 'sair': sair(); break;
+      case 'trocar-senha': if (!st.aut?.gravando) { trocandoSenha = true; entrada.erro = ''; render(); } break;
+      case 'cancelar-senha': trocandoSenha = false; entrada.erro = ''; render(); break;
+      case 'usr-senha': mudarUsuario(el.dataset.id, { redefinirSenha: true }, `Redefinir a senha de ${el.dataset.id}?\n\nA senha atual deixa de valer e a pessoa sai de todos os computadores.`); break;
+      case 'usr-ativo': mudarUsuario(el.dataset.id, { ativo: el.dataset.v === 'true' }, el.dataset.v === 'true' ? null : `Desativar ${el.dataset.id}?\n\nA pessoa sai na hora e não consegue mais entrar. Dá para reativar depois.`); break;
+      case 'gravacao-pausa': pausarGravacao(el.dataset.v === 'true'); break;
       default: break;
     }
   });
@@ -1612,8 +1811,9 @@
       carregarLista({ ordem: el.value, pagina: 1 });
     } else if (acao === 'boleto') {
       st.boletoId = el.dataset.id; render();
-    } else if (acao === 'atendente') {
-      guardar('jms_atendente', el.value.trim()); render();
+    } else if (acao === 'usr-perfil') {
+      const x = st.usr?.dados?.usuarios.find((y) => y.usuario === el.dataset.id);
+      if (x) mudarUsuario(x.usuario, { perfil: el.value }, `Mudar ${x.nome} para ${st.usr.dados.perfis[el.value]}?`);
     }
   });
 
@@ -1666,7 +1866,9 @@
 
   app.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    if (ev.target.dataset.acao === 'buscar') buscarCliente();
+    if (['entrar', 'primeiro-acesso', 'nova-senha'].includes(ev.target.dataset.acao)) { if (!entrada.enviando) enviarEntrada(ev.target); }
+    else if (ev.target.dataset.acao === 'novo-usuario') criarUsuario(ev.target);
+    else if (ev.target.dataset.acao === 'buscar') buscarCliente();
     else if (ev.target.dataset.acao === 'buscar-login') { if (st.aut.textoLogin.trim()) buscarLogin(st.aut.textoLogin.trim()); }
     else if (ev.target.dataset.acao === 'liberar-onu') liberarOnu();
     else if (ev.target.dataset.acao === 'buscar-caixa') digitarCaixa(st.aut.textoCaixa.trim());
@@ -1682,6 +1884,16 @@
   }
 
   // ---------- início ----------
-  api('/api/status').then((m) => { modo = m; recuperarRascunho(); podeSalvar = true; render(); }).catch(() => render());
+  // Primeiro: quem está usando. Sem login, só a tela de entrar
+  async function iniciar() {
+    try {
+      const r = await api('/api/eu');
+      Object.assign(entrada, { primeiroAcesso: r.primeiroAcesso, daqui: r.daqui });
+      if (r.usuario) return await aposEntrar(r.usuario).finally(() => { entrada.pronto = true; render(); });
+    } catch (e) { entrada.erro = `Não consegui falar com o painel: ${e.message}`; }
+    entrada.pronto = true;
+    render();
+  }
   render();
+  iniciar();
 })();

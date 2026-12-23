@@ -55,6 +55,9 @@ const config = {
     login: (process.env.ONU_TESTE_LOGIN || '').trim(),
   },
   debugApi: (process.env.DEBUG_API || 'false').toLowerCase() === 'true',
+  // Endereços pelos quais o painel pode ser aberto. Outro nome no navegador é recusado
+  // (protege contra sites que se fazem passar por "localhost"). Na VM, acrescente o nome ou IP dela.
+  hostsPermitidos: ['localhost', '127.0.0.1', ...(process.env.PAINEL_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)],
   // Limites de potência óptica (dBm) usados no diagnóstico automático
   // Padrão JMS (mesmo do mcp-isp): RX entre -17 e -25 dBm
   rxMinimoOk: Number(process.env.RX_MINIMO_OK || -25),
