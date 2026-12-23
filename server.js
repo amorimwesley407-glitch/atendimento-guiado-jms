@@ -142,7 +142,7 @@ function lerCorpo(req) {
 }
 
 async function tratarApi(req, res, url) {
-  const mAut = url.pathname.match(/^\/api\/onus\/autorizar\/([123]|liberar|sinal)$/);
+  const mAut = url.pathname.match(/^\/api\/onus\/autorizar\/([123]|desautorizar|apagar|caixa|liberar|sinal)$/);
   if (mAut && req.method === 'POST') {
     if (!pedidoDoPainel(req)) return json(res, 403, { erro: 'Pedido recusado: não veio do painel' });
     try {
@@ -152,7 +152,7 @@ async function tratarApi(req, res, url) {
         return json(res, 200, g);
       }
       if (mAut[1] === 'sinal') return json(res, 200, await autorizar.sinal(await lerCorpo(req)));
-      const r = await autorizar.executar(Number(mAut[1]), await lerCorpo(req));
+      const r = await autorizar.executar(mAut[1], await lerCorpo(req));
       log(`GRAVAÇÃO etapa ${mAut[1]}: ${r.ok ? 'ok' : 'NÃO CONFIRMADA'} — ${r.mensagem}`);
       return json(res, 200, r);
     } catch (e) {

@@ -617,11 +617,14 @@ async function loginPorId(id) {
 async function detalharLogin(l) {
   const um = async (tabela, campo, id) => (idOuNull(id)
     ? (await fonte.listar(tabela, { qtype: `${tabela}.${campo}`, query: id, oper: '=', rp: 1 })).registros[0] : null);
-  const [cliente, contrato, onu] = await Promise.all([
+  const [cliente, contrato, onus] = await Promise.all([
     um('cliente', 'id', l.id_cliente),
     um('cliente_contrato', 'id', l.id_contrato),
-    um('radpop_radio_cliente_fibra', 'id_login', l.id),
+    fonte.listar('radpop_radio_cliente_fibra', { qtype: 'radpop_radio_cliente_fibra.id_login', query: l.id, oper: '=', rp: 5 }).then((r) => r.registros),
   ]);
+  const onu = onus[0];
+  // Só o nome sai daqui: radpop_radio também tem login e senha da OLT
+  const olt = onu && (await um('radpop_radio', 'id', onu.id_transmissor).catch(() => null))?.descricao;
   const ct = contrato && mapContrato(contrato);
   const cl = cliente && mapCliente(cliente);
   return {
@@ -631,7 +634,9 @@ async function detalharLogin(l) {
     cliente: cl?.nome || null,
     endereco: ct?.endereco || cl?.endereco || '',
     contrato: ct && { id: ct.id, plano: ct.plano, statusTexto: ct.statusTexto },
+    qtdOnus: onus.length,
     atual: onu ? {
+      id: String(onu.id), olt: olt ? olt.trim() : null, pon: onu.ponid || '', modelo: onu.onu_tipo || '', idPerfil: idOuNull(onu.id_perfil), vlan: idOuNull(onu.vlan),
       serial: onu.mac || `cadastro #${onu.id}`, idProjeto: idOuNull(onu.id_projeto), idOlt: idOuNull(onu.id_transmissor),
       idCaixa: idOuNull(onu.id_caixa_ftth), porta: idOuNull(onu.porta_ftth),
     } : null,

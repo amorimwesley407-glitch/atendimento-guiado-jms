@@ -13,8 +13,47 @@ window.MENU = [
   { tarefa: 'consulta', label: 'Consultar cliente', desc: 'Contrato, conexão, sinal da ONU e OS, sem o roteiro' },
   { tarefa: 'boletos', label: 'Segunda via / Pix', desc: 'Boletos em aberto, Pix, linha digitável e PDF' },
   { tarefa: 'os', label: 'OS em aberto', desc: 'Assunto, status e há quantos dias está aberta' },
-  { tarefa: 'onus', label: 'ONUs para autorizar', desc: 'Lista das pendentes (a autorização ainda é feita no IXC)' },
+  { tarefa: 'onus', label: 'Autorizar ONU', desc: 'Passo a passo: instalação, troca de roteador ou mudança de endereço' },
 ];
+
+// Processos de "Autorizar ONU". Pode editar à vontade os textos: nome, desc, curto (barra de
+// passos), titulo, instrucao e problema (o que fazer se der errado). Não mude os "tipo" nem a ordem.
+window.PROCESSOS_ONU = {
+  instalacao: {
+    nome: 'Instalação', desc: 'Cliente novo, sem ONU no IXC',
+    passos: [
+      { tipo: 'onu', curto: 'ONU', titulo: 'Escolha a ONU', instrucao: 'Peça o serial ao técnico e escolha a ONU com o mesmo serial na lista.', problema: 'Se ela não aparece, peça ao técnico para conferir se a ONU está ligada e com fibra, espere um minuto e atualize a lista.' },
+      { tipo: 'login', curto: 'Cliente', titulo: 'Localize o cliente', instrucao: 'Digite o login PPPoE e confira o nome e o endereço.', problema: 'Se o login não existe ou está sem contrato, corrija no IXC antes de seguir.' },
+      { tipo: 'dados', curto: 'Caixa e perfil', titulo: 'Informe a caixa, a porta e o perfil', instrucao: 'Use a caixa e a porta que o técnico informou. O resto já vem preenchido.', problema: 'Se a porta está ocupada, peça ao técnico para conferir o número na caixa.' },
+      { tipo: 'conferir', curto: 'Conferir', titulo: 'Confira antes de gravar', instrucao: 'Leia os dados com o técnico. Daqui para frente o IXC é alterado.' },
+      { tipo: 'gravar', curto: 'Autorizar', titulo: 'Autorize a ONU', instrucao: 'Crie e salve o cadastro e depois autorize na OLT. O painel confere cada etapa.', problema: 'Não repita a etapa. Abra o cadastro no IXC, veja o que ficou gravado e conclua por lá.' },
+      { tipo: 'final', curto: 'Finalizar', titulo: 'Confira a conexão e finalize', instrucao: 'Espere o cliente conectar e veja se o sinal está dentro do padrão antes de liberar o técnico.', problema: 'Sem conexão: confira login e senha PPPoE no roteador. Sinal ruim: peça ao técnico para limpar e refazer o conector.' },
+    ],
+  },
+  troca: {
+    nome: 'Troca de roteador', desc: 'Mesmo endereço, ONU nova no lugar da antiga',
+    passos: [
+      { tipo: 'login', curto: 'Cliente', titulo: 'Localize o cliente', instrucao: 'Digite o login PPPoE e confira o nome e a ONU que ele tem hoje.', problema: 'Se o login não tem ONU cadastrada, o processo certo é Instalação.' },
+      { tipo: 'onu', curto: 'ONU nova', titulo: 'Escolha a ONU nova', instrucao: 'Peça ao técnico o serial da ONU nova, já ligada na fibra, e escolha na lista.', problema: 'Se ela não aparece, peça ao técnico para conferir se a ONU está ligada e com fibra, espere um minuto e atualize a lista.' },
+      { tipo: 'dados', curto: 'Caixa e perfil', titulo: 'Confira a caixa, a porta e o perfil', instrucao: 'Vieram copiados da ONU antiga. Só altere se o técnico mudou a porta ou a caixa.', problema: 'Se a caixa ou a porta do IXC não bate com a do técnico, use a do técnico.' },
+      { tipo: 'conferir', curto: 'Conferir', titulo: 'Confira antes de gravar', instrucao: 'Leia o serial novo com o técnico. Daqui para frente a ONU antiga sai e o cliente cai.' },
+      { tipo: 'gravar', curto: 'Trocar', titulo: 'Troque a ONU', instrucao: 'Retire a antiga e, em seguida, autorize a nova. Não saia desta tela até terminar.', problema: 'Não repita a etapa. O cliente pode estar sem internet: conclua pelo IXC com os dados desta tela.' },
+      { tipo: 'final', curto: 'Finalizar', titulo: 'Confira a conexão e finalize', instrucao: 'Espere o cliente conectar e veja se o sinal está dentro do padrão antes de liberar o técnico.', problema: 'Sem conexão: confira login e senha PPPoE no roteador. Sinal ruim: peça ao técnico para limpar e refazer o conector.' },
+    ],
+  },
+  mudanca: {
+    nome: 'Mudança de endereço', desc: 'Cliente já tem ONU e foi para outro endereço',
+    passos: [
+      { tipo: 'login', curto: 'Cliente', titulo: 'Localize o cliente', instrucao: 'Digite o login PPPoE e confira o nome e a ONU que ele tem hoje.', problema: 'Se o login não tem ONU cadastrada, o processo certo é Instalação.' },
+      { tipo: 'primaria', curto: 'Primária', titulo: 'Veja se é a mesma primária', instrucao: 'Com a ONU ligada no endereço novo, veja se ela subiu sozinha. Se subiu, só muda a caixa.', problema: 'Na dúvida, compare a PON de hoje com a da caixa nova no IXC.' },
+      { tipo: 'onu', curto: 'ONU', titulo: 'Escolha a ONU no endereço novo', instrucao: 'Escolha na lista a ONU que está ligada no endereço novo. Pode ser a mesma do cliente ou outra.', problema: 'Se ela não aparece, peça ao técnico para conferir se a ONU está ligada e com fibra, espere um minuto e atualize a lista.' },
+      { tipo: 'dados', curto: 'Caixa nova', titulo: 'Informe a caixa e a porta novas', instrucao: 'Use a caixa e a porta que o técnico informou no endereço novo e confira o perfil.', instrucaoMesma: 'Use a caixa e a porta que o técnico informou no endereço novo.', problema: 'Se a porta está ocupada, peça ao técnico para conferir o número na caixa.' },
+      { tipo: 'conferir', curto: 'Conferir', titulo: 'Confira antes de gravar', instrucao: 'Leia os dados com o técnico. Daqui para frente a ONU antiga sai e o cliente cai.', instrucaoMesma: 'Leia a caixa e a porta com o técnico. O cliente não cai.' },
+      { tipo: 'gravar', curto: 'Gravar', titulo: 'Grave a mudança', instrucao: 'Retire o cadastro antigo e, em seguida, autorize no lugar novo. Não saia desta tela até terminar.', instrucaoMesma: 'Troque a caixa e a porta no cadastro do IXC.', problema: 'Não repita a etapa. Abra o cadastro no IXC, veja o que ficou gravado e conclua por lá.' },
+      { tipo: 'final', curto: 'Finalizar', titulo: 'Confira a conexão e finalize', instrucao: 'Veja se o cliente está conectado e se o sinal está dentro do padrão antes de liberar o técnico.', problema: 'Sem conexão: confira login e senha PPPoE no roteador. Sinal ruim: peça ao técnico para limpar e refazer o conector.' },
+    ],
+  },
+};
 
 // VLAN de cada OLT, usada ao autorizar ONU.
 // "olt" é o número no começo do nome da OLT no IXC (ex.: "3° OLT HUAWEI ... OSASCO" → 3).

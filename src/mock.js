@@ -49,7 +49,7 @@ const fibra = [
   }));
 
 // O login 3001 já tem ONU instalada (caso de troca de equipamento)
-Object.assign(fibra[0], { id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '139', porta_ftth: '7' });
+Object.assign(fibra[0], { ponid: '0/1/7', id_perfil: '21', vlan: '100', onu_numero: '33', id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '139', porta_ftth: '7' });
 
 // Donos das portas vizinhas, para a lista de portas da caixa
 [['4101', 'estela.assis', 'A'], ['4102', 'fly.anhanguera', 'A'], ['4103', 'rua.acacias', 'A'], ['4104', 'opus.medical', 'P']].forEach(([id, login, status]) => {
@@ -198,6 +198,14 @@ async function gravar(metodo, caminho, corpo) {
   if (metodo === 'PUT') {
     Object.assign(fibra.find((x) => x.id === caminho.split('/')[1]), corpo);
     return { type: 'success', message: 'Registro atualizado (simulado)' };
+  }
+  if (caminho === 'botao_excluir_dispositivo_22434') {
+    fibra.find((x) => x.id === corpo.id).onu_numero = '';
+    return 'ONU desautorizada com sucesso! Number of ONTs that can be deleted: 1, success: 1 (simulado)';
+  }
+  if (metodo === 'DELETE') {
+    fibra.splice(fibra.findIndex((x) => x.id === caminho.split('/')[1]), 1);
+    return { type: 'success', message: 'Registro deletado (simulado)' };
   }
   const nova = fibra.find((x) => x.id === corpo.id);
   nova.onu_numero = '52';

@@ -1,5 +1,8 @@
 // Autorização de ONU no IXC — ÚNICA parte do painel que grava.
-// Segue a mesma sequência da tela "Cliente fibra": criar o cadastro, Salvar, Autorizar ONU.
+// Processos (mesma sequência que a equipe faz na tela "Cliente fibra"):
+//  - instalacao: criar o cadastro, salvar, autorizar
+//  - troca e mudanca (outra primária): desautorizar e apagar o antigo, depois criar, salvar, autorizar
+//  - mudanca (mesma primária): a ONU sobe sozinha; só troca a caixa e a porta no cadastro
 //
 // Travas:
 //  - só grava a ONU e o login liberados: um par por vez, na tela (vale até concluir ou fechar o painel) ou no .env
@@ -13,7 +16,9 @@ const servicos = require('./servicos');
 
 const REGISTRO = path.join(__dirname, '..', 'dados', 'autorizacoes.jsonl');
 const FIBRA = 'radpop_radio_cliente_fibra';
-const NOMES = { 1: 'Criar o cadastro', 2: 'Salvar os dados', 3: 'Autorizar na OLT' };
+const NOMES = { 1: 'Criar o cadastro', 2: 'Salvar os dados', 3: 'Autorizar na OLT', desautorizar: 'Desautorizar a antiga', apagar: 'Apagar o cadastro antigo', caixa: 'Trocar caixa e porta' };
+const COM_ANTIGA = ['troca', 'mudanca'];
+const desautorizadas = new Set(); // cadastros antigos com desautorização confirmada pela OLT
 const emAndamento = new Set();
 
 const igual = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
@@ -39,11 +44,14 @@ async function liberar(p) {
   if (serial.length < 8 || !/^[1-9]\d*$/.test(String(p.idLogin ?? ''))) throw recusar('ONU ou login inválido');
   if (String(p.confirma || '').trim().toUpperCase() !== serial.slice(-4)) throw recusar('Os 4 últimos caracteres não batem com o serial da ONU');
   const { login } = await servicos.loginPorId(p.idLogin);
-  if (login.atual && serialHex(login.atual.serial) !== serialHex(serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
-  registrar({ evento: 'liberada', serial, login: login.login, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo });
+  if (login.atual && !ehAntiga(p, login) && serialHex(login.atual.serial) !== serialHex(serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Use o processo de troca ou de mudança.`);
+  registrar({ evento: 'liberada', tentativa: String(p.tentativa || '').slice(0, 40), serial, login: login.login, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo });
   liberada = { serial, login: login.login };
   return situacao();
 }
+
+// O cadastro atual do login é mesmo o que o processo vai substituir?
+const ehAntiga = (p, login) => COM_ANTIGA.includes(p.processo) && login.atual && login.atual.id === String(p.idAntigo);
 
 function registrar(dados) {
   fs.mkdirSync(path.dirname(REGISTRO), { recursive: true });
@@ -84,29 +92,39 @@ async function cadastroCriado(serial, campos) {
 }
 
 // Confere tudo de novo no servidor; devolve o que será gravado
-async function validar(p) {
+async function validar(etapa, p) {
   const s = situacao();
   if (!s.ativa) throw recusar('A gravação não está liberada para esta ONU');
   if (!igual(p.serial, s.serial)) throw recusar(`A gravação está liberada só para a ONU ${s.serial}`);
-  for (const [campo, nome] of [['idOlt', 'Transmissor'], ['idLogin', 'Login'], ['idProjeto', 'Projeto'], ['idCaixa', 'Caixa'], ['porta', 'Porta'], ['idPerfil', 'Perfil'], ['vlan', 'VLAN']]) {
+  for (const [campo, nome] of [['idLogin', 'Login'], ['idCaixa', 'Caixa'], ['porta', 'Porta'],
+    ...(etapa === 'caixa' ? [] : [['idOlt', 'Transmissor'], ['idProjeto', 'Projeto'], ['idPerfil', 'Perfil'], ['vlan', 'VLAN']])]) {
     if (!/^[1-9]\d*$/.test(String(p[campo] ?? ''))) throw recusar(`${nome} inválido`);
   }
-  if (Number(p.vlan) > 4094) throw recusar('VLAN inválida');
+  if (etapa !== 'caixa' && Number(p.vlan) > 4094) throw recusar('VLAN inválida');
   const [{ login }, perfil, { ocupadas }] = await Promise.all([
     servicos.loginPorId(p.idLogin),
-    servicos.fonte.listar('radpop_radio_cliente_fibra_perfil', { query: p.idPerfil, oper: '=', rp: 1 }).then((r) => r.registros[0]),
+    etapa === 'caixa' ? null : servicos.fonte.listar('radpop_radio_cliente_fibra_perfil', { query: p.idPerfil, oper: '=', rp: 1 }).then((r) => r.registros[0]),
     servicos.portasOcupadas(p.idCaixa),
   ]);
   if (!igual(login.login, s.login)) throw recusar(`A gravação está liberada só para o login ${s.login}`);
   if (!login.contrato) throw recusar('O login não está ligado a um contrato');
-  if (!perfil) throw recusar('Perfil não encontrado no IXC');
-  if (login.atual && serialHex(login.atual.serial) !== serialHex(p.serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
+  if (etapa !== 'caixa' && !perfil) throw recusar('Perfil não encontrado no IXC');
+  if (login.qtdOnus > 1) throw recusar(`Este login tem ${login.qtdOnus} cadastros em Cliente fibra. Resolva no IXC antes.`);
+  if (['desautorizar', 'apagar', 'caixa'].includes(etapa)) {
+    if (!ehAntiga(p, login)) throw recusar('O cadastro antigo deste login mudou. Comece o processo de novo.');
+  } else if (login.atual && ehAntiga(p, login)) throw recusar(`O cadastro antigo ${login.atual.id} ainda existe no IXC. Ele precisa ser apagado antes.`);
+  else if (login.atual && serialHex(login.atual.serial) !== serialHex(p.serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Use o processo de troca ou de mudança.`);
   if (ocupadas.some((x) => Number(x.porta) === Number(p.porta) && x.idLogin !== login.id)) throw recusar(`A porta ${p.porta} foi ocupada por outro cliente`);
+  if (etapa === 'caixa') {
+    const campos = { id_caixa_ftth: String(p.idCaixa), porta_ftth: String(p.porta) };
+    if (/^[1-9]\d*$/.test(String(p.idProjeto ?? ''))) campos.id_projeto = String(p.idProjeto);
+    return { campos, login };
+  }
   const campos = {
     id_transmissor: p.idOlt, id_projeto: p.idProjeto, id_caixa_ftth: p.idCaixa, porta_ftth: p.porta,
     id_contrato: login.contrato.id, id_login: login.id, nome: login.login, id_perfil: p.idPerfil, vlan: p.vlan,
   };
-  return { campos: Object.fromEntries(Object.entries(campos).map(([k, v]) => [k, String(v)])), comando: String(perfil.comando || '') };
+  return { campos: Object.fromEntries(Object.entries(campos).map(([k, v]) => [k, String(v)])), comando: String(perfil.comando || ''), login };
 }
 
 const comparar = (campos, registro) => Object.entries(campos).map(([campo, esperado]) => ({
@@ -130,15 +148,70 @@ async function chamar(metodo, caminho, corpo) {
   }
 }
 
+// ONU nova esperando autorização, com o id do momento (ele pode mudar a cada consulta)
+async function pendenteAgora(p) {
+  const achadas = (await servicos.onusNaoAutorizadas()).onus.filter((o) => igual(o.serial, p.serial) && igual(o.idOlt, p.idOlt));
+  if (achadas.length !== 1) throw recusar('Esta ONU não está mais na lista de pendentes desta OLT');
+  return achadas[0];
+}
+
+const semSenhas = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !/senha|password|token/i.test(k)));
+
 const ETAPAS = {
+  // Tira a ONU antiga da OLT. O cliente fica sem internet a partir daqui
+  async desautorizar(p, { login }) {
+    await pendenteAgora(p); // sem a nova pronta para entrar, não derruba a antiga
+    const [antigo] = await lerPorId(p.idAntigo);
+    if (!antigo || !igual(antigo.id_login, login.id)) throw recusar('O cadastro antigo não foi encontrado para este login');
+    registrar({ evento: 'copia-do-antigo', tentativa: p.tentativa, modo: config.modo, registro: semSenhas(antigo) }); // para refazer à mão, se precisar
+    if (vazio(antigo.onu_numero)) {
+      desautorizadas.add(String(antigo.id));
+      return { ok: true, mensagem: `O cadastro ${antigo.id} já estava sem número de ONU. Nada a desautorizar.` };
+    }
+    const c = await chamar('POST', 'botao_excluir_dispositivo_22434', { id: String(antigo.id) });
+    const [lido] = await lerPorId(antigo.id);
+    const texto = c.resposta || '';
+    const confirmou = /desautorizad|success\s*:\s*[1-9]|exclu[ií]d[ao]? com sucesso/i.test(texto) && !/failure|falha|\berro\b/i.test(texto);
+    const ok = !c.recusada && !c.falhou && (confirmou || (lido && vazio(lido.onu_numero)));
+    if (ok) desautorizadas.add(String(antigo.id));
+    return {
+      ...c, ok, incerta: !ok && !c.recusada,
+      mensagem: ok ? `ONU antiga (${antigo.mac}) desautorizada. O cliente está sem internet até a nova entrar.`
+        : c.recusada ? 'O IXC recusou a desautorização. A antiga continua como estava.'
+          : 'Não deu para confirmar se a antiga foi desautorizada. Confira no IXC.',
+    };
+  },
+
+  async apagar(p, { login }) {
+    const [antigo] = await lerPorId(p.idAntigo);
+    if (!antigo) return { ok: true, mensagem: `O cadastro ${p.idAntigo} já não existe no IXC.` };
+    if (!igual(antigo.id_login, login.id)) throw recusar('O cadastro antigo não é deste login');
+    if (!desautorizadas.has(String(antigo.id)) && !vazio(antigo.onu_numero) && p.confirmado !== true) throw recusar('A ONU antiga ainda não foi desautorizada');
+    const c = await chamar('DELETE', `${FIBRA}/${antigo.id}`, {});
+    const [lido] = await lerPorId(antigo.id);
+    const ok = !lido;
+    if (ok) desautorizadas.delete(String(antigo.id));
+    return { ...c, ok, mensagem: ok ? `Cadastro antigo ${antigo.id} apagado.` : `O cadastro antigo ${antigo.id} continua no IXC.` };
+  },
+
+  // Mudança na mesma primária: a ONU já subiu, só corrige onde ela está ligada
+  async caixa(p, { campos, login }) {
+    const [atual] = await lerPorId(p.idAntigo);
+    if (!atual || !igual(atual.id_login, login.id) || serialHex(atual.mac) !== serialHex(p.serial)) throw recusar('O cadastro mudou. Comece o processo de novo.');
+    const { id, ...resto } = atual;
+    registrar({ evento: 'copia-do-antigo', tentativa: p.tentativa, modo: config.modo, registro: semSenhas(atual) });
+    const c = await chamar('PUT', `${FIBRA}/${id}`, { ...resto, ...campos });
+    const conferencia = comparar(campos, (await lerPorId(id))[0]);
+    const ok = conferencia.every((x) => x.ok) && !c.recusada;
+    return { ...c, ok, idFibra: id, conferencia, mensagem: ok ? 'Caixa e porta trocadas e conferidas no IXC.' : 'O que ficou gravado não bate com o que foi pedido.' };
+  },
+
   async 1(p, { campos }) {
     const existente = cadastroUnico(await cadastrosDoSerial(p.serial), campos);
     if (existente) criados.set(p.serial.toUpperCase(), String(existente.id));
     if (existente) return { ok: true, idFibra: existente.id, mensagem: `O cadastro ${existente.id} já existe para esta ONU. Nada foi criado.` };
-    // O id da ONU pendente pode mudar a cada consulta: busca o atual pelo serial
-    const pendente = (await servicos.onusNaoAutorizadas()).onus.filter((o) => igual(o.serial, p.serial) && igual(o.idOlt, p.idOlt));
-    if (pendente.length !== 1) throw recusar('Esta ONU não está mais na lista de pendentes desta OLT');
-    const c = await chamar('POST', 'fh_onu_nao_autorizadas_22396', { get_id: String(pendente[0].id) });
+    const pendente = await pendenteAgora(p);
+    const c = await chamar('POST', 'fh_onu_nao_autorizadas_22396', { get_id: String(pendente.id) });
     let novo = null;
     for (let i = 0; i < 3 && !novo; i++) { if (i) await esperar(1500); [novo] = await cadastrosDoSerial(p.serial); }
     if (novo) criados.set(p.serial.toUpperCase(), String(novo.id));
@@ -190,7 +263,7 @@ async function sinal(p) {
     servicos.conexaoDaOnu(p.idFibra),
     servicos.sinalAgora(p.idFibra).catch((e) => ({ rx: null, tx: null, status: 'atencao', erro: e.message })),
   ]);
-  registrar({ evento: 'sinal', serial: conexao.serial.toUpperCase(), idFibra: String(p.idFibra), modo: config.modo, online: conexao.online, rx: leitura.rx, tx: leitura.tx, status: leitura.status });
+  registrar({ evento: 'sinal', tentativa: String(p.tentativa || '').slice(0, 40) || undefined, serial: conexao.serial.toUpperCase(), idFibra: String(p.idFibra), modo: config.modo, online: conexao.online, rx: leitura.rx, tx: leitura.tx, status: leitura.status });
   return { ...leitura, online: conexao.online, desde: conexao.desde };
 }
 
@@ -202,21 +275,22 @@ function historico() {
   for (const l of linhas) {
     let r;
     try { r = JSON.parse(l); } catch { continue; } // linha cortada por queda de energia
-    if (r.modo !== config.modo || !r.serial) continue;
-    if (r.evento === 'inicio' && r.etapa.startsWith('1')) {
-      const t = { quando: r.quando, atendente: r.atendente, serial: r.serial, login: r.campos.nome, porta: r.campos.porta_ftth, vlan: r.campos.vlan, idCaixa: r.campos.id_caixa_ftth, ...r.nomes, idFibra: null, resultado: 'incompleta', mensagem: 'Parou na etapa 1' };
+    if (r.modo !== config.modo || (!r.serial && !r.tentativa)) continue;
+    const chave = r.tentativa || r.serial; // registros antigos não têm tentativa
+    if (r.evento === 'inicio' && (r.tentativa ? !ultima.has(chave) : r.etapa.startsWith('1'))) {
+      const t = { quando: r.quando, atendente: r.atendente, processo: r.processo || 'instalacao', serial: r.serial, login: r.login || r.campos.nome, porta: r.campos.porta_ftth, idCaixa: r.campos.id_caixa_ftth, ...r.nomes, idFibra: null, resultado: 'incompleta', mensagem: '' };
       lista.push(t);
-      ultima.set(r.serial, t);
+      ultima.set(chave, t);
     }
-    const t = ultima.get(r.serial);
+    const t = ultima.get(chave);
     if (!t) continue;
     if (r.idFibra) t.idFibra = r.idFibra;
     if (r.evento === 'sinal') Object.assign(t, { online: r.online, rx: r.rx, tx: r.tx, status: r.status });
     if (r.evento === 'fim' || r.evento === 'erro') {
-      const concluiu = r.evento === 'fim' && r.ok && r.etapa.startsWith('3');
+      const concluiu = r.evento === 'fim' && r.ok && /^(3|caixa)/.test(r.etapa);
       if (t.resultado === 'autorizada') continue; // um clique repetido depois não apaga o sucesso
       t.resultado = concluiu ? 'autorizada' : r.evento === 'fim' && r.ok ? 'incompleta' : 'falhou';
-      t.mensagem = r.mensagem;
+      t.mensagem = t.resultado === 'incompleta' ? `Parou depois de: ${r.mensagem}` : r.mensagem;
     }
   }
   return { total: lista.length, itens: lista.reverse().slice(0, 300) };
@@ -227,13 +301,13 @@ async function executar(etapa, p) {
   if (emAndamento.has(serial)) throw recusar('Já há uma etapa em andamento para esta ONU. Aguarde.');
   emAndamento.add(serial);
   try {
-    const dados = await validar(p);
-    const base = { etapa: `${etapa} - ${NOMES[etapa]}`, serial, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo, campos: dados.campos, nomes: nomesDaTela(p.nomes) };
+    const dados = await validar(etapa, p);
+    const base = { etapa: `${etapa} - ${NOMES[etapa]}`, serial, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo, processo: String(p.processo || 'instalacao'), tentativa: String(p.tentativa || '').slice(0, 40) || undefined, login: dados.login.login, idAntigo: p.idAntigo || undefined, confirmadoNaMao: p.confirmado === true || undefined, campos: dados.campos, nomes: nomesDaTela(p.nomes) };
     registrar({ evento: 'inicio', ...base }); // se não conseguir registrar, não grava no IXC
     try {
       const r = await ETAPAS[etapa](p, dados);
       registrar({ evento: 'fim', ...base, ok: r.ok, idFibra: r.idFibra, mensagem: r.mensagem, resposta: r.resposta });
-      if (etapa === 3 && r.ok) liberada = null; // concluiu: a próxima ONU precisa de nova liberação
+      if ((etapa === '3' || etapa === 'caixa') && r.ok) liberada = null; // concluiu: a próxima ONU precisa de nova liberação
       return { etapa, ...r };
     } catch (e) {
       registrar({ evento: 'erro', ...base, mensagem: e.message });

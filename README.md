@@ -80,23 +80,35 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 ## Menu inicial
 
 O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
-segunda via / Pix, OS em aberto e ONUs para autorizar. Textos e ordem ficam em
+segunda via / Pix, OS em aberto e autorizar ONU. Textos e ordem ficam em
 `window.MENU`, no `public/flows.js`. Todas são somente leitura, exceto autorizar ONU, que precisa ser liberada na tela.
 
-O botão **Autorizar** abre um formulário: você informa login, caixa, porta e
-perfil, e o resto vem preenchido.
+### Autorizar ONU
 
-### Gravação (autorizar de verdade)
+São três processos, cada um com seu passo a passo:
 
-No fim do formulário, digite os 4 últimos caracteres do serial para liberar a
+- **Instalação:** ONU, login, caixa/porta/perfil, conferir, autorizar.
+- **Troca de roteador:** copia caixa, porta e perfil da ONU antiga. Na gravação,
+  desautoriza e apaga a antiga e autoriza a nova.
+- **Mudança de endereço:** se for a mesma primária, a ONU sobe sozinha e só a
+  caixa e a porta mudam no IXC. Se for outra, desautoriza e apaga a antiga e
+  autoriza no lugar novo.
+
+Os textos ficam em `window.PROCESSOS_ONU`, no `public/flows.js`. Os `tipo` e a
+ordem dos passos não podem mudar.
+
+No passo Conferir, digite os 4 últimos caracteres do serial para liberar a
 gravação. A liberação vale só para aquela ONU e aquele login, até concluir ou
 fechar o painel. Para impedir a gravação num computador, use
 `GRAVACAO_ONU=desligada` no `.env` (é o que vem no `.env.example`).
 
-São três etapas, cada uma com seu botão: criar o cadastro, salvar os dados e
-autorizar na OLT. O painel relê o cadastro depois de cada uma e para se algo não
-bater. Tudo fica registrado em `dados/autorizacoes.jsonl`. Troca de equipamento
-(login que já tem ONU) ainda não é feita pelo painel.
+O painel relê o IXC depois de cada etapa e para se algo não bater. Nada é
+repetido sozinho. A antiga só é retirada se a nova ainda estiver na lista de
+pendentes. Tudo fica em `dados/autorizacoes.jsonl`, com uma cópia do cadastro
+antigo antes de apagar ou alterar.
+
+O token precisa de permissão para `botao_excluir_dispositivo_22434` e para
+apagar em `radpop_radio_cliente_fibra`.
 
 Depois de autorizar, o painel espera o login conectar (até 3 minutos) e lê o
 sinal na OLT. O botão **Histórico** mostra as autorizações feitas neste

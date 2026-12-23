@@ -193,3 +193,13 @@ textarea { resize: vertical; }
 .etapas .falhou .resultado { color: var(--vermelho); }
 .etapas summary { cursor: pointer; color: var(--suave); font-size: 13px; margin-bottom: 6px; }
 .perigo { background: var(--vermelho); color: #fff; border: 0; border-radius: 8px; padding: 11px 22px; font-weight: 700; font-size: 16px; cursor: pointer; }
+
+/* ---------- processos passo a passo ---------- */
+.instrucao small { color: var(--suave); }
+.instrucao h2 { margin: 2px 0 4px; font-size: 22px; }
+.instrucao p { margin: 0; font-size: 16px; }
+.problema { font-size: 14px; }
+.problema summary { cursor: pointer; color: var(--suave); }
+.problema p { margin: 6px 0 0; }
+.passo-rodape { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.passo-rodape:empty { display: none; }

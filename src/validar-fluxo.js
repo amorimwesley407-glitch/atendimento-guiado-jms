@@ -6,6 +6,12 @@ const vm = require('vm');
 
 const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
 const TELAS_FIXAS = ['s01', 's04', 's06', 's46']; // usadas diretamente pelo app.js
+// O programa depende destes passos: só os textos são livres
+const PASSOS_ONU = {
+  instalacao: ['onu', 'login', 'dados', 'conferir', 'gravar', 'final'],
+  troca: ['login', 'onu', 'dados', 'conferir', 'gravar', 'final'],
+  mudanca: ['login', 'primaria', 'onu', 'dados', 'conferir', 'gravar', 'final'],
+};
 const TAREFAS = ['atendimento', 'consulta', 'boletos', 'onus', 'os'];
 
 function carregar(arquivo) {
@@ -20,8 +26,9 @@ function validarFluxo(arquivo = ARQUIVO) {
   let fluxo;
   let etapas;
   let menu;
+  let processos;
   try {
-    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu } = carregar(arquivo));
+    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos } = carregar(arquivo));
   } catch (e) {
     const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
     return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
@@ -37,6 +44,13 @@ function validarFluxo(arquivo = ARQUIVO) {
       if (!TAREFAS.includes(m.tarefa)) erros.push(`Menu, item "${m.label || i + 1}": tarefa "${m.tarefa}" não existe`);
     });
     if (!menu.some((m) => m.tarefa === 'atendimento')) avisos.push('Menu: não há item para iniciar o atendimento');
+  }
+
+  for (const [id, tipos] of Object.entries(PASSOS_ONU)) {
+    const p = processos?.[id];
+    if (!p?.nome) { erros.push(`Autorizar ONU: falta o processo "${id}" ou o nome dele`); continue; }
+    if ((p.passos || []).map((x) => x.tipo).join() !== tipos.join()) erros.push(`Autorizar ONU, "${p.nome}": os passos precisam ser, nesta ordem: ${tipos.join(', ')}`);
+    for (const x of p.passos || []) if (!x.curto || !x.titulo || !x.instrucao) erros.push(`Autorizar ONU, "${p.nome}", passo "${x.tipo}": falta curto, titulo ou instrucao`);
   }
 
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);

@@ -4,10 +4,11 @@
 
   const FLUXO = window.FLUXO;
   const ETAPAS = window.ETAPAS;
+  const PROCESSOS_ONU = window.PROCESSOS_ONU;
   const MENU = window.MENU || [];
   const VLANS = window.VLANS || [];
   const app = document.getElementById('app');
-  if (!FLUXO || !ETAPAS) {
+  if (!FLUXO || !ETAPAS || !PROCESSOS_ONU) {
     app.innerHTML = '<main class="conteudo"><div class="erro"><b>O arquivo public/flows.js está com erro e não abriu.</b> Veja a linha indicada na janela preta do painel, corrija e recarregue a página.</div></main>';
     return;
   }
@@ -296,10 +297,11 @@
     document.title = n && document.hidden ? `(${n}) ONU nova · ${TITULO}` : TITULO;
   };
 
+  const vendoPendentes = () => Boolean(st.aut?.processo && passoAtual().tipo === 'onu');
   // Atualiza sem redesenhar a tela inteira: o filtro e o cursor ficam como estão
   async function atualizarOnus() {
     const l = st.lista;
-    if (st.tarefa !== 'onus' || st.aut || !l?.dados || l.carregando || l.auto === false) return;
+    if (st.tarefa !== 'onus' || (st.aut && !vendoPendentes()) || !l?.dados || l.carregando || l.auto === false) return;
     const antes = new Set(l.dados.onus.map(chaveOnu));
     let dados = null;
     try { dados = await api('/api/onus'); } catch (e) { l.falhou = e.message; }
@@ -310,7 +312,7 @@
       Object.assign(l, { dados, atualizadoEm: new Date(), falhou: null });
     }
     avisarNoTitulo();
-    if (!st.aut) desenharOnus();
+    if (!st.aut || vendoPendentes()) desenharOnus();
   }
   setInterval(atualizarOnus, 60000);
   document.addEventListener('visibilitychange', avisarNoTitulo);
@@ -681,18 +683,97 @@
     </div>`;
   }
 
-  // ---------- formulário de autorização (só leitura: ainda não grava) ----------
-  async function abrirAutorizacao(id) {
-    const onu = st.lista.dados.onus.find((o) => String(o.id) === id);
-    const aut = { onu, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, editar: false, projetoManual: '', textoLogin: '', login: null, logins: null, conferir: false, passos: [], final: null, gravando: 0, confirma: '', erroLiberar: '' };
-    st.aut = aut;
+  // ---------- autorizar ONU: um processo por vez, passo a passo ----------
+  // Textos e passos de cada processo ficam em window.PROCESSOS_ONU, no flows.js
+  function abrirProcesso(processo, onu = null) {
+    st.aut = {
+      processo, passo: 0, tentativa: crypto.randomUUID(), onu: null, mesma: null, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, editar: false, projetoManual: '', copiado: '',
+      textoLogin: '', login: null, logins: null, passos: [], final: null, gravando: '', confirma: '', erroLiberar: '',
+    };
+    if (onu) {
+      escolherOnu(onu);
+      if (processo && passoAtual().tipo === 'onu') st.aut.passo = 1;
+    }
     render();
     window.scrollTo(0, 0);
-    try {
-      aut.opcoes = await api(`/api/onus/opcoes?${new URLSearchParams({ olt: onu.idOlt, pon: onu.pon })}`);
-      if (!aut.vlan) aut.vlan = aut.opcoes.vlans[0]?.valor || vlanDaOlt(onu.olt);
-    } catch (e) { aut.erro = e.message; }
-    if (st.aut === aut) render();
+  }
+
+  // Descobriu no meio que é outro processo: aproveita a ONU e o login já escolhidos
+  function trocarProcesso(processo) {
+    const { onu, login } = st.aut;
+    abrirProcesso(processo, onu);
+    if (login) {
+      Object.assign(st.aut, { login, textoLogin: login.login });
+      st.aut.passo = passosDoProcesso().findIndex((x) => x.tipo === 'login');
+      copiarDaAntiga();
+    }
+    render();
+  }
+
+  const passosDoProcesso = () => PROCESSOS_ONU[st.aut.processo].passos.filter((x) => !(x.tipo === 'onu' && st.aut.mesma));
+  const passoAtual = () => passosDoProcesso()[st.aut.passo];
+  const comAntiga = () => st.aut.processo !== 'instalacao';
+  // A ONU que vai ficar no cliente: a nova ou, na mudança pela mesma primária, a que ele já tem
+  function onuDoProcesso() {
+    const a = st.aut; const t = a.login?.atual;
+    return a.mesma && t ? { serial: t.serial, idOlt: t.idOlt, olt: t.olt || `OLT #${t.idOlt}`, pon: t.pon, modelo: t.modelo } : a.onu;
+  }
+
+  function mudarPasso(n) {
+    st.aut.passo += n;
+    if (passoAtual().tipo === 'onu') atualizarOnus();
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function escolherOnu(onu) {
+    Object.assign(st.aut, { onu, mesma: st.aut.processo === 'mudanca' ? false : null });
+    limparDados();
+    carregarOpcoes(onu);
+  }
+
+  function responderPrimaria(mesma) {
+    const { aut } = st;
+    if (aut.mesma === mesma) return;
+    limparDados();
+    Object.assign(aut, { mesma, onu: mesma ? null : aut.onu });
+    const onu = onuDoProcesso();
+    if (onu) carregarOpcoes(onu); else render();
+  }
+
+  const limparDados = () => Object.assign(st.aut, { opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, projetoManual: '', copiado: '' });
+
+  async function carregarOpcoes(onu) {
+    const { aut } = st;
+    const pedido = {};
+    Object.assign(aut, { opcoes: null, erro: null, pedidoOpcoes: pedido });
+    render();
+    let r = null; let erro = null;
+    try { r = await api(`/api/onus/opcoes?${new URLSearchParams({ olt: onu.idOlt || '', pon: onu.pon })}`); } catch (e) { erro = e.message; }
+    if (st.aut !== aut || aut.pedidoOpcoes !== pedido) return;
+    Object.assign(aut, { opcoes: r, erro });
+    if (r) {
+      aut.vlan = r.vlans[0]?.valor || vlanDaOlt(onu.olt);
+      copiarDaAntiga();
+    }
+    render();
+  }
+
+  // Troca: caixa, porta e perfil vêm da ONU antiga. Mudança: só o perfil, se for a mesma OLT
+  async function copiarDaAntiga() {
+    const { aut } = st;
+    const t = aut.login?.atual;
+    if (!aut.opcoes || !t || !comAntiga() || aut.mesma) return;
+    const chave = `${t.id}|${aut.onu.serial}`;
+    if (aut.copiado === chave) return;
+    if (aut.copiado) Object.assign(aut, { perfil: '', textoCaixa: '', caixa: null, porta: '', ocupadas: null }); // era de outro login
+    aut.copiado = chave;
+    if ((aut.processo === 'troca' || t.idOlt === String(aut.onu.idOlt)) && aut.opcoes.perfis.some((x) => x.id === t.idPerfil)) aut.perfil = t.idPerfil;
+    if (aut.processo !== 'troca' || !t.idCaixa) return;
+    aut.porta = t.porta || '';
+    let caixa = aut.opcoes.caixas.find((c) => c.id === t.idCaixa);
+    if (!caixa) { try { caixa = (await api(`/api/caixas?busca=${t.idCaixa}`)).caixas.find((c) => c.id === t.idCaixa); } catch { /* fica para escolher à mão */ } }
+    if (caixa && st.aut === aut && aut.copiado === chave && !aut.caixa) escolherCaixa(caixa);
   }
 
   const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -778,7 +859,7 @@
   async function digitarCaixa(texto) {
     clearTimeout(esperaCaixa);
     const { aut } = st;
-    Object.assign(aut, { textoCaixa: texto, caixa: null, achadas: null, ocupadas: null, conferir: false });
+    Object.assign(aut, { textoCaixa: texto, caixa: null, achadas: null, ocupadas: null });
     if (!texto) return render();
     let achadas = filtrarCaixas(aut.opcoes.caixas, texto);
     if (!achadas.length) {
@@ -794,7 +875,7 @@
 
   async function escolherCaixa(caixa) {
     const { aut } = st;
-    Object.assign(aut, { caixa, textoCaixa: caixa.nome, achadas: null, ocupadas: null, conferir: false });
+    Object.assign(aut, { caixa, textoCaixa: caixa.nome, achadas: null, ocupadas: null });
     render();
     let ocupadas;
     try { ({ ocupadas } = await api(`/api/caixas/${caixa.id}/portas`)); } catch (e) { ocupadas = { erro: e.message }; }
@@ -810,7 +891,8 @@
   function projetoAtual() {
     const a = st.aut;
     if (a.projetoManual) return { id: a.projetoManual, origem: 'escolhido à mão' };
-    const doLogin = a.login?.atual?.idProjeto;
+    // Na mudança para outra primária, o projeto antigo não vale
+    const doLogin = !(a.processo === 'mudanca' && !a.mesma) && a.login?.atual?.idProjeto;
     if (doLogin) return { id: doLogin, origem: 'preenchido pelo cadastro atual deste login' };
     if (a.caixa?.idProjeto) return { id: a.caixa.idProjeto, origem: 'preenchido pela caixa' };
     if (a.opcoes.projetoDaPon) return { id: a.opcoes.projetoDaPon, origem: 'preenchido pelo mais usado nesta PON' };
@@ -821,12 +903,16 @@
   async function buscarLogin(texto, id) {
     clearTimeout(esperaLogin);
     const { aut } = st;
-    Object.assign(aut, { textoLogin: texto, login: null, logins: 'buscando', projetoManual: '', conferir: false });
+    Object.assign(aut, { textoLogin: texto, login: null, logins: 'buscando', projetoManual: '' });
     render();
     let r;
     try { r = await api(id ? `/api/logins/${id}` : `/api/logins?busca=${encodeURIComponent(texto)}`); } catch (e) { r = { erro: e.message }; }
     if (st.aut !== aut || aut.textoLogin !== texto) return;
-    if (r.login) Object.assign(aut, { login: r.login, textoLogin: r.login.login, logins: null });
+    if (r.login) {
+      Object.assign(aut, { login: r.login, textoLogin: r.login.login, logins: null });
+      if (aut.mesma) { aut.mesma = null; limparDados(); } // a resposta era sobre o cliente anterior
+      copiarDaAntiga();
+    }
     else aut.logins = r;
     render();
   }
@@ -863,113 +949,97 @@
     app.querySelector('[data-acao="aut-texto"][data-id="caixa"]').focus();
   }
 
-  function faltaNaAutorizacao() {
+  function faltaNosDados() {
     const a = st.aut;
-    return [[!a.login, 'login PPPoE'], [!/^\d{1,4}$/.test(a.vlan) || +a.vlan < 1 || +a.vlan > 4094, 'VLAN (1 a 4094)'],
-      [!a.perfil, 'perfil'], [!projetoAtual().id, 'projeto'], [!a.caixa, 'caixa'], [!/^[1-9]\d{0,2}$/.test(a.porta), 'porta da caixa'], [a.porta && portaDeOutro(a.porta), 'porta livre (a digitada está ocupada)'],
-      [a.caixa && !a.ocupadas, 'aguardar as portas']].filter(([f]) => f).map(([, n]) => n);
+    const daCaixa = [[!a.caixa, 'caixa'], [!/^[1-9]\d{0,2}$/.test(a.porta), 'porta da caixa'], [a.porta && portaDeOutro(a.porta), 'porta livre (a digitada está ocupada)'],
+      [a.caixa && !a.ocupadas, 'aguardar as portas'], [a.ocupadas?.erro, 'ver as portas da caixa (a consulta falhou)']];
+    const t = a.login?.atual;
+    const outros = a.mesma ? [[a.caixa && a.caixa.id === t.idCaixa && Number(a.porta) === Number(t.porta), 'caixa ou porta diferente da atual']]
+      : [[!a.perfil, 'perfil'], [!projetoAtual().id, 'projeto'], [!/^\d{1,4}$/.test(a.vlan) || +a.vlan < 1 || +a.vlan > 4094, 'VLAN (1 a 4094)']];
+    return [...daCaixa, ...outros].filter(([f]) => f).map(([, n]) => n);
   }
+
+  // O que falta para sair do passo atual ('' = pode seguir)
+  function faltaNoPasso() {
+    const a = st.aut; const l = a.login;
+    switch (passoAtual().tipo) {
+      case 'onu': return a.onu ? '' : 'escolher a ONU';
+      case 'login':
+        if (!l) return 'buscar o login';
+        if (!l.contrato) return 'login ligado a um contrato';
+        return problemaDoLogin() ? 'resolver o aviso acima' : '';
+      case 'primaria': return a.mesma === null ? 'responder' : '';
+      case 'dados': return !a.opcoes ? 'consultar o IXC' : faltaNosDados().join(', ');
+      default: return '';
+    }
+  }
+
+  const mesmoSerial = (x, y) => compacto(x || '') === compacto(y || '');
+  // O login combina com o processo escolhido? Devolve o aviso em HTML
+  function problemaDoLogin() {
+    const a = st.aut; const l = a.login; const t = l?.atual;
+    if (!l) return '';
+    const ir = (p) => `<button class="mini" data-acao="trocar-processo" data-p="${p}">Ir para ${esc(PROCESSOS_ONU[p].nome)}</button>`;
+    if (l.qtdOnus > 1) return `Este login tem ${l.qtdOnus} cadastros de ONU no IXC. Resolva por lá antes de seguir.`;
+    if (!comAntiga() && t && !mesmoSerial(t.serial, a.onu?.serial)) return `Este login já tem a ONU <b>${esc(t.serial)}</b>, então não é instalação. Qual é o caso? ${ir('troca')} ${ir('mudanca')}`;
+    if (comAntiga() && !t) return `Este login não tem ONU cadastrada, então não há o que substituir. ${ir('instalacao')}`;
+    return '';
+  }
+
+  const nomeDaCaixa = (id) => (id ? st.aut.opcoes?.caixas.find((c) => c.id === id)?.nome || `código ${id}` : '—');
+  const nomeDoPerfil = (id) => (id ? st.aut.opcoes?.perfis.find((x) => x.id === id)?.nome || `#${id}` : '—');
 
   function linhasAutorizacao() {
-    const a = st.aut; const { onu, login: l } = a;
-    return [
-      ['Transmissor', onu.olt], ['Projeto FTTH', nomeProjeto(projetoAtual().id)],
-      ['Caixa FTTH', `${a.caixa.id} · ${a.caixa.nome}`], ['Porta FTTH', a.porta],
-      ['Contrato', l.contrato ? `${l.contrato.id} · ${l.contrato.plano}` : '—'], ['Login', `${l.id} · ${l.login}`], ['Cliente', l.cliente || '—'],
-      ['Nome', l.login], ['MAC/Serial', onu.serial], ['Perfil', `${a.perfil} · ${a.opcoes.perfis.find((x) => x.id === a.perfil).nome}`],
-      ['Pon ID', onu.pon], ['VLAN Uplink', nomeVlan(a.vlan)],
-    ];
+    const a = st.aut; const { login: l } = a; const onu = onuDoProcesso(); const t = l.atual;
+    const caixaNova = `${a.caixa.id} · ${a.caixa.nome}`;
+    const cliente = [['Processo', PROCESSOS_ONU[a.processo].nome], ['Cliente', l.cliente || '—'], ['Login', `${l.id} · ${l.login}`], ['Contrato', `${l.contrato.id} · ${l.contrato.plano}`]];
+    if (a.mesma) return [...cliente, ['ONU (continua a mesma)', onu.serial], ['Caixa e porta de hoje', `${nomeDaCaixa(t.idCaixa)} / ${t.porta || '—'}`], ['Caixa FTTH nova', caixaNova], ['Porta FTTH nova', a.porta]];
+    return [...cliente,
+      ...(comAntiga() ? [['ONU antiga (será apagada)', `${t.serial} · ${nomeDaCaixa(t.idCaixa)} / ${t.porta || '—'}`]] : []),
+      ['MAC/Serial', onu.serial], ['Transmissor', onu.olt], ['Pon ID', onu.pon], ['Projeto FTTH', nomeProjeto(projetoAtual().id)],
+      ['Caixa FTTH', caixaNova], ['Porta FTTH', a.porta], ['Perfil', `${a.perfil} · ${nomeDoPerfil(a.perfil)}`], ['VLAN Uplink', nomeVlan(a.vlan)]];
   }
 
+  // ---------- telas de cada passo ----------
   function corpoAutorizar() {
-    const a = st.aut; const o = a.opcoes; const { onu } = a;
-    const op = (v, texto, atual) => `<option value="${esc(v)}" ${String(v) === String(atual) ? 'selected' : ''}>${esc(texto)}</option>`;
-    // Velocidade do plano ("JMS 600 MEGA" → 600), para trazer primeiro os perfis dela
-    const mega = (t) => /(\d+)\s*mega/i.exec(t || '')?.[1];
-    const velocidade = mega(a.login?.contrato?.plano);
-    const listaPerfis = () => {
-      const doPlano = velocidade ? o.perfis.filter((x) => mega(x.nome) === velocidade) : [];
-      const resto = o.perfis.filter((x) => !doPlano.includes(x));
-      const grupo = (titulo, l) => (l.length ? `<optgroup label="${esc(titulo)}">${l.map((x) => op(x.id, `${x.nome}${x.naPon ? ` (${x.naPon} nesta PON)` : ''}`, a.perfil)).join('')}</optgroup>` : '');
-      return op('', 'Selecione…', a.perfil) + grupo(`Plano de ${velocidade} mega`, doPlano)
-        + grupo('Já usados nesta PON', resto.filter((x) => x.naPon)) + grupo('Outros', resto.filter((x) => !x.naPon));
-    };
-    const topo = `<div class="onu-topo"><span><b>ONU ${esc(onu.serial)}</b> · ${esc([onu.modelo, `PON ${onu.pon}`].filter(Boolean).join(' · '))}</span>
-      <button class="mini" data-acao="fechar-autorizar">← Lista de ONUs</button></div>`;
-
-    let rede;
-    if (a.erro) rede = `<div class="erro"><b>Erro na consulta:</b> ${esc(a.erro)}</div>`;
-    else if (!o) rede = carregandoHtml('Buscando VLAN, perfis e caixas no IXC…');
-    else {
-      const v = o.vlans[0];
-      const daOlt = vlanDaOlt(onu.olt);
-      const baseVlan = v ? `Sugerida: VLAN ${nomeVlan(v.valor)}, usada por ${v.qtd} de ${o.vizinhas} ONUs desta PON.${o.vlans.length > 1 ? ` Também em uso: ${o.vlans.slice(1, 5).map((x) => `${nomeVlan(x.valor)} (${x.qtd})`).join(', ')}.` : ''}`
-        : daOlt ? `Sugerida: VLAN ${nomeVlan(daOlt)}, pelo número da OLT. Esta PON ainda não tem ONU com VLAN gravada no IXC.`
-          : 'Sem sugestão: esta PON não tem ONU com VLAN gravada e esta OLT não está na lista de VLANs. Preencha à mão.';
-      const vlanErrada = daOlt && a.vlan && a.vlan !== daOlt
-        ? `Esta OLT usa a VLAN ${nomeVlan(daOlt)}. A preenchida é ${nomeVlan(a.vlan)}. Confira.` : '';
-      const cx = a.caixa;
-      let porta = '';
-      if (a.verPortas && !cx) porta = a.achadas ? '' : '<p class="dica">Digite a caixa acima para listar as portas.</p>';
-      else if (cx && !a.verPortas && a.ocupadas?.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
-      if (cx && a.verPortas) {
-        porta = `<dialog class="popup" aria-label="Portas da caixa"><div class="popup-topo"><h3>Portas da caixa</h3>
-          <button class="mini" type="button" data-acao="aut-fechar-portas">Fechar ✕</button></div>
-          ${!a.ocupadas ? '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>'
-    : a.ocupadas.erro ? `<div class="erro">${esc(a.ocupadas.erro)}</div>` : tabelaPortas()}</dialog>`;
-      }
-      let achadas = '';
-      if (a.achadas === 'buscando') achadas = '<p class="carregando"><span class="spin"></span> Procurando a caixa…</p>';
-      else if (a.achadas?.erro) achadas = `<div class="erro">${esc(a.achadas.erro)}</div>`;
-      else if (a.achadas && !a.achadas.length) achadas = '<div class="aviso">Nenhuma caixa com esse código ou nome.</div>';
-      else if (a.achadas) {
-        achadas = `<p class="dica">${a.achadas.length} caixas encontradas. Qual delas?</p><div class="opcoes">${a.achadas.slice(0, 10).map((c) => `
-          <button class="opcao" data-acao="aut-caixa" data-id="${esc(c.id)}"><span class="radio"></span><span><b>${esc(c.nome)}</b><small>código ${esc(c.id)}</small></span></button>`).join('')}</div>
-          ${a.achadas.length > 10 ? '<p class="dica">Mostrando 10. Digite mais do nome para filtrar.</p>' : ''}`;
-      }
-      const pj = projetoAtual();
-      const listaPj = pj.id && !o.projetos.some((x) => x.id === pj.id) ? [...o.projetos, { id: pj.id, nome: nomeProjeto(pj.id) }] : o.projetos;
-      const alertas = [
-        cx?.idOlt && cx.idOlt !== String(onu.idOlt) && 'No IXC, esta caixa está em outro transmissor. Confira se é a caixa certa.',
-        cx?.idProjeto && pj.id && cx.idProjeto !== pj.id && `No IXC, esta caixa é do projeto ${nomeProjeto(cx.idProjeto)}, diferente do preenchido.`,
-      ].filter(Boolean);
-      const editar = a.editar || !pj.id || !a.vlan;
-      const l0 = a.login;
-      rede = `${o.avisos.length ? `<div class="aviso">${o.avisos.map(esc).join('<br>')}</div>` : ''}
-        <div class="painel"><h3>Preencha</h3>
-        <div class="campo com-sugestoes"><span>Caixa FTTH</span><form class="busca" data-acao="buscar-caixa">
-          <input type="text" data-acao="aut-texto" data-id="caixa" value="${esc(a.textoCaixa)}" placeholder="Comece a digitar, ex.: CB01-SP01" aria-label="Caixa FTTH" autocomplete="off">
-          <button class="secundario" type="submit">Buscar</button></form>
-          <div class="sugestoes" data-tipo="caixa" role="listbox" aria-label="Caixas encontradas" hidden></div></div>
-        ${cx ? `<p class="dica sob caixa-achada">Caixa encontrada: código ${esc(cx.id)}.</p>` : achadas}
-        ${alertas.length ? `<div class="aviso sob">${alertas.map(esc).join('<br>')}</div>` : ''}
-        <div class="campo"><span>Porta FTTH</span><div class="busca">
-          <input type="text" inputmode="numeric" maxlength="3" data-acao="aut-campo" data-id="porta" value="${esc(a.porta)}" placeholder="Número da porta" aria-label="Porta FTTH">
-          <button class="secundario" type="button" data-acao="aut-listar">Listar portas</button></div></div>
-        ${a.porta && portaDeOutro(a.porta) ? `<div class="erro">A porta ${esc(a.porta)} já está ocupada. Escolha outra.</div>` : ''}
-        ${porta}
-        <label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${listaPerfis()}</select></label></div>
-
-        <div class="painel"><h3>Preenchido automaticamente ${editar && !a.editar ? '' : `<button class="mini" data-acao="aut-editar">${a.editar ? 'Concluir' : 'Alterar projeto ou VLAN'}</button>`}</h3>
-        ${linhas([
-    ['Transmissor', esc(onu.olt)],
-    ...(editar ? [] : [['Projeto FTTH', esc(nomeProjeto(pj.id))]]),
-    ['Contrato', l0 ? (l0.contrato ? esc(`${l0.contrato.id} · ${l0.contrato.plano}`) : '—') : '<span class="espera">ao buscar o login</span>'],
-    ['Nome', l0 ? esc(l0.login) : '<span class="espera">ao buscar o login</span>'],
-    ['MAC/Serial', esc(onu.serial)],
-    ['Pon ID', esc(onu.pon)],
-    ...(editar ? [] : [['VLAN Uplink', esc(nomeVlan(a.vlan))]]),
-  ])}
-        ${editar ? `<label class="campo"><span>Projeto FTTH</span><select data-acao="aut-campo" data-id="projetoManual">${op('', 'Selecione…', pj.id)}${listaPj.map((x) => op(x.id, x.nome, pj.id)).join('')}</select></label>
-        <p class="dica sob">Projeto ${esc(pj.origem)}.</p>
-        <label class="campo"><span>VLAN Uplink</span><input type="text" inputmode="numeric" maxlength="4" data-acao="aut-campo" data-id="vlan" value="${esc(a.vlan)}" list="lista-vlans"></label>
-        <datalist id="lista-vlans">${VLANS.map((r) => `<option value="${esc(r.vlan)}">${esc(r.regiao)}</option>`).join('')}</datalist>
-        <p class="dica sob">${esc(baseVlan)}</p>` : ''}
-        ${vlanErrada ? `<div class="aviso sob">${esc(vlanErrada)}</div>` : ''}</div>`;
+    const a = st.aut;
+    if (!a.processo) {
+      return `<div class="pilha"><div class="onu-topo"><span><b>ONU ${esc(a.onu.serial)}</b> · ${esc([a.onu.modelo, a.onu.olt, `PON ${a.onu.pon}`].filter(Boolean).join(' · '))}</span>
+        <button class="mini" data-acao="fechar-autorizar">← Voltar</button></div>${escolhaDoProcesso()}</div>`;
     }
+    const lista = passosDoProcesso(); const p = passoAtual(); const i = a.passo;
+    const corpoP = { onu: passoOnu, login: passoLogin, primaria: passoPrimaria, dados: passoDados, conferir: passoConferir, gravar: painelGravacao, final: passoFinal }[p.tipo]();
+    const falta = faltaNoPasso();
+    const travado = a.passos.length || a.gravando;
+    const seguir = ['onu', 'login', 'primaria', 'dados'].includes(p.tipo) || (p.tipo === 'conferir' && liberadaAqui());
+    return `<div class="pilha processo">
+      <div class="onu-topo"><b>${esc(PROCESSOS_ONU[a.processo].nome)}</b><button class="mini" data-acao="fechar-autorizar" ${a.gravando ? 'disabled' : ''}>Sair do processo</button></div>
+      <nav class="stepper" aria-label="Passos do processo">${lista.map((x, n) => `<span class="${n < i ? 'feito' : n === i ? 'atual' : ''}" ${n === i ? 'aria-current="step"' : ''}>${n < i ? '✓' : n === i ? '●' : '○'} ${esc(x.curto)}</span>`).join('')}</nav>
+      <div class="instrucao"><small>Passo ${i + 1} de ${lista.length}</small><h2>${esc(p.titulo)}</h2><p>${esc(a.mesma && p.instrucaoMesma ? p.instrucaoMesma : p.instrucao)}</p></div>
+      ${corpoP}
+      ${p.problema ? `<details class="problema"><summary>Deu problema neste passo?</summary><p>${esc(p.problema)}</p></details>` : ''}
+      <div class="passo-rodape">${i && !travado ? '<button class="secundario" data-acao="passo-voltar">Voltar</button>' : ''}
+        ${seguir ? `<button class="primario" data-acao="passo-seguir" ${falta ? 'disabled' : ''}>Continuar</button>${falta ? `<span class="dica">Falta: ${esc(falta)}</span>` : ''}` : ''}</div></div>`;
+  }
 
-    const l = a.login; const atual = l?.atual;
-    const cxAtual = atual?.idCaixa && (o?.caixas.find((c) => c.id === atual.idCaixa)?.nome || `código ${atual.idCaixa}`);
+  function escolhaDoProcesso() {
+    return `<div class="painel"><h3>Qual é o processo?</h3><div class="opcoes">${Object.entries(PROCESSOS_ONU).map(([id, x]) => `
+      <button class="opcao" data-acao="processo" data-p="${id}"><span><b>${esc(x.nome)}</b><small>${esc(x.desc)}</small></span></button>`).join('')}</div></div>`;
+  }
+
+  const linhasDaAntiga = (t) => linhas([['Serial', esc(t.serial)], ['Transmissor', esc(t.olt || '—')], ['Pon ID', esc(t.pon || '—')], ['Caixa / porta', `${esc(nomeDaCaixa(t.idCaixa))} / ${esc(t.porta || '—')}`]]);
+
+  function passoOnu() {
+    const a = st.aut; const t = a.login?.atual;
+    // Troca é no mesmo endereço: a ONU nova tem de aparecer na mesma PON da antiga
+    const outraPon = a.processo === 'troca' && a.onu && t?.pon && (t.idOlt !== String(a.onu.idOlt) || t.pon !== a.onu.pon);
+    return `${a.onu ? `<div class="painel"><h3>ONU escolhida</h3>${linhas([['MAC/Serial', `<b>${esc(a.onu.serial)}</b>`], ['Transmissor', esc(a.onu.olt)], ['Pon ID', esc(a.onu.pon)]])}
+      ${outraPon ? `<div class="aviso sob">A ONU antiga está em ${esc(t.olt || 'outra OLT')}, PON ${esc(t.pon)}. Esta aparece em outro lugar. Confira o serial: ou não é a ONU deste cliente, ou ele mudou de endereço. <button class="mini" data-acao="trocar-processo" data-p="mudanca">Ir para ${esc(PROCESSOS_ONU.mudanca.nome)}</button></div>` : ''}</div>` : ''}
+      ${painelPendentes()}`;
+  }
+
+  function passoLogin() {
+    const a = st.aut; const l = a.login; const t = l?.atual;
     let achados = '';
     if (a.logins === 'buscando') achados = '<p class="carregando"><span class="spin"></span> Procurando o login…</p>';
     else if (a.logins?.erro) achados = `<div class="erro">${esc(a.logins.erro)}</div>`;
@@ -979,103 +1049,231 @@
         <button class="opcao" data-acao="aut-login" data-id="${esc(x.id)}"><span class="radio"></span><span><b>${esc(x.login)}</b></span></button>`).join('')}</div>
         ${a.logins.total > a.logins.opcoes.length ? `<p class="dica">Mostrando ${a.logins.opcoes.length} de ${a.logins.total}. Digite mais do login para filtrar.</p>` : ''}`;
     }
-    const login = `<div class="painel"><h3>Login do cliente (PPPoE)</h3>
+    const problema = problemaDoLogin();
+    return `<div class="painel"><h3>Login do cliente (PPPoE)</h3>
       <div class="campo com-sugestoes"><form class="busca" data-acao="buscar-login">
         <input type="text" data-acao="aut-texto" data-id="login" value="${esc(a.textoLogin)}" placeholder="Comece a digitar o login (3 letras ou mais)" aria-label="Login PPPoE" autocomplete="off">
         <button class="primario" type="submit">Buscar</button></form>
         <div class="sugestoes" data-tipo="login" role="listbox" aria-label="Logins encontrados" hidden></div></div>
       ${achados}
       <div class="login-achado">${l ? linhas([['Login', `${esc(l.login)} · ${l.online ? 'online' : 'offline'}`], ['Cliente', esc(l.cliente || '—')],
-    ['Situação do contrato', esc(l.contrato?.statusTexto || '—')], ['Endereço', esc(l.endereco || '—')]]) : ''}
+    ['Contrato', l.contrato ? esc(`${l.contrato.id} · ${l.contrato.plano} · ${l.contrato.statusTexto || ''}`) : '—'], ['Endereço', esc(l.endereco || '—')]]) : ''}
       ${l && !l.contrato ? '<div class="aviso sob">Este login não está ligado a um contrato no IXC.</div>' : ''}
-      ${atual ? `<div class="aviso sob">Este login já tem uma ONU: <b>${esc(atual.serial)}</b>${cxAtual ? `, na caixa ${esc(cxAtual)}${atual.porta ? `, porta ${esc(atual.porta)}` : ''}` : ''}. Só siga se for troca de equipamento.${atual.idOlt && atual.idOlt !== String(onu.idOlt) ? ' <b>O cadastro atual está em outro transmissor.</b>' : ''}</div>` : ''}</div></div>`;
-
-    const falta = o ? faltaNaAutorizacao() : ['configuração'];
-    if (a.conferir && !falta.length) {
-      const resumo = `<div class="painel"><h3>Confira antes de autorizar <button class="mini" data-acao="copiar-autorizacao">Copiar dados</button></h3>
-        ${linhas(linhasAutorizacao().map(([k, v]) => [k, esc(v)]))}</div>`;
-      // Depois da primeira etapa, os campos ficam travados: só resta seguir ou sair
-      return a.passos.length || a.gravando ? `<div class="pilha">${topo}${resumo}${painelGravacao()}${a.final ? `<div class="painel" id="final-onu" role="status">${painelFinal()}</div>` : ''}</div>`
-        : `<div class="pilha">${topo}${login}${rede}${resumo}${painelGravacao()}</div>`;
-    }
-    return `<div class="pilha">${topo}${login}${rede}<div><button class="primario" data-acao="conferir-autorizacao" ${falta.length ? 'disabled' : ''}>Conferir</button>${falta.length ? ` <span class="dica">Falta: ${esc(falta.join(', '))}</span>` : ''}</div></div>`;
+      ${problema ? `<div class="aviso sob">${problema}</div>` : ''}</div></div>
+      ${t && comAntiga() ? `<div class="painel login-achado"><h3>ONU que ele tem hoje</h3>${linhasDaAntiga(t)}</div>` : ''}`;
   }
 
-  // ---------- gravação em três etapas ----------
-  const ETAPAS_ONU = [
-    ['Criar o cadastro', 'Cria o registro em Cliente fibra no IXC e já segue para a etapa 2.'],
-    ['Salvar os dados', 'Grava login, caixa, porta, perfil e VLAN, e relê para conferir.'],
-    ['Autorizar na OLT', 'Envia a configuração para a OLT. É aqui que a rede muda.'],
-  ];
+  function passoPrimaria() {
+    const a = st.aut; const t = a.login.atual;
+    const pendente = st.lista.dados?.onus.find((o) => mesmoSerial(o.serial, t.serial));
+    const pista = pendente ? `A ONU deste cliente está na lista de pendentes, em ${pendente.olt}, PON ${pendente.pon}. Isso indica outra primária.`
+      : a.login.online ? 'O login está online agora. Se a ONU já está ligada no endereço novo, é a mesma primária.'
+        : 'O login está offline agora. Se a ONU já está ligada no endereço novo e não subiu, é outra primária.';
+    const op = (v, nome, desc) => `<button class="opcao ${a.mesma === v ? 'sel' : ''}" data-acao="primaria" data-v="${v}"><span class="radio"></span><span><b>${nome}</b><small>${desc}</small></span></button>`;
+    return `<div class="painel"><h3>A ONU subiu sozinha no endereço novo?</h3><div class="aviso">${esc(pista)}</div>
+      <div class="opcoes">${op(true, 'Sim, é a mesma primária', 'Só troca a caixa e a porta no IXC. A OLT não é alterada e o cliente não cai.')}
+      ${op(false, 'Não, é outra primária', 'Desautoriza e apaga a antiga e autoriza no lugar novo.')}</div></div>
+      <div class="painel"><h3>Onde ela está hoje no IXC</h3>${linhasDaAntiga(t)}</div>`;
+  }
+
+  function passoDados() {
+    const a = st.aut; const o = a.opcoes; const onu = onuDoProcesso();
+    if (a.erro) return `<div class="erro"><b>Erro na consulta:</b> ${esc(a.erro)} <button class="mini" data-acao="recarregar-opcoes">Tentar de novo</button></div>`;
+    if (!o) return carregandoHtml('Buscando VLAN, perfis e caixas no IXC…');
+    const op = (v, texto, atual) => `<option value="${esc(v)}" ${String(v) === String(atual) ? 'selected' : ''}>${esc(texto)}</option>`;
+    // Velocidade do plano ("JMS 600 MEGA" → 600), para trazer primeiro os perfis dela
+    const mega = (t) => /(\d+)\s*mega/i.exec(t || '')?.[1];
+    const velocidade = mega(a.login.contrato.plano);
+    const listaPerfis = () => {
+      const doPlano = velocidade ? o.perfis.filter((x) => mega(x.nome) === velocidade) : [];
+      const resto = o.perfis.filter((x) => !doPlano.includes(x));
+      const grupo = (titulo, l) => (l.length ? `<optgroup label="${esc(titulo)}">${l.map((x) => op(x.id, `${x.nome}${x.naPon ? ` (${x.naPon} nesta PON)` : ''}`, a.perfil)).join('')}</optgroup>` : '');
+      return op('', 'Selecione…', a.perfil) + grupo(`Plano de ${velocidade} mega`, doPlano)
+        + grupo('Já usados nesta PON', resto.filter((x) => x.naPon)) + grupo('Outros', resto.filter((x) => !x.naPon));
+    };
+    const v = o.vlans[0];
+    const daOlt = vlanDaOlt(onu.olt);
+    const baseVlan = v ? `Sugerida: VLAN ${nomeVlan(v.valor)}, usada por ${v.qtd} de ${o.vizinhas} ONUs desta PON.${o.vlans.length > 1 ? ` Também em uso: ${o.vlans.slice(1, 5).map((x) => `${nomeVlan(x.valor)} (${x.qtd})`).join(', ')}.` : ''}`
+      : daOlt ? `Sugerida: VLAN ${nomeVlan(daOlt)}, pelo número da OLT. Esta PON ainda não tem ONU com VLAN gravada no IXC.`
+        : 'Sem sugestão: esta PON não tem ONU com VLAN gravada e esta OLT não está na lista de VLANs. Preencha à mão.';
+    const vlanErrada = daOlt && a.vlan && a.vlan !== daOlt
+      ? `Esta OLT usa a VLAN ${nomeVlan(daOlt)}. A preenchida é ${nomeVlan(a.vlan)}. Confira.` : '';
+    const cx = a.caixa;
+    let porta = '';
+    if (a.verPortas && !cx) porta = a.achadas ? '' : '<p class="dica">Digite a caixa acima para listar as portas.</p>';
+    else if (cx && !a.verPortas && a.ocupadas?.erro) porta = `<div class="erro">${esc(a.ocupadas.erro)}</div>`;
+    if (cx && a.verPortas) {
+      porta = `<dialog class="popup" aria-label="Portas da caixa"><div class="popup-topo"><h3>Portas da caixa</h3>
+        <button class="mini" type="button" data-acao="aut-fechar-portas">Fechar ✕</button></div>
+        ${!a.ocupadas ? '<p class="carregando"><span class="spin"></span> Vendo as portas…</p>'
+    : a.ocupadas.erro ? `<div class="erro">${esc(a.ocupadas.erro)}</div>` : tabelaPortas()}</dialog>`;
+    }
+    let achadas = '';
+    if (a.achadas === 'buscando') achadas = '<p class="carregando"><span class="spin"></span> Procurando a caixa…</p>';
+    else if (a.achadas?.erro) achadas = `<div class="erro">${esc(a.achadas.erro)}</div>`;
+    else if (a.achadas && !a.achadas.length) achadas = '<div class="aviso">Nenhuma caixa com esse código ou nome.</div>';
+    else if (a.achadas) {
+      achadas = `<p class="dica">${a.achadas.length} caixas encontradas. Qual delas?</p><div class="opcoes">${a.achadas.slice(0, 10).map((c) => `
+        <button class="opcao" data-acao="aut-caixa" data-id="${esc(c.id)}"><span class="radio"></span><span><b>${esc(c.nome)}</b><small>código ${esc(c.id)}</small></span></button>`).join('')}</div>
+        ${a.achadas.length > 10 ? '<p class="dica">Mostrando 10. Digite mais do nome para filtrar.</p>' : ''}`;
+    }
+    const pj = projetoAtual();
+    const listaPj = pj.id && !o.projetos.some((x) => x.id === pj.id) ? [...o.projetos, { id: pj.id, nome: nomeProjeto(pj.id) }] : o.projetos;
+    const alertas = [
+      cx?.idOlt && cx.idOlt !== String(onu.idOlt) && 'No IXC, esta caixa está em outro transmissor. Confira se é a caixa certa.',
+      cx?.idProjeto && pj.id && cx.idProjeto !== pj.id && `No IXC, esta caixa é do projeto ${nomeProjeto(cx.idProjeto)}, diferente do preenchido.`,
+    ].filter(Boolean);
+    const editar = a.editar || !pj.id || !a.vlan;
+    const copiada = a.processo === 'troca' && a.copiado;
+    const faltouCopiar = copiada && [!cx && !a.textoCaixa && 'a caixa', !a.porta && 'a porta', !a.perfil && 'o perfil'].filter(Boolean);
+    return `${o.avisos.length ? `<div class="aviso">${o.avisos.map(esc).join('<br>')}</div>` : ''}
+      <div class="painel"><h3>${a.mesma ? 'Caixa e porta novas' : copiada ? 'Copiado da ONU antiga' : 'Preencha'}</h3>
+      ${faltouCopiar?.length ? `<div class="aviso">O cadastro antigo não trouxe ${esc(faltouCopiar.join(', '))}. Preencha à mão.</div>` : ''}
+      <div class="campo com-sugestoes"><span>Caixa FTTH</span><form class="busca" data-acao="buscar-caixa">
+        <input type="text" data-acao="aut-texto" data-id="caixa" value="${esc(a.textoCaixa)}" placeholder="Comece a digitar, ex.: CB01-SP01" aria-label="Caixa FTTH" autocomplete="off">
+        <button class="secundario" type="submit">Buscar</button></form>
+        <div class="sugestoes" data-tipo="caixa" role="listbox" aria-label="Caixas encontradas" hidden></div></div>
+      ${cx ? `<p class="dica sob caixa-achada">Caixa encontrada: código ${esc(cx.id)}.</p>` : achadas}
+      ${alertas.length ? `<div class="aviso sob">${alertas.map(esc).join('<br>')}</div>` : ''}
+      <div class="campo"><span>Porta FTTH</span><div class="busca">
+        <input type="text" inputmode="numeric" maxlength="3" data-acao="aut-campo" data-id="porta" value="${esc(a.porta)}" placeholder="Número da porta" aria-label="Porta FTTH">
+        <button class="secundario" type="button" data-acao="aut-listar">Listar portas</button></div></div>
+      ${a.porta && portaDeOutro(a.porta) ? `<div class="erro">A porta ${esc(a.porta)} já está ocupada. Escolha outra.</div>` : ''}
+      ${porta}
+      ${a.mesma ? '' : `<label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${listaPerfis()}</select></label>`}</div>
+      ${a.mesma ? `<div class="painel"><h3>Hoje no IXC</h3>${linhasDaAntiga(a.login.atual)}</div>` : `
+      <div class="painel"><h3>Preenchido automaticamente ${editar && !a.editar ? '' : `<button class="mini" data-acao="aut-editar">${a.editar ? 'Concluir' : 'Alterar projeto ou VLAN'}</button>`}</h3>
+      ${linhas([
+    ['Transmissor', esc(onu.olt)],
+    ...(editar ? [] : [['Projeto FTTH', esc(nomeProjeto(pj.id))]]),
+    ['Contrato', esc(`${a.login.contrato.id} · ${a.login.contrato.plano}`)],
+    ['Nome', esc(a.login.login)],
+    ['MAC/Serial', esc(onu.serial)],
+    ['Pon ID', esc(onu.pon)],
+    ...(editar ? [] : [['VLAN Uplink', esc(nomeVlan(a.vlan))]]),
+  ])}
+      ${editar ? `<label class="campo"><span>Projeto FTTH</span><select data-acao="aut-campo" data-id="projetoManual">${op('', 'Selecione…', pj.id)}${listaPj.map((x) => op(x.id, x.nome, pj.id)).join('')}</select></label>
+      <p class="dica sob">Projeto ${esc(pj.origem)}.</p>
+      <label class="campo"><span>VLAN Uplink</span><input type="text" inputmode="numeric" maxlength="4" data-acao="aut-campo" data-id="vlan" value="${esc(a.vlan)}" list="lista-vlans"></label>
+      <datalist id="lista-vlans">${VLANS.map((r) => `<option value="${esc(r.vlan)}">${esc(r.regiao)}</option>`).join('')}</datalist>
+      <p class="dica sob">${esc(baseVlan)}</p>` : ''}
+      ${vlanErrada ? `<div class="aviso sob">${esc(vlanErrada)}</div>` : ''}</div>`}`;
+  }
+
   const igual = (x, y) => String(x || '').trim().toLowerCase() === String(y || '').trim().toLowerCase();
+  function liberadaAqui() {
+    const g = modo.gravacaoOnu || {};
+    return g.ativa && igual(onuDoProcesso().serial, g.serial) && igual(st.aut.login.login, g.login);
+  }
+
+  function passoConferir() {
+    const a = st.aut; const g = modo.gravacaoOnu || {}; const { serial } = onuDoProcesso();
+    const resumo = `<div class="painel"><h3>Confira tudo <button class="mini" data-acao="copiar-autorizacao">Copiar dados</button></h3>${linhas(linhasAutorizacao().map(([k, v]) => [k, esc(v)]))}</div>`;
+    if (liberadaAqui()) return resumo;
+    if (!g.podeLiberar) return `${resumo}<div class="aviso">${g.ativa ? `Neste computador, a gravação só funciona com a ONU ${esc(g.serial)} e o login ${esc(g.login)}.` : 'A gravação está travada neste computador.'} Para esta, use “Copiar dados” e faça no IXC.</div>`;
+    return `${resumo}<div class="painel"><h3>Está tudo certo?</h3>
+      <p>${a.mesma ? 'Isto grava no cadastro do IXC' : 'Isto grava no IXC e na OLT'}, para <b>${esc(a.login.cliente || a.login.login)}</b>.${comAntiga() && !a.mesma ? ' <b>O cliente fica sem internet</b> desde a retirada da ONU antiga até a nova conectar.' : ''}</p>
+      <form data-acao="liberar-onu"><label class="campo"><span>Para liberar, digite os 4 últimos caracteres do serial ${esc(serial)}</span>
+        <input type="text" data-acao="aut-confirma" data-id="confirma" value="${esc(a.confirma)}" maxlength="4" autocomplete="off"></label>
+        ${a.erroLiberar ? `<div class="erro">${esc(a.erroLiberar)}</div>` : ''}
+        <button class="primario" type="submit">Liberar e continuar</button></form></div>`;
+  }
+
+  // ---------- gravação ----------
+  // `segue`: vai para a próxima sozinha. `confirma`: mexe na OLT, pergunta antes
+  const ETAPAS_ONU = {
+    desautorizar: { nome: 'Desautorizar a antiga', desc: 'Tira a ONU antiga da OLT. O cliente cai aqui.', botao: 'Desautorizar e apagar', perigo: true, segue: true },
+    apagar: { nome: 'Apagar o cadastro antigo', desc: 'Apaga a ONU antiga de Cliente fibra. Uma cópia fica guardada neste computador.', segue: true },
+    1: { nome: 'Criar o cadastro', desc: 'Cria o registro da ONU em Cliente fibra.', botao: 'Criar e salvar', segue: true },
+    2: { nome: 'Salvar os dados', desc: 'Grava login, caixa, porta, perfil e VLAN, e relê para conferir.' },
+    3: { nome: 'Autorizar na OLT', desc: 'Envia a configuração para a OLT.', botao: 'Autorizar na OLT', perigo: true },
+    caixa: { nome: 'Trocar caixa e porta', desc: 'Muda só a caixa e a porta no cadastro e relê para conferir. A OLT não é alterada.', botao: 'Trocar caixa e porta' },
+  };
+  const etapasDoProcesso = () => (st.aut.mesma ? ['caixa'] : [...(comAntiga() ? ['desautorizar', 'apagar'] : []), '1', '2', '3']);
+  const processoConcluido = () => st.aut.passos.length === etapasDoProcesso().length && st.aut.passos.every((x) => x.ok);
 
   function painelGravacao() {
-    const a = st.aut; const g = modo.gravacaoOnu || {};
-    const liberadaAqui = g.ativa && igual(a.onu.serial, g.serial) && igual(a.login.login, g.login);
-    if (!liberadaAqui && !a.passos.length) {
-      if (!g.podeLiberar) return `<div class="aviso">${g.ativa ? `Neste computador, a gravação só funciona com a ONU ${esc(g.serial)} e o login ${esc(g.login)}.` : 'A gravação está travada neste computador.'} Para esta, use “Copiar dados” e autorize no IXC.</div>`;
-      if (a.login.atual) return '<div class="aviso">Este login já tem ONU, e o painel ainda não faz troca de equipamento. Use “Copiar dados” e faça no IXC.</div>';
-      return `<div class="painel"><h3>Autorizar no IXC</h3>
-        <p>Isto grava no IXC e na OLT, para <b>${esc(a.login.cliente || a.login.login)}</b> (login ${esc(a.login.login)}). Esta função ainda está em teste: prefira uma ONU de bancada e um cliente de teste.</p>
-        <form data-acao="liberar-onu"><label class="campo"><span>Para liberar, digite os 4 últimos caracteres do serial ${esc(a.onu.serial)}</span>
-          <input type="text" data-acao="aut-confirma" data-id="confirma" value="${esc(a.confirma)}" maxlength="4" autocomplete="off"></label>
-          ${a.erroLiberar ? `<div class="erro">${esc(a.erroLiberar)}</div>` : ''}
-          <button class="primario" type="submit">Autorizar no IXC</button></form></div>`;
-    }
+    const a = st.aut; const etapas = etapasDoProcesso();
     const feitas = a.passos.filter((x) => x.ok).length;
-    const parou = a.passos.some((x) => !x.ok);
+    const falhou = a.passos.find((x) => !x.ok);
     const id = a.passos.find((x) => x.idFibra)?.idFibra;
-    return `<div class="painel"><h3>Autorizar no IXC <small>a OLT só muda na etapa 3</small></h3>
-      <ol class="etapas">${ETAPAS_ONU.map(([nome, desc], i) => {
-    const p = a.passos[i]; const vez = i === feitas && !parou;
-    return `<li class="${p ? (p.ok ? 'ok' : 'falhou') : ''}"><div><b>${i + 1}. ${esc(nome)}</b><small>${esc(desc)}</small>
+    const retirada = comAntiga() && !a.mesma && feitas > 0;
+    const t = a.login.atual;
+    const duvida = falhou?.incerta && etapas[feitas] === 'desautorizar';
+    return `<div class="painel"><ol class="etapas">${etapas.map((n, i) => {
+    const e = ETAPAS_ONU[n]; const p = a.passos[i]; const vez = i === feitas && !falhou;
+    return `<li class="${p ? (p.ok ? 'ok' : 'falhou') : ''}"><div><b>${i + 1}. ${esc(e.nome)}</b><small>${esc(e.desc)}</small>
         ${p ? `<p class="resultado">${p.ok ? '✓' : '✕'} ${esc(p.mensagem)}</p>` : ''}
         ${p?.conferencia?.some((x) => !x.ok) ? `<table class="tabela"><thead><tr><th>Campo</th><th>Pedido</th><th>Gravado</th></tr></thead><tbody>${p.conferencia.filter((x) => !x.ok).map((x) => `<tr><td>${esc(x.campo)}</td><td>${esc(x.esperado)}</td><td>${esc(x.gravado || 'vazio')}</td></tr>`).join('')}</tbody></table>` : ''}
         ${p?.resposta ? `<details><summary>Resposta do IXC</summary><pre class="resumo-txt">${esc(p.resposta)}</pre></details>` : ''}</div>
-        ${a.gravando === i + 1 ? '<span class="carregando"><span class="spin"></span> Aguarde…</span>'
-    : vez ? `<button class="${i === 2 ? 'perigo' : 'primario'}" data-acao="gravar-etapa" data-n="${i + 1}" ${a.gravando ? 'disabled' : ''}>${i === 0 ? 'Criar e salvar' : esc(nome)}</button>` : ''}</li>`;
+        ${a.gravando === n ? '<span class="carregando"><span class="spin"></span> Aguarde…</span>'
+    : vez && !a.gravando ? `<button class="${e.perigo ? 'perigo' : 'primario'}" data-acao="gravar-etapa" data-n="${n}">${esc(e.botao || e.nome)}</button>` : ''}</li>`;
   }).join('')}</ol>
-      ${parou ? `<div class="erro"><b>Parado.</b> ${a.passos.some((x) => x.semCadastro) ? 'Nada ficou gravado. Volte à lista, confira se a ONU ainda está pendente e comece de novo.' : `${id ? `O cadastro ${esc(id)} ficou no IXC. Confira ou conclua por lá antes de tentar de novo.` : 'Confira no IXC antes de tentar de novo.'} Mande a mensagem acima para ajuste.`}</div>` : ''}
-      ${feitas && feitas < 3 && !parou ? `<div class="aviso">Se sair agora, o cadastro ${esc(id)} continua no IXC, sem a OLT configurada.</div>` : ''}</div>`;
+      ${duvida ? `<div class="aviso">Abra o cadastro ${esc(t.id)} no IXC e veja se a ONU antiga saiu da OLT. Se não saiu, desautorize por lá. Depois continue aqui.
+        <p><button class="secundario" data-acao="antiga-conferida">Conferi: a antiga está desautorizada</button></p></div>`
+    : falhou ? `<div class="erro"><b>Parado.</b> ${falhou.semCadastro ? 'Nada ficou gravado para a ONU nova. Confira se ela ainda está pendente e comece de novo.' : id ? `O cadastro ${esc(id)} ficou no IXC. Confira ou conclua por lá antes de tentar de novo.` : 'Confira no IXC antes de tentar de novo.'} Mande a mensagem acima para ajuste.</div>` : ''}
+      ${falhou && retirada ? `<div class="erro"><b>O cliente está sem internet.</b> Conclua pelo IXC agora. ${etapas[feitas] === 'apagar' ? '' : 'Se for recomeçar por aqui, use o processo Instalação, porque a antiga já foi apagada.'}
+        ${linhas([['ONU antiga', esc(t.serial)], ['Caixa / porta antigas', `${esc(nomeDaCaixa(t.idCaixa))} / ${esc(t.porta || '—')}`], ['Perfil antigo', esc(nomeDoPerfil(t.idPerfil))], ['VLAN antiga', esc(t.vlan || '—')]])}</div>` : ''}</div>`;
   }
 
   async function liberarOnu() {
     const a = st.aut;
     try {
-      modo.gravacaoOnu = await apiGravar('/api/onus/autorizar/liberar', { serial: a.onu.serial, idLogin: a.login.id, confirma: a.confirma, atendente: ler('jms_atendente') || '' });
+      modo.gravacaoOnu = await apiGravar('/api/onus/autorizar/liberar', { ...dadosDoProcesso(), confirma: a.confirma });
       a.erroLiberar = '';
+      if (st.aut === a) return mudarPasso(1);
     } catch (e) { a.erroLiberar = e.message; }
     if (st.aut === a) render();
   }
 
-  async function gravarEtapa(n) {
+  const dadosDoProcesso = () => {
     const a = st.aut;
-    if (a.gravando || a.passos.length !== n - 1) return;
-    if (n === 3 && !confirm(`Autorizar a ONU ${a.onu.serial} na ${a.onu.olt}, PON ${a.onu.pon}?\n\nIsso altera a configuração da OLT.`)) return;
+    return { processo: a.processo, tentativa: a.tentativa, serial: onuDoProcesso().serial, idLogin: a.login.id, idAntigo: comAntiga() ? a.login.atual?.id : undefined, atendente: ler('jms_atendente') || '' };
+  };
+
+  async function gravarEtapa(n, extra = {}) {
+    const a = st.aut; const etapas = etapasDoProcesso(); const onu = onuDoProcesso();
+    if (a.gravando || etapas[a.passos.length] !== n || a.passos.some((x) => !x.ok)) return;
+    const quem = a.login.cliente || a.login.login;
+    const pergunta = { desautorizar: `Desautorizar e apagar a ONU antiga ${a.login.atual?.serial} de ${quem}?\n\nO cliente fica sem internet até a nova ONU conectar. Não dá para desfazer por aqui.`,
+      3: `Autorizar a ONU ${onu.serial} na ${onu.olt}, PON ${onu.pon}?\n\nIsso altera a configuração da OLT.` }[n];
+    if (pergunta && !confirm(pergunta)) return;
     a.gravando = n;
     render();
     let r;
     try {
       r = await apiGravar(`/api/onus/autorizar/${n}`, {
-        serial: a.onu.serial, idOlt: a.onu.idOlt, idLogin: a.login.id, idProjeto: projetoAtual().id, idCaixa: a.caixa.id,
-        porta: a.porta, idPerfil: a.perfil, vlan: a.vlan, atendente: ler('jms_atendente') || '',
-        nomes: { cliente: a.login.cliente, olt: a.onu.olt, pon: a.onu.pon, caixa: a.caixa.nome, perfil: a.opcoes.perfis.find((x) => x.id === a.perfil)?.nome },
+        ...dadosDoProcesso(), ...extra, idCaixa: a.caixa.id, porta: a.porta,
+        ...(a.mesma ? {} : { idOlt: onu.idOlt, idProjeto: projetoAtual().id, idPerfil: a.perfil, vlan: a.vlan }),
+        nomes: { cliente: a.login.cliente, olt: onu.olt, pon: onu.pon, caixa: a.caixa.nome, perfil: a.mesma ? '' : nomeDoPerfil(a.perfil) },
       });
     } catch (e) { r = { ok: false, mensagem: e.message }; }
-    a.gravando = 0;
+    a.gravando = '';
     a.passos.push(r);
-    if (n === 3 && r.ok && modo.gravacaoOnu.podeLiberar) modo.gravacaoOnu = { ativa: false, podeLiberar: true };
-    if (st.aut === a) render();
-    // Criar e salvar vão juntos: um cadastro pela metade pode sumir ou ser usado por outra pessoa no IXC
-    if (n === 1 && r.ok && st.aut === a) await gravarEtapa(2);
-    if (n === 3 && r.ok && st.aut === a) acompanharConexao();
+    if (st.aut !== a) return;
+    if (processoConcluido()) {
+      if (modo.gravacaoOnu.podeLiberar) modo.gravacaoOnu = { ativa: false, podeLiberar: true };
+      mudarPasso(1);
+      return acompanharConexao();
+    }
+    render();
+    // As etapas do meio seguem sozinhas: menos tempo sem internet e nenhum cadastro pela metade
+    if (r.ok && ETAPAS_ONU[n].segue) await gravarEtapa(etapas[a.passos.length]);
+  }
+
+  // A OLT não deu resposta clara e a pessoa conferiu no IXC que a antiga saiu
+  async function antigaConferida() {
+    const a = st.aut; const p = a.passos[0];
+    if (a.gravando || !p?.incerta || !confirm(`Você abriu o IXC e viu que a ONU antiga ${a.login.atual.serial} está desautorizada?\n\nO cadastro antigo será apagado e o processo continua.`)) return;
+    Object.assign(p, { ok: true, incerta: false, mensagem: 'Desautorização conferida no IXC pelo atendente.' });
+    await gravarEtapa('apagar', { confirmado: true });
   }
 
   // ---------- depois de autorizar: conectou? qual o sinal? ----------
   const ESPERA_CONEXAO = 3 * 60000;
   async function acompanharConexao() {
     const a = st.aut;
-    const { idFibra } = a.passos[2];
+    const { idFibra } = a.passos[a.passos.length - 1];
     a.autorizadaEm = a.autorizadaEm || Date.now();
     const f = { fase: 'conectando', inicio: Date.now(), online: false, desde: null, sinal: null, erro: '' };
     a.final = f;
@@ -1083,16 +1281,19 @@
     while (valendo()) {
       desenharFinal();
       try { Object.assign(f, await api(`/api/onus/conexao/${idFibra}`), { erro: '' }); } catch (e) { f.erro = e.message; }
-      if (f.online || Date.now() - f.inicio > ESPERA_CONEXAO) break;
+      if ((f.online && !sessaoAntiga(f)) || Date.now() - f.inicio > ESPERA_CONEXAO) break;
       await new Promise((r) => { setTimeout(r, 10000); });
     }
     if (!valendo()) return;
     f.fase = 'sinal';
     desenharFinal();
-    try { f.sinal = await apiGravar('/api/onus/autorizar/sinal', { idFibra }); Object.assign(f, { online: f.sinal.online, desde: f.sinal.desde }); } catch (e) { f.sinal = { erro: e.message }; }
+    try { f.sinal = await apiGravar('/api/onus/autorizar/sinal', { idFibra, tentativa: a.tentativa }); Object.assign(f, { online: f.sinal.online, desde: f.sinal.desde }); } catch (e) { f.sinal = { erro: e.message }; }
     f.fase = 'pronto';
     if (valendo()) desenharFinal();
   }
+
+  // Conexão que começou antes da autorização não prova que esta ONU funcionou (na mesma primária ela nem cai)
+  const sessaoAntiga = (f) => Boolean(!st.aut.mesma && f.online && f.desde && new Date(f.desde) < st.aut.autorizadaEm - 60000);
 
   function desenharFinal() {
     const alvo = app.querySelector('#final-onu');
@@ -1105,10 +1306,8 @@
     if (!f) return '';
     const spin = '<span class="spin"></span> ';
     const s = f.sinal;
-    // Conexão que começou antes da autorização não prova que esta ONU funcionou
-    const antiga = f.online && f.desde && new Date(f.desde) < st.aut.autorizadaEm - 60000;
-    const hora = f.desde ? ` às ${new Date(f.desde).toLocaleTimeString('pt-BR').slice(0, 5)}` : '';
-    const conexao = f.online ? [antiga ? `Online, mas desde ${dataHoraBr(f.desde)}, antes desta autorização` : `Conectou${hora}`, antiga ? 'atencao' : 'bom']
+    const antiga = sessaoAntiga(f);
+    const conexao = antiga && f.fase === 'conectando' ? ['', ''] : f.online ? [antiga ? `Online, mas desde ${dataHoraBr(f.desde)}, antes desta autorização` : f.desde ? `Online desde ${dataHoraBr(f.desde)}` : 'Online', antiga ? 'atencao' : 'bom']
       : f.fase === 'conectando' ? ['', ''] : ['Ainda não conectou', 'ruim'];
     const sinal = !s ? ['', ''] : s.erro ? [`Não consegui ler: ${s.erro}`, 'atencao'] : s.rx === null ? ['O IXC respondeu, mas o painel não reconheceu o sinal', 'atencao']
       : [`${textoSinal(s)} · ${{ bom: 'dentro do padrão', atencao: `fora do padrão (${s.padrao})`, ruim: 'crítico, confira conector e fibra' }[s.status]}`, s.status];
@@ -1119,9 +1318,32 @@
   ])}
       ${f.erro ? `<div class="aviso sob">Consulta falhou: ${esc(f.erro)}</div>` : ''}
       ${s?.resposta ? `<details><summary>Resposta do IXC (mande para ajuste)</summary><pre class="resumo-txt">${esc(s.resposta)}</pre></details>` : ''}
-      ${f.fase === 'pronto' && !f.online ? '<p class="dica">A ONU está autorizada. Confira se o roteador está ligado e com o login e a senha PPPoE certos, e verifique de novo.</p>' : ''}
+      ${f.fase === 'pronto' && !f.online ? `<p class="dica">${st.aut.mesma ? 'A caixa foi trocada, mas o login está offline.' : 'A ONU está autorizada.'} Confira se o roteador está ligado e com o login e a senha PPPoE certos, e verifique de novo.</p>` : ''}
       ${f.fase === 'pronto' && f.online && !antiga && s?.status === 'bom' ? '<div class="aviso novidade sob">Tudo certo: cliente conectado e sinal bom.</div>' : ''}`;
   }
+
+  function passoFinal() {
+    return `<div class="painel" id="final-onu" role="status">${painelFinal()}</div>
+      <div class="painel"><h3>Registre na OS <button class="mini" data-acao="copiar-registro">Copiar registro</button></h3>
+        <p class="dica">Copie depois que a conexão e o sinal aparecerem acima.</p>
+        <button class="primario" data-acao="concluir-processo">Concluir</button></div>`;
+  }
+
+  function textoRegistro() {
+    const a = st.aut; const f = a.final || {}; const s = f.sinal;
+    return [...linhasAutorizacao(),
+      ['Conexão', f.fase !== 'pronto' ? 'ainda verificando' : f.online && !sessaoAntiga(f) ? 'online' : 'não conectou até agora'],
+      ['Sinal', s && !s.erro && s.rx !== null ? textoSinal(s) : 'não lido'], ['Atendente', ler('jms_atendente') || '—'], ['Data', new Date().toLocaleString('pt-BR').slice(0, 17)],
+    ].map(([k, v]) => `${k}: ${v}`).join('\n').replace('(será apagada)', '(apagada)');
+  }
+
+  // Sair no meio da gravação deixa o cliente fora do ar ou um cadastro pela metade
+  const podeSairDaOnu = () => {
+    const a = st.aut;
+    if (!a) return true;
+    if (a.gravando) return false;
+    return !a.passos.length || processoConcluido() || confirm('O processo não terminou. O cliente pode ficar sem internet ou com o cadastro pela metade no IXC.\n\nSair mesmo assim?');
+  };
 
   // ---------- histórico ----------
   async function abrirHistorico() {
@@ -1134,7 +1356,7 @@
 
   function corpoHistorico() {
     const h = st.hist;
-    return `<div class="painel"><h3>Histórico de autorizações <button class="mini" data-acao="fechar-historico">← Lista de ONUs</button></h3>
+    return `<div class="painel"><h3>Histórico de autorizações <button class="mini" data-acao="fechar-historico">← Voltar</button></h3>
       ${h.erro ? `<div class="erro">${esc(h.erro)}</div>` : !h.dados ? '<p class="carregando"><span class="spin"></span> Abrindo…</p>' : `
       <div class="filtros onus"><input type="search" data-acao="hist-filtro" data-id="hist" value="${esc(h.filtro)}" placeholder="Filtrar por cliente, login, serial, caixa ou atendente" aria-label="Filtrar histórico" autocomplete="off"></div>
       <div id="lista-hist">${listaHistorico()}</div>`}
@@ -1145,9 +1367,9 @@
     const h = st.hist; const t = compacto(h.filtro);
     const itens = h.dados.itens.filter((x) => !t || [x.cliente, x.login, x.serial, x.caixa, x.atendente].some((v) => compacto(v || '').includes(t)));
     if (!itens.length) return `<p class="dica">${h.dados.total ? 'Nada com esse filtro.' : 'Nenhuma autorização feita por aqui ainda.'}</p>`;
-    const selo = { autorizada: ['vaga', '✓ Autorizada'], falhou: ['ocupada', '✕ Falhou'], incompleta: ['propria', 'Incompleta'] };
-    return `<div class="rolagem"><table class="tabela"><thead><tr><th>Quando</th><th>Atendente</th><th>Cliente / login</th><th>ONU</th><th>Caixa / porta</th><th>Resultado</th><th>Sinal</th></tr></thead><tbody>
-      ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${esc(x.atendente || '—')}</td>
+    const selo = { autorizada: ['vaga', '✓ Concluída'], falhou: ['ocupada', '✕ Falhou'], incompleta: ['propria', 'Incompleta'] };
+    return `<div class="rolagem"><table class="tabela"><thead><tr><th>Quando</th><th>Atendente</th><th>Processo</th><th>Cliente / login</th><th>ONU</th><th>Caixa / porta</th><th>Resultado</th><th>Sinal</th></tr></thead><tbody>
+      ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${esc(x.atendente || '—')}</td><td>${esc(PROCESSOS_ONU[x.processo]?.nome || x.processo)}</td>
         <td><b>${esc(x.cliente || x.login)}</b>${x.cliente ? `<br><small>${esc(x.login)}</small>` : ''}</td>
         <td>${esc(x.serial)}<br><small>${esc([x.olt, x.pon && `PON ${x.pon}`, x.idFibra && `cadastro ${x.idFibra}`].filter(Boolean).join(' · '))}</small></td>
         <td>${esc(x.caixa || `cód. ${x.idCaixa}`)} / ${esc(x.porta)}</td>
@@ -1159,14 +1381,16 @@
   function corpoOnus() {
     if (st.aut) return corpoAutorizar();
     if (st.hist) return corpoHistorico();
+    return `<div class="pilha">${escolhaDoProcesso()}${painelPendentes('<button class="mini" data-acao="abrir-historico">Histórico</button>')}</div>`;
+  }
+
+  function painelPendentes(extra = '') {
     const l = st.lista;
-    return `<div class="aviso">${modo.gravacaoOnu?.podeLiberar ? 'Para autorizar pelo painel, preencha o formulário e libere a gravação no fim da tela. Função em teste.' : modo.gravacaoOnu?.ativa ? `Neste computador, o painel só grava a ONU ${esc(modo.gravacaoOnu.serial)}. As demais continuam no IXC.` : 'Neste computador o painel não grava: a autorização continua no IXC.'}</div>
-      <div class="painel"><div class="filtros onus">
+    return `<div class="painel"><div class="filtros onus">
         <input type="search" data-acao="onu-filtro" data-id="filtro" value="${esc(l.filtro || '')}" placeholder="Filtrar por serial, PON ou modelo" aria-label="Filtrar ONUs" autocomplete="off">
         <select data-acao="onu-olt" aria-label="OLT">${opcoesOlt()}</select>
         <label><input type="checkbox" data-acao="onu-auto" ${l.auto === false ? '' : 'checked'}> Atualizar a cada minuto</label>
-        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button>
-        <button class="mini" data-acao="abrir-historico">Histórico</button></div>
+        <button class="mini" data-acao="recarregar-lista">↻ Atualizar</button>${extra}</div>
       <div id="lista-onus">${listaOnus()}</div></div>`;
   }
 
@@ -1199,7 +1423,7 @@
       ${onus.length ? `<div class="rolagem"><table class="tabela"><thead><tr><th>Serial / MAC</th><th>OLT</th><th>PON</th><th>Modelo</th>${d.onus.some((o) => o.data) ? '<th>Data</th>' : ''}${d.onus.some((o) => o.outros) ? '<th>Outros dados do IXC</th>' : ''}<th></th></tr></thead><tbody>
         ${onus.map((o) => `<tr><td><b>${esc(o.serial || '—')}</b>${l.novas.has(chaveOnu(o)) ? ' <span class="situacao vaga">Nova</span>' : ''}</td><td>${esc(o.olt || '—')}</td><td>${esc(o.pon || '—')}</td><td>${esc(o.modelo || '—')}</td>${d.onus.some((x) => x.data) ? `<td>${esc(!o.data ? '—' : o.data.includes('/') ? o.data : dataBr(o.data))}</td>` : ''}${d.onus.some((x) => x.outros) ? `<td>${esc(o.outros || '—')}</td>` : ''}
           <td class="acoes">${o.serial ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(o.serial)}">Copiar serial</button>` : ''}
-            ${o.serial && o.idOlt && o.pon ? `<button class="mini forte" data-acao="autorizar" data-id="${esc(o.id)}">Autorizar</button>` : ''}</td></tr>`).join('')}
+            ${o.serial && o.idOlt && o.pon ? `<button class="mini forte" data-acao="autorizar" data-id="${esc(o.id)}">${!st.aut ? 'Autorizar' : st.aut.onu && chaveOnu(st.aut.onu) === chaveOnu(o) ? 'Escolhida ✓' : 'Escolher'}</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : ''}`;
   }
 
@@ -1297,25 +1521,38 @@
       case 'opcao': st.selecao[st.tela] = Number(el.dataset.i); render(); break;
       case 'avancar': recuperado = false; avancar(); break;
       case 'voltar': voltar(); break;
-      case 'novo': if (!st.aut?.gravando) sairPara('atendimento'); break;
-      case 'menu': if (!st.aut?.gravando) sairPara(null); break;
+      case 'novo': if (podeSairDaOnu()) sairPara('atendimento'); break;
+      case 'menu': if (podeSairDaOnu()) sairPara(null); break;
       case 'tarefa': irPara(el.dataset.t); break;
-      case 'autorizar': abrirAutorizacao(el.dataset.id); break;
+      case 'autorizar': {
+        const onu = st.lista.dados?.onus.find((o) => String(o.id) === el.dataset.id);
+        if (!onu) break;
+        if (!st.aut) abrirProcesso(null, onu); else { escolherOnu(onu); window.scrollTo(0, 0); }
+        break;
+      }
+      case 'processo': abrirProcesso(el.dataset.p, st.aut?.onu); break;
+      case 'trocar-processo': trocarProcesso(el.dataset.p); break;
+      case 'primaria': responderPrimaria(el.dataset.v === 'true'); break;
+      case 'passo-seguir': if (!faltaNoPasso()) mudarPasso(1); break;
+      case 'passo-voltar': if (!st.aut.gravando && !st.aut.passos.length) mudarPasso(-1); break;
+      case 'recarregar-opcoes': carregarOpcoes(onuDoProcesso()); break;
+      case 'antiga-conferida': antigaConferida(); break;
+      case 'copiar-registro': copiar(textoRegistro(), el); break;
+      case 'concluir-processo': st.aut = null; carregarLista(); window.scrollTo(0, 0); break;
       case 'verificar-onu': acompanharConexao(); break;
       case 'abrir-historico': abrirHistorico(); break;
       case 'fechar-historico': st.hist = null; render(); atualizarOnus(); break;
-      case 'gravar-etapa': gravarEtapa(Number(el.dataset.n)); break;
+      case 'gravar-etapa': gravarEtapa(el.dataset.n); break;
       case 'fechar-autorizar':
-        if (st.aut.gravando) break;
-        st.aut = null; render(); atualizarOnus(); break;
+        if (!podeSairDaOnu()) break;
+        st.aut = null; carregarLista(); break;
       case 'aut-login': buscarLogin(st.aut.textoLogin, el.dataset.id); break;
       case 'aut-sugestao': escolherSugestao(st.aut.sugestoes.find((c) => c.id === el.dataset.id)); break;
       case 'aut-caixa': escolherCaixa(st.aut.achadas.find((c) => c.id === el.dataset.id)); break;
       case 'aut-editar': st.aut.editar = !st.aut.editar; render(); break;
       case 'aut-listar': listarPortas(); break;
-      case 'aut-porta': Object.assign(st.aut, { porta: el.dataset.p, verPortas: false, conferir: false }); render(); break;
+      case 'aut-porta': Object.assign(st.aut, { porta: el.dataset.p, verPortas: false }); render(); break;
       case 'aut-fechar-portas': st.aut.verPortas = false; render(); break;
-      case 'conferir-autorizacao': st.aut.conferir = true; render(); break;
       case 'copiar-autorizacao': copiar(linhasAutorizacao().map(([k, v]) => `${k}: ${v}`).join('\n'), el); break;
       case 'recarregar-lista': carregarLista(); break;
       case 'pagina': carregarLista({ pagina: Number(el.dataset.p) }); break;
@@ -1346,7 +1583,6 @@
       carregarNaTarefa();
     } else if (acao === 'aut-campo') {
       st.aut[el.dataset.id] = el.value.trim();
-      st.aut.conferir = false;
       render();
     } else if (acao === 'onu-olt') {
       st.lista.olt = el.value; desenharOnus();
@@ -1371,11 +1607,11 @@
     else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {
       // Texto mudou: o que estava escolhido deixa de valer até buscar de novo
       if (el.dataset.id === 'login') {
-        Object.assign(st.aut, { textoLogin: el.value, login: null, logins: null, conferir: false });
+        Object.assign(st.aut, { textoLogin: el.value, login: null, logins: null });
         digitandoLogin();
       }
       else {
-        Object.assign(st.aut, { textoCaixa: el.value, caixa: null, ocupadas: null, conferir: false });
+        Object.assign(st.aut, { textoCaixa: el.value, caixa: null, ocupadas: null });
         digitandoCaixa();
       }
     }
