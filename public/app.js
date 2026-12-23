@@ -1003,7 +1003,7 @@
 
   // ---------- gravação em três etapas ----------
   const ETAPAS_ONU = [
-    ['Criar o cadastro', 'Cria o registro em Cliente fibra no IXC.'],
+    ['Criar o cadastro', 'Cria o registro em Cliente fibra no IXC e já segue para a etapa 2.'],
     ['Salvar os dados', 'Grava login, caixa, porta, perfil e VLAN, e relê para conferir.'],
     ['Autorizar na OLT', 'Envia a configuração para a OLT. É aqui que a rede muda.'],
   ];
@@ -1025,7 +1025,7 @@
     const feitas = a.passos.filter((x) => x.ok).length;
     const parou = a.passos.some((x) => !x.ok);
     const id = a.passos.find((x) => x.idFibra)?.idFibra;
-    return `<div class="painel"><h3>Autorizar no IXC <small>uma etapa por vez</small></h3>
+    return `<div class="painel"><h3>Autorizar no IXC <small>a OLT só muda na etapa 3</small></h3>
       <ol class="etapas">${ETAPAS_ONU.map(([nome, desc], i) => {
     const p = a.passos[i]; const vez = i === feitas && !parou;
     return `<li class="${p ? (p.ok ? 'ok' : 'falhou') : ''}"><div><b>${i + 1}. ${esc(nome)}</b><small>${esc(desc)}</small>
@@ -1033,9 +1033,9 @@
         ${p?.conferencia?.some((x) => !x.ok) ? `<table class="tabela"><thead><tr><th>Campo</th><th>Pedido</th><th>Gravado</th></tr></thead><tbody>${p.conferencia.filter((x) => !x.ok).map((x) => `<tr><td>${esc(x.campo)}</td><td>${esc(x.esperado)}</td><td>${esc(x.gravado || 'vazio')}</td></tr>`).join('')}</tbody></table>` : ''}
         ${p?.resposta ? `<details><summary>Resposta do IXC</summary><pre class="resumo-txt">${esc(p.resposta)}</pre></details>` : ''}</div>
         ${a.gravando === i + 1 ? '<span class="carregando"><span class="spin"></span> Aguarde…</span>'
-    : vez ? `<button class="${i === 2 ? 'perigo' : 'primario'}" data-acao="gravar-etapa" data-n="${i + 1}" ${a.gravando ? 'disabled' : ''}>${esc(nome)}</button>` : ''}</li>`;
+    : vez ? `<button class="${i === 2 ? 'perigo' : 'primario'}" data-acao="gravar-etapa" data-n="${i + 1}" ${a.gravando ? 'disabled' : ''}>${i === 0 ? 'Criar e salvar' : esc(nome)}</button>` : ''}</li>`;
   }).join('')}</ol>
-      ${parou ? `<div class="erro"><b>Parado.</b> ${id ? `O cadastro ${esc(id)} ficou no IXC. Confira ou conclua por lá antes de tentar de novo.` : 'Confira no IXC antes de tentar de novo.'} Mande a resposta do IXC acima para ajuste.</div>` : ''}
+      ${parou ? `<div class="erro"><b>Parado.</b> ${a.passos.some((x) => x.semCadastro) ? 'Nada ficou gravado. Volte à lista, confira se a ONU ainda está pendente e comece de novo.' : `${id ? `O cadastro ${esc(id)} ficou no IXC. Confira ou conclua por lá antes de tentar de novo.` : 'Confira no IXC antes de tentar de novo.'} Mande a mensagem acima para ajuste.`}</div>` : ''}
       ${feitas && feitas < 3 && !parou ? `<div class="aviso">Se sair agora, o cadastro ${esc(id)} continua no IXC, sem a OLT configurada.</div>` : ''}</div>`;
   }
 
@@ -1065,6 +1065,8 @@
     a.passos.push(r);
     if (n === 3 && r.ok && modo.gravacaoOnu.podeLiberar) modo.gravacaoOnu = { ativa: false, podeLiberar: true };
     if (st.aut === a) render();
+    // Criar e salvar vão juntos: um cadastro pela metade pode sumir ou ser usado por outra pessoa no IXC
+    if (n === 1 && r.ok && st.aut === a) await gravarEtapa(2);
   }
 
   function corpoOnus() {

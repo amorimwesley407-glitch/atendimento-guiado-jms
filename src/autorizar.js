@@ -38,7 +38,7 @@ async function liberar(p) {
   if (serial.length < 8 || !/^[1-9]\d*$/.test(String(p.idLogin ?? ''))) throw recusar('ONU ou login inválido');
   if (String(p.confirma || '').trim().toUpperCase() !== serial.slice(-4)) throw recusar('Os 4 últimos caracteres não batem com o serial da ONU');
   const { login } = await servicos.loginPorId(p.idLogin);
-  if (login.atual && !igual(login.atual.serial, serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
+  if (login.atual && serialHex(login.atual.serial) !== serialHex(serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
   registrar({ evento: 'liberada', serial, login: login.login, atendente: String(p.atendente || '').slice(0, 60), modo: config.modo });
   liberada = { serial, login: login.login };
   return situacao();
@@ -57,6 +57,31 @@ function resumir(resposta) {
 
 const cadastrosDoSerial = async (serial) => (await servicos.fonte.listar(FIBRA, { qtype: `${FIBRA}.mac`, query: serial, oper: '=', rp: 5 })).registros;
 
+const lerPorId = async (id) => (await servicos.fonte.listar(FIBRA, { query: id, oper: '=', rp: 1 })).registros;
+
+const criados = new Map(); // serial → número do cadastro criado na etapa 1
+
+// "TPLG-D21DC700" e "54504C47D21DC700" são o mesmo serial (o fabricante em letras ou em hexadecimal)
+function serialHex(v) {
+  const t = String(v || '').replace(/[^0-9a-z]/gi, '').toUpperCase();
+  return /^[A-Z]{4}[0-9A-F]{8}$/.test(t) ? Buffer.from(t.slice(0, 4)).toString('hex').toUpperCase() + t.slice(4) : t;
+}
+
+// Cadastro criado na etapa 1: pelo serial e, se não vier, pelo número
+async function cadastroCriado(serial, campos) {
+  const r = cadastroUnico(await cadastrosDoSerial(serial), campos);
+  if (r) return r;
+  const id = criados.get(serial.toUpperCase());
+  if (!id) throw recusar('Cadastro não encontrado. Faça a etapa 1.');
+  const [porId] = (await servicos.fonte.listar(FIBRA, { query: id, oper: '=', rp: 1 })).registros;
+  if (!porId) {
+    criados.delete(serial.toUpperCase());
+    throw Object.assign(recusar(`O cadastro ${id} não existe mais no IXC: foi apagado depois da etapa 1. A OLT não foi alterada.`), { semCadastro: true });
+  }
+  if (serialHex(porId.mac) !== serialHex(serial)) throw recusar(`O cadastro ${id} existe, mas agora está com o serial "${porId.mac || 'vazio'}". Confira no IXC.`);
+  return cadastroUnico([porId], campos);
+}
+
 // Confere tudo de novo no servidor; devolve o que será gravado
 async function validar(p) {
   const s = situacao();
@@ -74,7 +99,7 @@ async function validar(p) {
   if (!igual(login.login, s.login)) throw recusar(`A gravação está liberada só para o login ${s.login}`);
   if (!login.contrato) throw recusar('O login não está ligado a um contrato');
   if (!perfil) throw recusar('Perfil não encontrado no IXC');
-  if (login.atual && !igual(login.atual.serial, p.serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
+  if (login.atual && serialHex(login.atual.serial) !== serialHex(p.serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Troca de equipamento ainda não é feita pelo painel.`);
   if (ocupadas.some((x) => Number(x.porta) === Number(p.porta) && x.idLogin !== login.id)) throw recusar(`A porta ${p.porta} foi ocupada por outro cliente`);
   const campos = {
     id_transmissor: p.idOlt, id_projeto: p.idProjeto, id_caixa_ftth: p.idCaixa, porta_ftth: p.porta,
@@ -107,6 +132,7 @@ async function chamar(metodo, caminho, corpo) {
 const ETAPAS = {
   async 1(p, { campos }) {
     const existente = cadastroUnico(await cadastrosDoSerial(p.serial), campos);
+    if (existente) criados.set(p.serial.toUpperCase(), String(existente.id));
     if (existente) return { ok: true, idFibra: existente.id, mensagem: `O cadastro ${existente.id} já existe para esta ONU. Nada foi criado.` };
     // O id da ONU pendente pode mudar a cada consulta: busca o atual pelo serial
     const pendente = (await servicos.onusNaoAutorizadas()).onus.filter((o) => igual(o.serial, p.serial) && igual(o.idOlt, p.idOlt));
@@ -114,6 +140,7 @@ const ETAPAS = {
     const c = await chamar('POST', 'fh_onu_nao_autorizadas_22396', { get_id: String(pendente[0].id) });
     let novo = null;
     for (let i = 0; i < 3 && !novo; i++) { if (i) await esperar(1500); [novo] = await cadastrosDoSerial(p.serial); }
+    if (novo) criados.set(p.serial.toUpperCase(), String(novo.id));
     return {
       ...c, ok: Boolean(novo) && !c.recusada, idFibra: novo?.id,
       mensagem: novo ? `Cadastro ${novo.id} criado no IXC. A OLT ainda não foi configurada por esta tela.` : 'O IXC não criou o cadastro com este serial.',
@@ -121,26 +148,24 @@ const ETAPAS = {
   },
 
   async 2(p, { campos, comando }) {
-    const atual = cadastroUnico(await cadastrosDoSerial(p.serial), campos);
-    if (!atual) throw recusar('Cadastro não encontrado. Faça a etapa 1.');
+    const atual = await cadastroCriado(p.serial, campos);
     if (!vazio(atual.onu_numero)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
     // O IXC espera o cadastro inteiro: parte do que está gravado e troca só os campos escolhidos
     const { id, ...resto } = atual;
     const c = await chamar('PUT', `${FIBRA}/${id}`, { ...resto, ...campos, ...(comando ? { comandos: comando } : {}) });
-    const [lido] = await cadastrosDoSerial(p.serial);
+    const [lido] = await lerPorId(id);
     const conferencia = [...comparar(campos, lido), { campo: 'comandos', esperado: 'preenchido', gravado: lido?.comandos ? 'preenchido' : 'vazio', ok: Boolean(lido?.comandos) }];
     const ok = conferencia.every((x) => x.ok) && !c.recusada;
     return { ...c, ok, idFibra: id, conferencia, mensagem: ok ? 'Dados salvos e conferidos no IXC.' : 'O que ficou gravado não bate com o que foi pedido.' };
   },
 
   async 3(p, { campos }) {
-    const atual = cadastroUnico(await cadastrosDoSerial(p.serial), campos);
-    if (!atual) throw recusar('Cadastro não encontrado. Faça a etapa 1.');
+    const atual = await cadastroCriado(p.serial, campos);
     if (!vazio(atual.onu_numero)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
     if (!atual.comandos || comparar(campos, atual).some((x) => !x.ok)) throw recusar('O cadastro mudou desde a etapa 2. Salve de novo antes de autorizar.');
     const c = await chamar('POST', 'botao_gravar_dispositivo_22408', { id: String(atual.id) });
     let lido = null;
-    for (let i = 0; i < 3 && vazio(lido?.onu_numero); i++) { if (i) await esperar(2000); [lido] = await cadastrosDoSerial(p.serial); }
+    for (let i = 0; i < 3 && vazio(lido?.onu_numero); i++) { if (i) await esperar(2000); [lido] = await lerPorId(atual.id); }
     const numero = vazio(lido?.onu_numero) ? null : lido.onu_numero;
     const ok = Boolean(numero) && !c.recusada;
     return {
@@ -167,6 +192,7 @@ async function executar(etapa, p) {
       return { etapa, ...r };
     } catch (e) {
       registrar({ evento: 'erro', ...base, mensagem: e.message });
+      if (e.semCadastro) return { etapa, ok: false, semCadastro: true, mensagem: e.message };
       throw e;
     }
   } finally {
