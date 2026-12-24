@@ -331,12 +331,13 @@
     document.title = n && document.hidden ? `(${n}) ONU nova · ${TITULO}` : TITULO;
   };
 
+  const naPrimaria = () => Boolean(st.aut && passoAtual().tipo === 'primaria');
   const vendoPendentes = () => Boolean(st.aut && passoAtual().tipo === 'onu');
   // Atualiza sem redesenhar a tela inteira: o filtro e o cursor ficam como estão
   // Pede ao IXC para consultar as OLTs (o "Consultar todas" do IXC). O servidor junta pedidos próximos
   async function atualizarOnus(manual = false) {
     const l = st.lista;
-    if (st.tarefa !== 'onus' || (st.aut && !vendoPendentes()) || !l?.dados || l.carregando || l.consultando || (!manual && l.auto === false)) return;
+    if (st.tarefa !== 'onus' || (st.aut && !vendoPendentes() && !(manual && naPrimaria())) || !l?.dados || l.carregando || l.consultando || (!manual && l.auto === false)) return;
     const antes = new Set(l.dados.onus.map(chaveOnu));
     let dados = null;
     l.consultando = true; desenharOnus();
@@ -350,6 +351,7 @@
     } else if (st.lista === l) desenharOnus();
     avisarNoTitulo();
     if (!st.aut || vendoPendentes()) desenharOnus();
+    desenharPrimaria();
   }
   setInterval(atualizarOnus, 60000);
   document.addEventListener('visibilitychange', avisarNoTitulo);
@@ -787,6 +789,7 @@
     st.aut.passo += n;
     direcao = n > 0 ? 1 : -1;
     if (passoAtual().tipo === 'onu') atualizarOnus();
+    if (naPrimaria()) verificarPrimaria();
     render();
     window.scrollTo(0, 0);
   }
@@ -1123,17 +1126,54 @@
       ${t && comAntiga() ? `<div class="painel login-achado"><h3>ONU que ele tem hoje</h3>${linhasDaAntiga(t)}</div>` : ''}`;
   }
 
-  function passoPrimaria() {
-    const a = st.aut; const t = a.login.atual;
+  // Conexão e pendentes de agora: o que veio com o login pode ser de minutos atrás
+  async function verificarPrimaria() {
+    const { aut } = st; const { login } = aut;
+    if (aut.conexao?.verificando) return;
+    const c = { verificando: true, idLogin: login.id };
+    aut.conexao = c;
+    desenharPrimaria();
+    atualizarOnus(true);
+    try { Object.assign(c, await api(`/api/onus/conexao/${login.atual.id}`), { em: new Date() }); } catch (e) { c.erro = e.message; }
+    c.verificando = false;
+    if (st.aut === aut && aut.conexao === c) desenharPrimaria();
+  }
+
+  function desenharPrimaria() {
+    const alvo = naPrimaria() && app.querySelector('#pergunta-primaria');
+    if (alvo) alvo.innerHTML = perguntaPrimaria();
+  }
+
+  // O que o IXC mostra e a resposta que isso indica (null = não dá para dizer). Quem responde é o atendente:
+  // online também pode ser a ONU ainda ligada no endereço antigo
+  const SESSAO_RECENTE = 2 * 3600000;
+  function pistaPrimaria() {
+    const a = st.aut; const t = a.login.atual; const c = a.conexao;
     const pendente = st.lista.dados?.onus.find((o) => mesmoSerial(o.serial, t.serial));
-    const pista = pendente ? `A ONU deste cliente está na lista de pendentes, em ${pendente.olt}, PON ${pendente.pon}. Isso indica outra primária.`
-      : a.login.online ? 'O login está online agora. Se a ONU já está ligada no endereço novo, é a mesma primária.'
-        : 'O login está offline agora. Se a ONU já está ligada no endereço novo e não subiu, é outra primária.';
-    const op = (v, nome, desc) => `<button class="opcao ${a.mesma === v ? 'sel' : ''}" data-acao="primaria" data-v="${v}"><span class="radio"></span><span><b>${nome}</b><small>${desc}</small></span></button>`;
-    return `<div class="painel"><h3>A ONU subiu sozinha no endereço novo?</h3><div class="aviso">${esc(pista)}</div>
+    if (pendente) return [`A ONU deste cliente está na lista de pendentes, em ${pendente.olt}, PON ${pendente.pon}. Isso indica outra primária.`, false];
+    if (!c || c.verificando || c.idLogin !== a.login.id) return ['Vendo a conexão do cliente agora…', null];
+    if (c.erro) return [`Não consegui ver a conexão agora: ${c.erro}`, null];
+    if (!c.online) return ['O login está offline. Se a ONU já está ligada no endereço novo, espere um minuto e verifique de novo. Se não subir, é outra primária.', null];
+    if (!c.desde) return ['O login está online, mas o IXC não informou desde quando. Confirme com o técnico se a ONU já está ligada no endereço novo.', null];
+    const desde = dataHoraBr(c.desde);
+    return Date.now() - new Date(c.desde) < SESSAO_RECENTE
+      ? [`O login conectou em ${desde}. Se a ONU foi ligada no endereço novo nesse horário, é a mesma primária.`, true]
+      : [`O login está online desde ${desde}, sem cair. A ONU pode ainda estar no endereço antigo. Confirme com o técnico.`, null];
+  }
+
+  function perguntaPrimaria() {
+    const a = st.aut; const [pista, sugerida] = pistaPrimaria();
+    const ocupado = a.conexao?.verificando || st.lista.consultando;
+    const op = (v, nome, desc) => `<button class="opcao ${a.mesma === v ? 'sel' : ''}" data-acao="primaria" data-v="${v}"><span class="radio"></span><span><b>${nome}</b>${sugerida === v ? ' <em class="selo">Sugestão</em>' : ''}<small>${desc}</small></span></button>`;
+    return `<h3>A ONU subiu sozinha no endereço novo? <button class="mini" data-acao="verificar-primaria" ${ocupado ? 'disabled' : ''}>${icone('atualizar')} ${ocupado ? 'Verificando…' : 'Verificar de novo'}</button></h3>
+      <div class="aviso" role="status">${esc(pista)}</div>
       <div class="opcoes">${op(true, 'Sim, é a mesma primária', 'Só troca a caixa e a porta no IXC. A OLT não é alterada e o cliente não cai.')}
-      ${op(false, 'Não, é outra primária', 'Desautoriza e apaga a antiga e autoriza no lugar novo.')}</div></div>
-      <div class="painel"><h3>Onde ela está hoje no IXC</h3>${linhasDaAntiga(t)}</div>`;
+      ${op(false, 'Não, é outra primária', 'Desautoriza e apaga a antiga e autoriza no lugar novo.')}</div>`;
+  }
+
+  function passoPrimaria() {
+    return `<div class="painel" id="pergunta-primaria">${perguntaPrimaria()}</div>
+      <div class="painel"><h3>Onde ela está hoje no IXC</h3>${linhasDaAntiga(st.aut.login.atual)}</div>`;
   }
 
   function passoDados() {
@@ -1853,6 +1893,7 @@
       }
       case 'processo': abrirProcesso(el.dataset.p); break;
       case 'trocar-processo': trocarProcesso(el.dataset.p); break;
+      case 'verificar-primaria': verificarPrimaria(); break;
       case 'primaria': responderPrimaria(el.dataset.v === 'true'); break;
       case 'passo-seguir': if (!faltaNoPasso()) mudarPasso(1); break;
       case 'passo-voltar': if (!st.aut.gravando && !st.aut.passos.length) mudarPasso(-1); break;
