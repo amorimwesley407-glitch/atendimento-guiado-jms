@@ -34,9 +34,10 @@
     chave: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
     menu: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
     mais: '<path d="M12 5v14M5 12h14"/>',
+    relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   };
   const icone = (nome, classe = '') => `<svg class="ico ${classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] || ''}</svg>`;
-  const ICONE_TAREFA = { atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', atendimentos: 'fala', onus: 'onus', usuarios: 'usuarios' };
+  const ICONE_TAREFA = { atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', atendimentos: 'fala', andamento: 'relogio', onus: 'onus', usuarios: 'usuarios' };
 
   // ---------- utilidades ----------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,7 +84,7 @@
     const dados = await r.json().catch(() => ({}));
     if (r.status === 401 && dados.sessao === false && eu) { eu = null; entrada.erro = dados.erro; render(); }
     if (r.status === 403 && dados.trocarSenha && eu) { eu.trocarSenha = true; render(); }
-    if (!r.ok) throw new Error(dados.erro || `Erro ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(dados.erro || `Erro ${r.status}`), { status: r.status });
     return dados;
   }
 
@@ -117,6 +118,7 @@
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
       relato: '', produto: null, situacao: null, boletoId: null, pix: {}, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
+      idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
   }
   let st = estadoInicial();
@@ -238,7 +240,7 @@
       st.resultado = t.opcoes[st.selecao[st.tela]].label;
       st.textoFinal = textoResumo();
       st.finalizado = true;
-      return render();
+      return concluirAtendimento();
     }
     if (!next || !FLUXO[next]) {
       alert(`Esta opção aponta para uma tela que não existe (${next || 'sem destino'}). Avise o responsável pelo arquivo flows.js.`);
@@ -264,20 +266,33 @@
 
   // Abre uma tarefa do menu, sempre do zero (null = menu inicial)
   function irPara(tarefa) {
+    if (st.retorno && !st.finalizado) soltarRetorno(st.retorno.id);
     st = estadoInicial();
     st.tarefa = tarefa;
     recuperado = false;
+    if (tarefa !== 'andamento') retornos.sucesso = '';
     apagarRascunho();
     if (tarefa === 'onus') carregarStatus(); // a gravação pode ter sido pausada ou o perfil mudado
     if (tarefa === 'os' || tarefa === 'atendimentos' || tarefa === 'onus') carregarLista(); // já desenha a tela
     else render();
     if (tarefa === 'usuarios') carregarUsuarios();
+    if (!tarefa || tarefa === 'andamento') carregarRetornos();
     window.scrollTo(0, 0);
   }
 
   const emAndamento = () => st.tarefa === 'atendimento' && !st.finalizado && st.historico.length > 0;
+  // Só com cliente e contrato confirmados. Quem quer contratar ainda não tem cadastro: nome e telefone são digitados.
+  // Um retorno já aberto sempre pode ser reagendado
+  function podeAgendar() {
+    if (!st.historico.length) return false;
+    const querContratar = FLUXO.s01.opcoes[st.selecao.s01]?.next === 'pendente_comercial';
+    return Boolean(st.retorno || querContratar || (st.cliente && st.identidadeValidada && st.contrato));
+  }
+  const perguntaSair = () => (st.retorno
+    ? `${st.retorno.nome} continua em “Em andamento”, no ponto em que estava antes. O que você fez agora não fica guardado.\n\nPara guardar, use “Agendar retorno”. Sair mesmo assim?`
+    : 'Há um atendimento em andamento. Sair vai descartá-lo.' + (podeAgendar() ? '\n\nSe o cliente vai continuar depois, use “Agendar retorno”. Sair mesmo assim?' : ' Continuar?'));
   function sairPara(tarefa) {
-    if (!emAndamento() || confirm('Há um atendimento em andamento. Sair vai descartá-lo. Continuar?')) irPara(tarefa);
+    if (!emAndamento() || confirm(perguntaSair())) irPara(tarefa);
   }
 
   // ---------- carregamento de dados ----------
@@ -328,7 +343,7 @@
   const TITULO = document.title;
   const avisarNoTitulo = () => {
     const n = st.tarefa === 'onus' ? st.lista?.novas?.size || 0 : 0;
-    document.title = n && document.hidden ? `(${n}) ONU nova · ${TITULO}` : TITULO;
+    document.title = !document.hidden ? TITULO : retornos.aviso ? `Retorno às ${horaDe(retornos.aviso.quando)} · ${TITULO}` : n ? `(${n}) ONU nova · ${TITULO}` : TITULO;
   };
 
   const naPrimaria = () => Boolean(st.aut && passoAtual().tipo === 'primaria');
@@ -693,7 +708,7 @@
       <div class="menu ${cascata ? 'cascata' : ''}">${[...MENU, ...(eu?.perfil === 'admin' ? [MENU_USUARIOS] : [])].map((m) => `
         <button class="cartao ${m.destaque ? 'destaque' : ''}" data-acao="tarefa" data-t="${esc(m.tarefa)}">
           <span class="icone">${icone(ICONE_TAREFA[m.tarefa] || 'seta')}</span>
-          <span><b>${esc(m.label)}</b><small>${esc(m.desc || '')}</small></span>
+          <span><b>${esc(m.label)}${m.tarefa === 'andamento' ? ` <span id="conta-retornos">${contaRetornos()}</span>` : ''}</b><small>${esc(m.desc || '')}</small></span>
           <span class="seta">${icone('seta')}</span></button>`).join('')}
       </div></main>`;
   }
@@ -1555,12 +1570,305 @@
 
   function telaTarefa() {
     const m = [...MENU, MENU_USUARIOS].find((x) => x.tarefa === st.tarefa);
-    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, atendimentos: corpoAtendimentos, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
+    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, atendimentos: corpoAtendimentos, andamento: corpoAndamento, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
     // Dentro de um processo, o título é o nome dele e a seta volta um nível. Para o menu, só o botão do topo
     const dentro = st.aut ? [PROCESSOS_ONU[st.aut.processo].nome, 'fechar-autorizar'] : st.hist ? ['Histórico de autorizações', 'fechar-historico'] : null;
     return `<main class="conteudo">${avisosGerais()}
       ${dentro ? `<button class="voltar-nivel" data-acao="${dentro[1]}" ${st.aut?.gravando ? 'disabled' : ''}>${icone('esquerda')} ${esc(m?.label || 'Voltar')}</button>` : ''}
       <div class="titulo"><h1>${esc(dentro ? dentro[0] : m?.label || '')}</h1></div>${corpoT}</main>`;
+  }
+
+  // ---------- em andamento: retornos combinados com o cliente ----------
+  // Guardados no servidor (dados/andamento.json) e vistos por toda a equipe, até alguém finalizar
+  const retornos = { itens: null, motivos: [], resultados: [], equipe: [], erro: '', meus: false, sucesso: '', aviso: null, avisados: new Set() };
+  const horaDe = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const doisDigitos = (n) => String(n).padStart(2, '0');
+  const dataLocal = (d) => `${d.getFullYear()}-${doisDigitos(d.getMonth() + 1)}-${doisDigitos(d.getDate())}`;
+  const ehHoje = (iso) => dataLocal(new Date(iso)) === dataLocal(new Date());
+  const atrasado = (x) => new Date(x.quando) < Date.now();
+
+  function limparRetornos() {
+    Object.assign(retornos, { itens: null, erro: '', meus: false, sucesso: '', aviso: null });
+    retornos.avisados.clear();
+    fecharJanela();
+    desenharAviso();
+  }
+
+  async function carregarRetornos() {
+    if (!eu || eu.trocarSenha) return;
+    const quem = eu.usuario;
+    try {
+      const r = await api('/api/andamento');
+      if (eu?.usuario !== quem) return;
+      Object.assign(retornos, r, { erro: '' });
+    } catch (e) { retornos.erro = e.message; }
+    desenharRetornos();
+    avisarRetornos();
+  }
+  setInterval(carregarRetornos, 60000);
+
+  // Só os pedaços que mudam: a tela não pisca e o que está aberto continua aberto
+  function desenharRetornos() {
+    const conta = app.querySelector('#conta-retornos');
+    if (conta) conta.innerHTML = contaRetornos();
+    const alvo = app.querySelector('#lista-andamento');
+    if (alvo && !alvo.contains(document.activeElement?.closest('select'))) alvo.innerHTML = listaAndamento();
+  }
+
+  function contaRetornos() {
+    const l = retornos.itens || [];
+    const atrasados = l.filter(atrasado).length;
+    const hoje = l.filter((x) => !atrasado(x) && ehHoje(x.quando)).length;
+    return (atrasados ? `<span class="situacao ocupada">${atrasados} ${atrasados === 1 ? 'atrasado' : 'atrasados'}</span> ` : '')
+      + (hoje ? `<span class="situacao espera">${hoje} hoje</span>` : '');
+  }
+
+  // Avisa o responsável 10 minutos antes (ou logo que ele abrir o painel, se passou há menos de 1 hora)
+  function avisarRetornos() {
+    const l = retornos.itens || [];
+    const falta = (x) => new Date(x.quando) - Date.now();
+    const chave = (x) => `${x.id}|${x.quando}`;
+    // Já resolvido, remarcado ou passado para outra pessoa
+    if (retornos.aviso && !l.some((x) => chave(x) === chave(retornos.aviso) && x.responsavel === eu?.usuario && !x.atendendo)) retornos.aviso = null;
+    if (!retornos.aviso) {
+      const x = l.find((y) => y.responsavel === eu?.usuario && !y.atendendo && falta(y) <= 10 * 60000 && falta(y) > -60 * 60000 && !retornos.avisados.has(chave(y)));
+      if (x) { retornos.avisados.add(chave(x)); retornos.aviso = x; }
+    }
+    desenharAviso();
+  }
+
+  // Fora do #app, que é redesenhado a cada clique
+  const caixaAviso = document.createElement('div');
+  caixaAviso.className = 'aviso-retorno';
+  caixaAviso.setAttribute('role', 'status');
+  caixaAviso.hidden = true;
+  document.body.appendChild(caixaAviso);
+  function desenharAviso() {
+    const x = eu && retornos.aviso;
+    caixaAviso.hidden = !x;
+    caixaAviso.innerHTML = x ? `${icone('relogio')}<span><b>${atrasado(x) ? 'Retorno atrasado' : 'Retorno'} às ${horaDe(x.quando)}</b><small>${esc(x.nome)} · ${esc(x.motivo)}</small></span>
+      <button class="mini" data-ver="1">Ver lista</button><button class="mini claro" data-fechar="1" aria-label="Fechar aviso">${icone('x')}</button>` : '';
+    avisarNoTitulo();
+  }
+  caixaAviso.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    if (b.dataset.ver) {
+      if (!podeSairDaOnu() || (emAndamento() && !confirm(perguntaSair()))) return;
+      irPara('andamento');
+    }
+    retornos.aviso = null;
+    avisarRetornos(); // pode haver outro na mesma hora
+  });
+
+  // ---------- janela com formulário (fora do #app, para não perder o que foi digitado) ----------
+  let janela = null;
+  function fecharJanela() { if (janela) { const j = janela; janela = null; j.close(); j.remove(); } }
+  function abrirJanela(titulo, campos, botao, enviar) {
+    fecharJanela();
+    const d = document.createElement('dialog');
+    d.className = 'popup pequena entra';
+    d.setAttribute('aria-label', titulo);
+    d.innerHTML = `<div class="popup-topo"><h3>${esc(titulo)}</h3><button class="mini claro" type="button" data-fechar="1" aria-label="Fechar">${icone('x')}</button></div>
+      <form>${campos}<div class="erro" role="alert" hidden></div>
+      <div class="acoes-janela"><button class="secundario" type="button" data-fechar="1">Cancelar</button><button class="primario" type="submit">${esc(botao)}</button></div></form>`;
+    janela = d;
+    document.body.appendChild(d);
+    d.addEventListener('click', (ev) => { if (ev.target.closest('[data-fechar]')) fecharJanela(); });
+    d.addEventListener('cancel', (ev) => { ev.preventDefault(); fecharJanela(); });
+    d.querySelector('form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const b = d.querySelector('[type="submit"]'); const erro = d.querySelector('.erro');
+      if (b.disabled) return;
+      b.disabled = true; erro.hidden = true;
+      try {
+        await enviar(Object.fromEntries(new FormData(ev.target)));
+        if (janela === d) fecharJanela();
+      } catch (e) { erro.textContent = e.message; erro.hidden = false; b.disabled = false; }
+    });
+    d.showModal();
+  }
+
+  const opcoesDe = (l, atual) => `<option value="">Escolha…</option>${l.map((x) => `<option ${x === atual ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
+  const camposQuando = () => {
+    const limite = new Date(Date.now() + 90 * 86400000);
+    return `<div class="form-linha"><label class="campo"><span>Dia combinado</span><input type="date" name="dia" required min="${dataLocal(new Date())}" max="${dataLocal(limite)}" value="${dataLocal(new Date())}"></label>
+      <label class="campo"><span>Horário</span><input type="time" name="hora" required></label></div>`;
+  };
+  // O horário é o do computador do atendente, mesmo que a VM esteja em outro fuso
+  function lerQuando(d) {
+    const q = new Date(`${d.dia}T${d.hora}`);
+    if (isNaN(q)) throw new Error('Informe o dia e o horário combinados');
+    return q.toISOString();
+  }
+
+  // Usado nos gráficos: o motivo é a opção marcada na tela "motivo", sem o relato do cliente
+  function estatistica() {
+    const id = Object.keys(FLUXO).find((k) => FLUXO[k].tipo === 'motivo');
+    return { motivo: st.registro.find((p) => p.num === FLUXO[id]?.num)?.escolha || '', produto: st.produto || '', inicio: st.inicio };
+  }
+
+  function abrirAgendar() {
+    if (!retornos.motivos.length) { carregarRetornos(); return alert('Ainda estou carregando a lista de retornos. Tente de novo em alguns segundos.'); }
+    const r = st.retorno; const val = st.identidadeValidada; const c = val ? st.cliente : null;
+    abrirJanela(r ? 'Agendar outro retorno' : 'Agendar retorno', `<p class="dica sob">O atendimento fica em “Em andamento”, neste passo, até alguém finalizar.</p>
+      <label class="campo"><span>Cliente</span><input name="nome" required maxlength="100" value="${esc(c?.nome || r?.nome || '')}"></label>
+      <label class="campo"><span>Telefone para contato</span><input name="telefone" type="tel" required maxlength="30" value="${esc(r?.telefone || c?.telefone || '')}" placeholder="(11) 90000-0000"></label>
+      ${camposQuando()}
+      <label class="campo"><span>Motivo</span><select name="motivo" required>${opcoesDe(retornos.motivos, r?.motivo)}</select></label>
+      <label class="campo"><span>Observação (opcional)</span><textarea name="observacao" rows="3" maxlength="500" placeholder="Ex.: falta testar pelo cabo. Falar com a esposa.">${esc(r?.observacao || '')}</textarea></label>`, 'Salvar retorno', salvarRetorno);
+  }
+
+  async function salvarRetorno(d) {
+    const pedido = st;
+    const { idAtendimento, tela: t, historico, selecao, checks, campos, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, registro, resultado, inicio } = st;
+    // Sem identidade validada, o cadastro consultado não fica guardado: a busca é feita de novo
+    const docliente = identidadeValidada ? { busca, cliente, contratos, contrato, identidadeValidada } : {};
+    const quando = lerQuando(d);
+    try {
+      await apiGravar('/api/andamento', {
+        id: st.retorno?.id, nome: d.nome, telefone: d.telefone, motivo: d.motivo, observacao: d.observacao, quando,
+        contrato: identidadeValidada ? contrato?.id : null, idCliente: identidadeValidada ? cliente?.id : null, passo: tela().titulo, versaoFluxo, estatistica: estatistica(),
+        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, registro, resultado, inicio, ...docliente },
+      });
+    } catch (e) {
+      if (e.status !== 404 || !st.retorno) throw e;
+      st.retorno = null; // outra pessoa finalizou enquanto este atendimento estava aberto
+      throw new Error('Outra pessoa finalizou este retorno. Clique em salvar de novo para criar um novo.');
+    }
+    if (st !== pedido) return;
+    st.retorno = null; // já foi solto pelo servidor
+    retornos.sucesso = `Retorno de ${d.nome} salvo para ${dataHoraBr(quando)}.`;
+    irPara('andamento');
+  }
+
+  function soltarRetorno(id) { apiGravar(`/api/andamento/${id}/soltar`).catch(() => { /* a trava vence sozinha */ }); }
+
+  async function retomarRetorno(id, forcar = false) {
+    let item;
+    try { item = await apiGravar(`/api/andamento/${id}/retomar`, { forcar }); } catch (e) {
+      if (e.status === 409 && !forcar) { if (confirm(`${e.message}\n\nAbrir mesmo assim?`)) await retomarRetorno(id, true); return; }
+      alert(e.message);
+      return carregarRetornos();
+    }
+    const { dados } = item;
+    st = { ...estadoInicial(), ...dados, tarefa: 'atendimento', retorno: { id: item.id, nome: item.nome, telefone: item.telefone, quando: item.quando, motivo: item.motivo, observacao: item.observacao, tentativas: item.tentativas.length } };
+    // O roteiro mudou desde então: as opções são guardadas pela posição. Volta ao começo da análise, com o cliente já escolhido
+    if (item.versaoFluxo !== versaoFluxo || !FLUXO[st.tela]) {
+      const ini = st.contrato ? Object.keys(FLUXO).find((k) => FLUXO[k].tipo === 'resumo') : 's02';
+      Object.assign(st, { tela: ini, historico: ['s01'], selecao: {}, checks: {}, resultado: null });
+      st.retorno.roteiroMudou = true;
+    }
+    delete st.selecao.s06; // a sugestão do diagnóstico depende dos dados de agora
+    recuperado = false; retornos.sucesso = '';
+    direcao = 1;
+    render();
+    window.scrollTo(0, 0);
+    if (st.contrato) carregarResumo(true);
+  }
+
+  function avisoRetomado() {
+    const r = st.retorno;
+    if (!r) return '';
+    return `<div class="aviso novidade"><b>Retorno de ${esc(r.nome)}</b> · ${esc(r.telefone)} · combinado para ${esc(dataHoraBr(r.quando))}<br>
+      ${esc(r.motivo)}${r.observacao ? `: ${esc(r.observacao)}` : ''}. Confirme que está falando com o cliente antes de passar dados.
+      ${r.roteiroMudou ? '<br>O roteiro foi atualizado depois do agendamento, então o atendimento voltou ao começo da análise.' : ''}</div>`;
+  }
+
+  // Registra o resultado para os gráficos e, se era um retorno, tira da lista
+  async function concluirAtendimento() {
+    const pedido = st;
+    st.envio = 'enviando'; render();
+    try {
+      await apiGravar('/api/andamento/concluir', {
+        id: st.retorno?.id, idAtendimento: st.idAtendimento, resultado: st.resultado, estatistica: estatistica(),
+        contrato: st.contrato?.id, idCliente: st.cliente?.id,
+      });
+      pedido.envio = 'ok';
+    } catch (e) { pedido.envio = e.message; }
+    if (st === pedido) render();
+    if (pedido.retorno) carregarRetornos();
+  }
+
+  function avisoEnvio() {
+    if (!st.envio || st.envio === 'ok') return '';
+    if (st.envio === 'enviando') return '<p class="dica">Registrando… <button class="mini" data-acao="reenviar-conclusao">Tentar de novo</button></p>';
+    return `<div class="aviso">O atendimento terminou, mas não foi registrado no painel${st.retorno ? ' e o cliente continua em “Em andamento”' : ''}: ${esc(st.envio)} <button class="mini" data-acao="reenviar-conclusao">Tentar de novo</button></div>`;
+  }
+
+  const retornoPorId = (id) => retornos.itens?.find((x) => x.id === id);
+
+  function abrirRemarcar(id, naoAtendeu) {
+    const x = retornoPorId(id);
+    if (!x) return;
+    abrirJanela(naoAtendeu ? 'Cliente não atendeu' : 'Mudar o horário', `<p class="dica sob">${esc(x.nome)}. ${naoAtendeu ? `Esta será a ${x.tentativas.length + 1}ª tentativa registrada. Quando tentar de novo?` : `Hoje está para ${esc(dataHoraBr(x.quando))}.`}</p>${camposQuando()}`,
+      'Salvar horário', async (d) => {
+        await apiGravar(`/api/andamento/${id}/remarcar`, { quando: lerQuando(d), naoAtendeu });
+        retornos.sucesso = '';
+        await carregarRetornos();
+      });
+  }
+
+  function abrirFinalizar(id) {
+    const x = retornoPorId(id);
+    if (!x) return;
+    abrirJanela('Finalizar atendimento', `<p class="dica sob">${esc(x.nome)} sai de “Em andamento”. Não dá para desfazer.</p>
+      <label class="campo"><span>Resultado</span><select name="resultado" required>${opcoesDe(retornos.resultados, x.tentativas.length >= 3 ? 'Cliente não respondeu' : '')}</select></label>`,
+    'Finalizar', async (d) => {
+      await apiGravar(`/api/andamento/${id}/finalizar`, { resultado: d.resultado });
+      retornos.sucesso = `Atendimento de ${x.nome} finalizado.`;
+      await carregarRetornos();
+    });
+  }
+
+  async function passarRetorno(id, usuario) {
+    document.activeElement?.blur(); // libera a lista para ser redesenhada
+    const x = retornoPorId(id); const para = retornos.equipe.find((y) => y.usuario === usuario);
+    if (x && para && confirm(`Passar o retorno de ${x.nome} para ${para.nome}?`)) {
+      try { await apiGravar(`/api/andamento/${id}/passar`, { usuario }); } catch (e) { alert(e.message); }
+    }
+    carregarRetornos();
+  }
+
+  function corpoAndamento() {
+    return `<div class="pilha"><div class="painel"><div class="filtros onus">
+        <label><input type="checkbox" data-acao="ret-meus" ${retornos.meus ? 'checked' : ''}> Só os meus</label>
+        <button class="mini" data-acao="ret-recarregar">${icone('atualizar')} Atualizar</button></div>
+      <p class="dica">Para colocar um cliente aqui, use “Agendar retorno” no rodapé do atendimento guiado.</p></div>
+      <div id="lista-andamento">${listaAndamento()}</div></div>`;
+  }
+
+  function listaAndamento() {
+    const r = retornos;
+    const erro = r.erro ? `<div class="erro">Não consegui atualizar a lista: ${esc(r.erro)}</div>` : '';
+    if (!r.itens) return erro || '<p class="carregando"><span class="spin"></span> Abrindo…</p>';
+    const l = r.itens.filter((x) => !r.meus || x.responsavel === eu.usuario);
+    const grupos = [
+      ['Atrasados', 'ocupada', l.filter(atrasado)],
+      ['Hoje', 'espera', l.filter((x) => !atrasado(x) && ehHoje(x.quando))],
+      ['Próximos dias', 'propria', l.filter((x) => !atrasado(x) && !ehHoje(x.quando))],
+    ].filter(([, , g]) => g.length);
+    return `${erro}${r.sucesso ? `<div class="aviso novidade" role="status">${esc(r.sucesso)}</div>` : ''}
+      ${grupos.length ? grupos.map(([nome, cor, g]) => `<div class="painel"><h3>${nome} <span class="situacao ${cor}">${g.length}</span></h3>${g.map(cartaoRetorno).join('')}</div>`).join('')
+    : `<div class="painel"><p class="dica">${r.meus && r.itens.length ? 'Nenhum retorno seu. Desmarque “Só os meus” para ver os da equipe.' : 'Nenhum retorno combinado.'}</p></div>`}`;
+  }
+
+  function cartaoRetorno(x) {
+    const n = x.tentativas.length;
+    const outro = x.atendendo && x.atendendo.usuario !== eu.usuario;
+    const equipe = r => r.some((y) => y.usuario === x.responsavel) ? r : [{ usuario: x.responsavel, nome: `${x.responsavelNome} (desativado)` }, ...r];
+    return `<article class="retorno"><div class="retorno-hora"><b>${horaDe(x.quando)}</b><small>${ehHoje(x.quando) ? 'hoje' : esc(new Date(x.quando).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }))}</small></div>
+      <div class="retorno-corpo"><b>${esc(x.nome)}</b>${x.contrato ? ` <small>Contrato ${esc(x.contrato)}</small>` : ''}
+        <p>${esc(x.telefone)} <button class="mini" data-acao="copiar-texto" data-texto="${esc(x.telefone)}">Copiar</button></p>
+        <p>${esc(x.motivo)}${x.observacao ? `: ${esc(x.observacao)}` : ''}</p>
+        <small>Parou em: ${esc(x.passo)}${n ? ` · ${n} ${n === 1 ? 'tentativa' : 'tentativas'} sem resposta` : ''}</small>
+        ${n >= 3 ? '<div class="aviso">O cliente já não atendeu 3 vezes ou mais. Avalie finalizar como “Cliente não respondeu”.</div>' : ''}
+        ${outro ? `<div class="aviso">${esc(x.atendendo.nome)} está atendendo este cliente agora.</div>` : ''}</div>
+      <div class="retorno-acoes"><button class="mini forte" data-acao="ret-retomar" data-id="${x.id}">Retomar</button>
+        <button class="mini" data-acao="ret-nao-atendeu" data-id="${x.id}">Não atendeu</button>
+        <button class="mini" data-acao="ret-remarcar" data-id="${x.id}">Mudar horário</button>
+        <button class="mini" data-acao="ret-finalizar" data-id="${x.id}">Finalizar</button>
+        <label>Responsável <select data-acao="ret-passar" data-id="${x.id}">${equipe(retornos.equipe).map((y) => `<option value="${esc(y.usuario)}" ${y.usuario === x.responsavel ? 'selected' : ''}>${esc(y.nome)}</option>`).join('')}</select></label></div></article>`;
   }
 
   // ---------- login ----------
@@ -1621,6 +1929,7 @@
     await carregarStatus();
     if (!podeSalvar) { recuperarRascunho(); podeSalvar = true; }
     render();
+    carregarRetornos();
   }
 
   async function enviarEntrada(form) {
@@ -1646,11 +1955,12 @@
   }
 
   async function sair() {
-    if (!podeSairDaOnu() || (emAndamento() && !confirm('Há um atendimento em andamento. Sair vai descartá-lo. Continuar?'))) return;
+    if (!podeSairDaOnu() || (emAndamento() && !confirm(perguntaSair()))) return;
     try { await apiGravar('/api/sair'); } catch (e) { /* a sessão pode já ter acabado */ }
     entrada.ultimo = eu?.usuario;
     entrada.usuario = eu?.usuario || '';
     eu = null; trocandoSenha = false;
+    limparRetornos();
     st = estadoInicial();
     apagarRascunho();
     Object.assign(entrada, { erro: '', enviando: false });
@@ -1790,6 +2100,7 @@
   }
 
   function desenhar() {
+    if (!eu) fecharJanela(); // sessão vencida: a janela cobriria a tela de entrar
     if (!eu || eu.trocarSenha || trocandoSenha) {
       const f = document.activeElement;
       const foco = f?.matches?.('#app form input[name]') && f.name;
@@ -1812,6 +2123,7 @@
       app.innerHTML = `${cabecalho()}<main class="conteudo"><div class="final">
         <span class="selo-ok">${icone('check', 'desenha')}</span>
         <h1>Atendimento finalizado</h1><p>Resultado: <b>${esc(st.resultado)}</b></p>
+        ${avisoEnvio()}
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
         <div class="acoes-final"><button class="mini" data-acao="copiar-resumo">${icone('copiar')} Copiar resumo</button>
         <button class="mini" data-acao="menu">Menu</button>
@@ -1825,7 +2137,7 @@
       ${cabecalho()}
       ${stepper(t)}
       <main class="conteudo">
-        ${avisosGerais()}
+        ${avisosGerais()}${avisoRetomado()}
         <div class="titulo"><h1>${esc(t.titulo)}</h1>
           <span class="ref">${st.contrato ? `Contrato ${esc(st.contrato.id)}${st.cliente ? ' · ' + esc(primeiroNome(st.cliente.nome)) : ''}` : ''}</span></div>
         <div class="fala"><span class="aspas">${icone('fala')}</span><div><small>Fala sugerida</small><p>${esc(falaDe(t))}</p></div>
@@ -1835,6 +2147,7 @@
       <footer class="rodape">
         <button class="secundario" data-acao="voltar">${icone('esquerda')} ${st.historico.length ? 'Voltar' : 'Menu'}</button>
         <span class="status ${ok ? 'ok' : ''}">${esc(dica)}</span>
+        ${podeAgendar() ? `<button class="secundario" data-acao="agendar-retorno" aria-label="Agendar retorno" title="Agendar retorno: o cliente não está em casa ou vai continuar depois">${icone('relogio')} <span class="texto-retorno">Agendar retorno</span></button>` : ''}
         <span class="num">Tela ${esc(t.num)}</span>
         <button class="primario" data-acao="avancar" ${ok ? '' : 'disabled'}>${esc(t.botao || 'Próximo')} ${icone('direita')}</button>
       </footer>`;
@@ -1881,6 +2194,13 @@
       case 'opcao': st.selecao[st.tela] = Number(el.dataset.i); render(); break;
       case 'avancar': recuperado = false; avancar(); break;
       case 'voltar': voltar(); break;
+      case 'agendar-retorno': abrirAgendar(); break;
+      case 'reenviar-conclusao': concluirAtendimento(); break;
+      case 'ret-retomar': retomarRetorno(el.dataset.id); break;
+      case 'ret-nao-atendeu': abrirRemarcar(el.dataset.id, true); break;
+      case 'ret-remarcar': abrirRemarcar(el.dataset.id, false); break;
+      case 'ret-finalizar': abrirFinalizar(el.dataset.id); break;
+      case 'ret-recarregar': carregarRetornos(); break;
       case 'novo': if (podeSairDaOnu()) sairPara('atendimento'); break;
       case 'menu': if (podeSairDaOnu()) sairPara(null); break;
       case 'tarefa': irPara(el.dataset.t); break;
@@ -1961,6 +2281,10 @@
       carregarLista({ status: el.value, pagina: 1 });
     } else if (acao === 'os-ordem') {
       carregarLista({ ordem: el.value, pagina: 1 });
+    } else if (acao === 'ret-passar') {
+      passarRetorno(el.dataset.id, el.value);
+    } else if (acao === 'ret-meus') {
+      retornos.meus = el.checked; desenharRetornos();
     } else if (acao === 'boleto') {
       st.boletoId = el.dataset.id; render();
     } else if (acao === 'usr-perfil') {

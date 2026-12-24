@@ -7,6 +7,7 @@ const config = require('./src/env');
 const servicos = require('./src/servicos');
 const autorizar = require('./src/autorizar');
 const usuarios = require('./src/usuarios');
+const andamento = require('./src/andamento');
 const { validarFluxo } = require('./src/validar-fluxo');
 
 const PUBLICO = path.join(__dirname, 'public');
@@ -137,6 +138,22 @@ const rotas = [
     });
   }, 'admin'],
 
+  // ---- Em andamento (retornos combinados; fica só no painel) ----
+  ['GET', /^\/api\/andamento$/, async () => ({ ...andamento.listar(), equipe: usuarios.listar().filter((x) => x.ativo).map(({ usuario, nome }) => ({ usuario, nome })) })],
+
+  ['POST', /^\/api\/andamento$/, async (corpo, m, u) => andamento.agendar(corpo, u)],
+
+  ['POST', /^\/api\/andamento\/concluir$/, async (corpo, m, u) => andamento.concluir(corpo, u)],
+
+  ['POST', /^\/api\/andamento\/([a-f0-9]{16})\/(retomar|soltar|remarcar|passar|finalizar)$/, async (corpo, m, u) => {
+    const [, id, acao] = m;
+    if (acao === 'soltar') return andamento.soltar(id, u);
+    if (acao !== 'passar') return andamento[acao](id, corpo, u);
+    const para = usuarios.listar().find((x) => x.ativo && x.usuario === corpo.usuario);
+    if (!para) throw erro('Escolha alguém da equipe que esteja ativo');
+    return andamento.passar(id, para, u);
+  }],
+
   // ---- Autorizar ONU (grava no IXC e na OLT) ----
   ['POST', /^\/api\/onus\/autorizar\/liberar$/, async (corpo, m, u) => {
     const g = await autorizar.liberar(corpo, u);
@@ -204,10 +221,10 @@ function lerToken(req) {
 const cookieSessao = (token) => `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${12 * 3600}`;
 const cookieApagado = `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 
-function lerCorpo(req) {
+function lerCorpo(req, maximo = 10000) {
   return new Promise((resolve, reject) => {
     let t = '';
-    req.on('data', (c) => { t += c; if (t.length > 10000) { reject(erro('Pedido grande demais', 413)); req.destroy(); } });
+    req.on('data', (c) => { t += c; if (t.length > maximo) { reject(erro('Pedido grande demais', 413)); req.destroy(); } });
     req.on('end', () => { try { const d = JSON.parse(t || '{}'); resolve(d && typeof d === 'object' ? d : {}); } catch { reject(erro('Pedido inválido')); } });
     req.on('error', reject);
   });
@@ -245,6 +262,7 @@ async function tratarApi(req, res, url) {
     }
     if (rota === 'POST /api/sair') {
       autorizar.esquecer(u);
+      andamento.soltarDe(u);
       usuarios.sair(token);
       if (u) log(`SAIU ${u.usuario}`);
       return json(res, 200, { ok: true }, { 'Set-Cookie': cookieApagado });
@@ -268,7 +286,7 @@ async function tratarApi(req, res, url) {
       if (permissao && !usuarios.pode(u, permissao)) {
         throw erro(permissao === 'gravar' ? 'O seu perfil não grava ONU. Peça a alguém do Suporte/NOC.' : 'Só o administrador pode fazer isso.', 403);
       }
-      const entrada = metodo === 'POST' ? await lerCorpo(req) : url.searchParams;
+      const entrada = metodo === 'POST' ? await lerCorpo(req, url.pathname === '/api/andamento' ? 100000 : undefined) : url.searchParams; // o ponto do atendimento é maior
       return json(res, 200, await fn(entrada, m, u, token));
     }
     return json(res, 404, { erro: 'Rota não encontrada' });

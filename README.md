@@ -80,6 +80,23 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 - Sem login, nenhuma consulta responde. O painel só atende pelos endereços
   `localhost` e `127.0.0.1` e pelos que estiverem em `PAINEL_HOSTS` no `.env`.
 
+## Em andamento (retornos)
+
+Quando o cliente não está em casa ou vai continuar depois, o botão **Agendar
+retorno**, no rodapé do atendimento guiado, guarda o ponto do atendimento com o
+dia, o horário, o telefone e o motivo. O cliente fica em **Em andamento** até
+alguém finalizar. O botão aparece depois de validar a identidade e escolher o
+contrato, ou direto em "Quero contratar", que não tem cadastro. Toda a equipe vê a lista. O responsável recebe um aviso 10
+minutos antes, com o painel aberto.
+
+- Fica só no painel (`dados/andamento.json`): nada é gravado no IXC.
+- Esse arquivo tem nome, telefone, documento e endereço de clientes. Proteja a
+  pasta `dados/` e inclua no backup.
+- Ao finalizar, os dados do cliente saem do arquivo. Em `dados/atendimentos.jsonl`
+  sobra só o que os gráficos usam: data, atendente, motivo, resultado, tentativas
+  e os códigos do contrato e do cliente. Os atendimentos sem retorno também
+  entram nesse registro ao serem finalizados.
+
 ## Usuários e perfis
 
 Cada pessoa entra com o próprio usuário e senha. O nome dela aparece nas falas,
