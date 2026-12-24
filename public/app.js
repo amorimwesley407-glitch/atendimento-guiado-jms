@@ -482,6 +482,10 @@
   }
 
   // ---------- painéis com dados do IXC ----------
+  // O endereço pode ser do contrato ou do cadastro do cliente: a tela diz qual, para ninguém ir ao ponto errado
+  const textoEndereco = (x) => `${esc(x.endereco || '—')}${x.enderecoDoCliente ? '<br><small>endereço do cadastro do cliente</small>' : ''}`;
+  const avisoEndereco = (x) => (x?.enderecoRepetido ? '<div class="aviso sob"><b>Confirme o endereço com o cliente.</b> Ele tem mais de um contrato usando o endereço do cadastro, e um deles pode ser de outro local.</div>' : '');
+
   function painelContrato() {
     const r = st.resumo; const c = r.contrato;
     const login = r.conexao[0];
@@ -495,8 +499,8 @@
           ['Status do contrato', esc(c.statusTexto), c.status === 'A' ? 'bom' : 'atencao'],
           ['Status de acesso', esc(c.statusInternetTexto), c.statusInternet === 'A' ? 'bom' : 'ruim'],
           ['Tempo de contrato', c.mesesDeContrato != null ? `${c.mesesDeContrato} meses` : '—'],
-          ['Endereço', esc(c.endereco || '—')],
-        ])}
+          ['Endereço', textoEndereco(c)],
+        ])}${avisoEndereco(c)}
       </div>
       <div class="painel"><h3>Financeiro e conexão</h3>
         ${linhas([
@@ -650,8 +654,8 @@
         html += `<div class="opcoes">${st.contratos.map((ct) => `
           <button class="opcao ${st.contrato?.id === ct.id ? 'sel' : ''}" data-acao="contrato" data-id="${esc(ct.id)}">
             <span class="radio"></span><span><b>${esc(ct.id)} · ${esc(ct.plano)}</b>
-            <small>${esc(ct.endereco)} · ${esc(ct.statusTexto)} · acesso ${esc(ct.statusInternetTexto.toLowerCase())}</small></span>
-          </button>`).join('')}</div>`;
+            <small>${esc(ct.endereco || 'sem endereço')}${ct.enderecoDoCliente ? ' (do cadastro do cliente)' : ''} · ${esc(ct.statusTexto)} · acesso ${esc(ct.statusInternetTexto.toLowerCase())}</small></span>
+          </button>`).join('')}</div>${avisoEndereco(st.contrato ? (st.resumo ? null : st.contratos.find((ct) => ct.id === st.contrato.id)) : st.contratos.find((ct) => ct.enderecoRepetido))}`;
       }
       html += '</div>';
     }
@@ -1137,7 +1141,7 @@
         <div class="sugestoes" data-tipo="login" role="listbox" aria-label="Logins encontrados" hidden></div></div>
       ${achados}
       <div class="login-achado">${l ? linhas([['Login', `${esc(l.login)} · ${l.online ? 'online' : 'offline'}`], ['Cliente', esc(l.cliente || '—')],
-    ['Contrato', l.contrato ? esc(`${l.contrato.id} · ${l.contrato.plano} · ${l.contrato.statusTexto || ''}`) : '—'], ['Endereço', esc(l.endereco || '—')]]) : ''}
+    ['Contrato', l.contrato ? esc(`${l.contrato.id} · ${l.contrato.plano} · ${l.contrato.statusTexto || ''}`) : '—'], ['Endereço', textoEndereco(l)]]) + avisoEndereco(l) : ''}
       ${l && !l.contrato ? '<div class="aviso sob">Este login não está ligado a um contrato no IXC.</div>' : ''}
       ${problema ? `<div class="aviso sob">${problema}</div>` : ''}</div></div>
       ${t && comAntiga() ? `<div class="painel login-achado"><h3>ONU que ele tem hoje</h3>${linhasDaAntiga(t)}</div>` : ''}`;

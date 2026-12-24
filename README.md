@@ -97,6 +97,13 @@ minutos antes, com o painel aberto.
   e os códigos do contrato e do cliente. Os atendimentos sem retorno também
   entram nesse registro ao serem finalizados.
 
+## Endereço do contrato
+
+Cada contrato mostra o próprio endereço. Quando, no IXC, ele está marcado para usar o
+endereço padrão do cliente, o painel mostra o do cadastro e avisa de onde veio. Se o
+cliente tem mais de um contrato em uso nessa situação, pede para confirmar o endereço:
+pode ser um segundo ponto cadastrado sem o endereço dele.
+
 ## Usuários e perfis
 
 Cada pessoa entra com o próprio usuário e senha. O nome dela aparece nas falas,

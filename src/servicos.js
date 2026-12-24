@@ -178,6 +178,20 @@ function mapContrato(c) {
   };
 }
 
+// No IXC, o contrato tem endereço próprio ou usa o do cadastro do cliente (endereco_padrao_cliente = S; o endereço
+// do contrato vem vazio). "repetido": outro contrato em uso aponta para esse mesmo cadastro. Pode ser um segundo
+// ponto cadastrado sem o endereço dele, então a tela pede para confirmar
+const usaEnderecoDoCliente = (c) => c.endereco_padrao_cliente === 'S' || !String(c.endereco || '').trim();
+function enderecoDoContrato(contrato, cliente, contratosDele = []) {
+  if (!usaEnderecoDoCliente(contrato)) return { endereco: mapContrato(contrato).endereco, bairro: contrato.bairro || '', enderecoDoCliente: false, enderecoRepetido: false };
+  const cl = cliente && mapCliente(cliente);
+  const emUso = (c) => !['I', 'D'].includes(c.status);
+  const outros = emUso(contrato) ? contratosDele.filter((c) => String(c.id) !== String(contrato.id) && emUso(c) && usaEnderecoDoCliente(c)) : [];
+  return { endereco: cl?.endereco || '', bairro: cl?.bairro || '', enderecoDoCliente: Boolean(cl?.endereco), enderecoRepetido: Boolean(cl?.endereco) && outros.length > 0 };
+}
+const clientePorId = async (id) => (idOuNull(id) ? (await fonte.listar('cliente', { qtype: 'cliente.id', query: id, oper: '=', rp: 1 })).registros[0] || null : null);
+const contratosPorCliente = async (id) => (idOuNull(id) ? (await fonte.listar('cliente_contrato', { qtype: 'cliente_contrato.id_cliente', query: id, oper: '=', rp: 50 })).registros : []);
+
 function mesesDesde(data) {
   if (!data || data.startsWith('0000')) return null;
   const d = new Date(data);
@@ -214,10 +228,10 @@ async function buscarClientes(termo) {
 }
 
 async function contratosDoCliente(idCliente) {
-  const r = await fonte.listar('cliente_contrato', {
-    qtype: 'cliente_contrato.id_cliente', query: idCliente, oper: '=', rp: 50,
-  });
-  return r.registros.map(mapContrato);
+  const lista = await contratosPorCliente(idCliente);
+  // Sem o cadastro, a lista de contratos continua valendo; só o endereço fica em branco
+  const cliente = lista.some(usaEnderecoDoCliente) ? await clientePorId(idCliente).catch(() => null) : null;
+  return lista.map((c) => ({ ...mapContrato(c), ...enderecoDoContrato(c, cliente, lista) }));
 }
 
 async function financeiroDoContrato(idContrato, idCliente) {
@@ -699,14 +713,17 @@ async function detalharLogin(l) {
   const onu = onus[0];
   // Só o nome sai daqui: radpop_radio também tem login e senha da OLT
   const olt = onu && (await um('radpop_radio', 'id', onu.id_transmissor).catch(() => null))?.descricao;
+  const doCliente = contrato && usaEnderecoDoCliente(contrato);
+  const contratosDele = doCliente ? await contratosPorCliente(contrato.id_cliente).catch(() => []) : [];
   const ct = contrato && mapContrato(contrato);
   const cl = cliente && mapCliente(cliente);
+  const end = contrato ? enderecoDoContrato(contrato, cliente, contratosDele) : { endereco: cl?.endereco || '', enderecoDoCliente: Boolean(cl?.endereco) };
   return {
     id: String(l.id),
     login: l.login,
     online: estaOnline(l),
     cliente: cl?.nome || null,
-    endereco: ct?.endereco || cl?.endereco || '',
+    ...end,
     contrato: ct && { id: ct.id, plano: ct.plano, statusTexto: ct.statusTexto },
     qtdOnus: onus.length,
     atual: onu ? {
@@ -767,14 +784,21 @@ async function resumoDoContrato(idContrato) {
     try { return await fn(); } catch (e) { avisos.push(`${nome}: ${e.message}`); return padrao; }
   };
 
-  const [financeiro, conexao, os] = await Promise.all([
+  const lerEndereco = async () => {
+    if (!usaEnderecoDoCliente(bruto)) return enderecoDoContrato(bruto);
+    const [cliente, contratosDele] = await Promise.all([clientePorId(contrato.idCliente), contratosPorCliente(contrato.idCliente)]);
+    return enderecoDoContrato(bruto, cliente, contratosDele);
+  };
+
+  const [financeiro, conexao, os, endereco] = await Promise.all([
     seguro('Financeiro', () => financeiroDoContrato(idContrato, contrato.idCliente), { abertos: [], vencidos: [], ultimosPagos: [] }),
     seguro('Conexão', () => conexaoDoContrato(idContrato, contrato.idCliente), []),
     seguro('Ordens de serviço', () => osAbertasDoCliente(contrato.idCliente), []),
+    seguro('Endereço', lerEndereco, {}),
   ]);
 
   return {
-    contrato,
+    contrato: { ...contrato, ...endereco },
     financeiro,
     conexao,
     os,
