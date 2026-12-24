@@ -26,7 +26,7 @@ const clientes = [
 
 const contratos = [
   { id: '1234', id_cliente: '1501', contrato: 'Internet 600 Mega', status: 'A', status_internet: 'A', data_ativacao: '2025-06-10', endereco: 'Rua das Flores', numero: '120', bairro: 'Centro' },
-  { id: '1235', id_cliente: '1501', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'A', data_ativacao: '2026-02-01', endereco: 'Rua das Acácias', numero: '85', bairro: 'Jardim' },
+  { id: '1235', id_cliente: '1501', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'A', data_ativacao: '2026-02-01', taxa_instalacao: '100.00', fidelidade: '12', endereco: 'Rua das Acácias', numero: '85', bairro: 'Jardim' },
   { id: '2001', id_cliente: '1502', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'FA', data_ativacao: '2024-11-20', endereco_padrao_cliente: 'S', endereco: '', numero: '', bairro: '' },
 ];
 

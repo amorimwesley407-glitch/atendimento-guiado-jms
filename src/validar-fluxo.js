@@ -27,8 +27,9 @@ function validarFluxo(arquivo = ARQUIVO) {
   let etapas;
   let menu;
   let processos;
+  let cancelamento;
   try {
-    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos } = carregar(arquivo));
+    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento } = carregar(arquivo));
   } catch (e) {
     const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
     return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
@@ -51,6 +52,10 @@ function validarFluxo(arquivo = ARQUIVO) {
     if (!p?.nome) { erros.push(`Autorizar ONU: falta o processo "${id}" ou o nome dele`); continue; }
     if ((p.passos || []).map((x) => x.tipo).join() !== tipos.join()) erros.push(`Autorizar ONU, "${p.nome}": os passos precisam ser, nesta ordem: ${tipos.join(', ')}`);
     for (const x of p.passos || []) if (!x.curto || !x.titulo || !x.instrucao) erros.push(`Autorizar ONU, "${p.nome}", passo "${x.tipo}": falta curto, titulo ou instrucao`);
+  }
+
+  for (const k of ['mesesFidelidade', 'taxaInstalacao', 'taxaComDesconto', 'diasUteisEfetivar', 'diasDevolucao', 'multaEquipamento']) {
+    if (!(Number.isFinite(cancelamento?.[k]) && cancelamento[k] > 0)) erros.push(`Regras do cancelamento: "${k}" precisa ser um número maior que zero`);
   }
 
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);

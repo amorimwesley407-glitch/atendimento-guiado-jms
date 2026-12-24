@@ -118,7 +118,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, boletoId: null, pix: {}, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, boletoId: null, pix: {}, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -198,6 +198,11 @@
       if (!st.relato.trim()) return [false, 'Descreva o relato do cliente.'];
       if (!st.produto) return [false, 'Selecione o produto relacionado.'];
     }
+    if (t.tipo === 'cancelamento') {
+      if (!st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+      const { falta } = contaCancelamento();
+      if (falta) return [false, falta];
+    }
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
     const obrig = checksObrigatorios(t);
@@ -226,6 +231,12 @@
     (t.campos || []).forEach((c) => { const v = st.campos[c.id]; if (v) passo.campos.push(`${c.label}: ${v}`); });
     (t.checks || []).forEach((c, i) => { if ((st.checks[st.tela] || [])[i]) passo.checks.push(c); });
     if (t.tipo === 'motivo') passo.campos.push(`Produto: ${st.produto}`, `Relato: ${st.relato}`);
+    if (t.tipo === 'cancelamento') {
+      const x = contaCancelamento();
+      const { canc_fidelidade: fid, canc_pago: pago } = st.campos;
+      if (fid === 'sim' && pago && x.tipo !== 'terminou') passo.campos.push(`Pagou de instalação: ${pago === 'naosei' ? 'não sabe' : brl(valorPago())}`);
+      passo.campos.push(`Fidelidade: ${FIDELIDADE[fid]}`, `Multa estimada: ${textoMulta(x)}`);
+    }
     if (t.tipo === 'segundaVia' && st.boletoId) passo.campos.push(`Boleto: ${st.boletoId}`);
     st.registro = st.registro.filter((p) => p.num !== t.num);
     st.registro.push(passo);
@@ -262,6 +273,8 @@
   function voltar() {
     if (!st.historico.length) return irPara(null);
     st.tela = st.historico.pop();
+    // O passo volta ao resumo quando avançar de novo: um caminho abandonado não fica registrado
+    st.registro = st.registro.filter((p) => p.num !== tela().num);
     direcao = -1;
     render();
   }
@@ -384,7 +397,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia'].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento'].includes(t.tipo)) carregarResumo(false);
   }
 
   async function buscarCliente() {
@@ -592,9 +605,131 @@
     </div>`;
   }
 
+  // ---------- cancelamento ----------
+  // Só calcula e orienta: o pedido é registrado no IXC pelo atendente. Regras em window.REGRAS_CANCELAMENTO (flows.js)
+  const FIDELIDADE = {
+    sim: 'Sim, ainda está na fidelidade',
+    nao: 'Não tem ou já terminou',
+    isento: 'Sem multa: a JMS descumpriu o contrato',
+    verificar: 'Não sei, o financeiro vai conferir',
+  };
+  const lerReais = (v) => {
+    const t = String(v || '').replace(/[R$\s]/g, '');
+    if (!/^\d+(\.\d{3})*(,\d{1,2})?$|^\d+(\.\d{1,2})?$/.test(t)) return null;
+    return Number(/,|\.\d{3}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t);
+  };
+  const diaLocal = (iso) => { const d = /^\d{4}-\d{2}-\d{2}/.test(iso || '') && new Date(`${iso.slice(0, 10)}T12:00`); return d && !isNaN(d) ? d : null; };
+  // 31/01 + 1 mês é o último dia de fevereiro, não 03/03
+  function somarMeses(d, n) {
+    const r = new Date(d); r.setDate(1); r.setMonth(r.getMonth() + n);
+    r.setDate(Math.min(d.getDate(), new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate()));
+    return r;
+  }
+
+  // Trocou de contrato: a conta do anterior não vale
+  function prepararCancelamento() {
+    const c = st.campos; const ct = st.resumo.contrato;
+    if (c.canc_contrato === String(ct.id)) return;
+    Object.keys(c).filter((k) => k.startsWith('canc_')).forEach((k) => delete c[k]);
+    Object.assign(c, { canc_contrato: String(ct.id), canc_inicio: diaLocal(ct.dataAtivacao) ? ct.dataAtivacao.slice(0, 10) : '' });
+  }
+
+  // "Quanto pagou de instalação": o IXC sugere, o atendente confirma
+  function opcoesInstalacao() {
+    const R = window.REGRAS_CANCELAMENTO; const taxa = st.resumo.contrato.taxaInstalacao;
+    const ops = [['0', 'Nada', 'Instalação grátis'], [String(R.taxaComDesconto), brl(R.taxaComDesconto), 'Com desconto'], [String(R.taxaInstalacao), brl(R.taxaInstalacao), 'Taxa inteira, sem desconto'],
+      ['outro', 'Outro valor', 'Digitar'], ['naosei', 'Não sei', 'O financeiro vai conferir']];
+    const sugerida = !taxa ? null : ops.some(([v]) => v === String(taxa)) ? String(taxa) : 'outro';
+    return { ops, sugerida };
+  }
+  const valorPago = () => (st.campos.canc_pago === 'outro' ? lerReais(st.campos.canc_pago_valor) : Number(st.campos.canc_pago));
+
+  // Multa = benefício ÷ meses da fidelidade × meses que faltam. O mês já começado conta como cumprido
+  function contaCancelamento() {
+    prepararCancelamento();
+    const R = window.REGRAS_CANCELAMENTO; const c = st.campos; const meses = st.resumo.contrato.mesesFidelidade || R.mesesFidelidade;
+    if (!FIDELIDADE[c.canc_fidelidade]) return { falta: 'Informe se o cliente está na fidelidade.' };
+    if (c.canc_fidelidade !== 'sim') return { tipo: c.canc_fidelidade, multa: c.canc_fidelidade === 'verificar' ? null : 0 };
+    const inicio = diaLocal(c.canc_inicio); const hoje = diaLocal(dataLocal(new Date()));
+    if (meses > R.mesesFidelidade) return { falta: `O IXC marca ${meses} meses de fidelidade, mais que os ${R.mesesFidelidade} do regulamento. Escolha “${FIDELIDADE.verificar}”.` };
+    if (!inicio || inicio > hoje) return { falta: 'Confira a data de início da fidelidade.' };
+    const fim = somarMeses(inicio, meses);
+    if (fim <= hoje) return { tipo: 'terminou', multa: 0, fim };
+    if (!c.canc_pago) return { falta: 'Informe quanto o cliente pagou de instalação.' };
+    if (c.canc_pago === 'naosei') return { tipo: 'verificar', multa: null };
+    const pago = valorPago();
+    if (pago === null) return { falta: 'Digite quanto o cliente pagou de instalação.' };
+    if (pago > R.taxaInstalacao) return { falta: `O valor pago não pode passar de ${brl(R.taxaInstalacao)}, que é a taxa inteira.` };
+    const valor = Math.round((R.taxaInstalacao - pago) * 100) / 100;
+    if (!valor) return { tipo: 'semDesconto', multa: 0 };
+    const faltam = Array.from({ length: meses }, (_, k) => somarMeses(inicio, k)).filter((d) => d >= hoje).length;
+    return { tipo: 'sim', valor, meses, faltam, fim, multa: Math.round((valor / meses) * faltam * 100) / 100 };
+  }
+
+  const diaBr = (d) => d.toLocaleDateString('pt-BR');
+  function textoMulta(x) {
+    if (x.tipo === 'sim') return x.faltam ? `${brl(x.multa)} (desconto de ${brl(x.valor)} ÷ ${x.meses} × ${x.faltam} ${x.faltam === 1 ? 'mês que falta' : 'meses que faltam'})` : 'Sem multa: o último mês da fidelidade já começou';
+    return { terminou: `Sem multa: a fidelidade terminou em ${x.fim && diaBr(x.fim)}`, nao: 'Sem multa de fidelidade', semDesconto: 'Sem multa: o cliente pagou a taxa inteira de instalação', isento: 'Sem multa: precisa da confirmação do responsável', verificar: 'A confirmar pelo financeiro' }[x.tipo];
+  }
+
+  function mensagemCancelamento(x) {
+    const R = window.REGRAS_CANCELAMENTO; const c = st.campos;
+    const multa = x.tipo === 'verificar' || x.tipo === 'isento' ? 'Multa de fidelidade: vamos conferir e informar você.'
+      : x.multa ? `Multa de fidelidade estimada: ${brl(x.multa)}, proporcional aos ${x.faltam === 1 ? '1 mês que falta' : `${x.faltam} meses que faltam`}.` : 'Não há multa de fidelidade.';
+    return [
+      `Olá, ${primeiroNome(st.cliente?.nome) || 'cliente'}. Registramos o seu pedido de cancelamento do contrato ${st.contrato.id}.`,
+      c.canc_protocolo?.trim() && `Protocolo: ${c.canc_protocolo.trim()}`,
+      `O cancelamento é concluído em até ${R.diasUteisEfetivar} dias úteis.`, multa,
+      'Na última fatura é cobrado só o período usado.',
+      `O equipamento da JMS precisa ser devolvido, em bom estado, em até ${R.diasDevolucao} dias após o cancelamento. Se não for devolvido ou estiver danificado, é cobrado o valor de ${brl(R.multaEquipamento)}.`,
+    ].filter(Boolean).join('\n');
+  }
+
+  function resultadoCancelamento() {
+    const x = contaCancelamento(); const R = window.REGRAS_CANCELAMENTO;
+    if (x.falta) return `<p class="dica">${esc(x.falta)}</p>`;
+    return `${linhas([
+      ['Multa de fidelidade', esc(textoMulta(x)), x.multa ? 'atencao' : ''],
+      ...(x.tipo === 'sim' ? [['Fidelidade até', diaBr(x.fim)]] : []),
+      ['Conclusão', `Em até ${R.diasUteisEfetivar} dias úteis`],
+      ['Equipamento', `Devolver em até ${R.diasDevolucao} dias após o cancelamento. Se não devolver ou danificar: ${brl(R.multaEquipamento)}`],
+    ])}
+      <h3 class="titulo-mensagem">Mensagem para o cliente <button class="mini" data-acao="copiar-cancelamento">${icone('copiar')} Copiar</button></h3>
+      <pre class="resumo-txt">${esc(mensagemCancelamento(x))}</pre>
+      <p class="dica">A multa é uma estimativa pelo regulamento da oferta. O financeiro confirma o valor final, com os dias usados.</p>`;
+  }
+
+  function corpoCancelamento(t) {
+    prepararCancelamento();
+    const c = st.campos; const ct = st.resumo.contrato; const fin = st.resumo.financeiro;
+    const emAberto = fin.abertos.reduce((s, b) => s + b.valorAberto, 0);
+    const semFinanceiro = (st.resumo.avisos || []).some((a) => a.startsWith('Financeiro'));
+    const boletos = semFinanceiro ? 'Não foi possível consultar' : fin.abertos.length ? `${fin.abertos.length} · ${brl(emAberto)}` : 'Nenhum';
+    const { ops, sugerida } = opcoesInstalacao();
+    return `${avisosResumo()}<div class="grade"><div>
+        <div class="painel"><h3>Fidelidade</h3>
+          ${linhas([['Contrato', esc(`${ct.id} · ${ct.plano}`)], ['Ativado em', esc(dataBr(ct.dataAtivacao))], ['Boletos em aberto', boletos, semFinanceiro || fin.vencidos.length ? 'ruim' : '']])}
+          <label class="campo sob"><span>O cliente está na fidelidade?</span><select data-acao="campo" data-id="canc_fidelidade"><option value="">Escolha…</option>${Object.entries(FIDELIDADE).map(([k, v]) => `<option value="${k}" ${c.canc_fidelidade === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+          <div id="canc-fidelidade" ${c.canc_fidelidade === 'sim' ? '' : 'hidden'}>
+            <label class="campo"><span>Início da fidelidade (confira no contrato)</span><input type="date" data-acao="campo" data-id="canc_inicio" max="${dataLocal(new Date())}" value="${esc(c.canc_inicio || '')}"></label>
+            <p class="rotulo-opcoes" id="rot-pago">Quanto o cliente pagou de instalação?</p>
+            <div class="opcoes duas" role="group" aria-labelledby="rot-pago">${ops.map(([v, nome, desc]) => `<button type="button" class="opcao ${c.canc_pago === v ? 'sel' : ''}" aria-pressed="${c.canc_pago === v}" data-acao="canc-pago" data-v="${v}"><span class="radio"></span><span><b>${esc(nome)}</b>${sugerida === v ? ' <em class="selo">Está no IXC</em>' : ''}<small>${esc(desc)}</small></span></button>`).join('')}</div>
+            ${c.canc_pago === 'outro' ? `<label class="campo sob"><span>Valor pago (R$)</span><input type="text" inputmode="decimal" data-acao="campo" data-id="canc_pago_valor" value="${esc(c.canc_pago_valor || '')}" placeholder="Ex.: 150,00" autocomplete="off"></label>` : ''}
+            <p class="dica">${ct.taxaInstalacao ? `No IXC, a taxa de instalação deste contrato é ${brl(ct.taxaInstalacao)}. Confirme com o cliente.` : 'O IXC não informa a taxa deste contrato. Veja no contrato assinado ou marque “Não sei”.'}</p></div></div>
+        ${camposHtml(t)}${checksHtml(t)}</div>
+      <div class="painel"><h3>Encerramento</h3><div id="canc-resultado">${resultadoCancelamento()}</div></div></div>`;
+  }
+
+  // A cada tecla, só o resultado muda: o campo não perde o foco
+  function atualizarCancelamento() {
+    app.querySelector('#canc-fidelidade').hidden = st.campos.canc_fidelidade !== 'sim';
+    app.querySelector('#canc-resultado').innerHTML = resultadoCancelamento();
+    atualizarRodape();
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia'].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento'].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -610,6 +745,7 @@
       case 'financeiroInfo': return `<div class="grade">${painelFinanceiro()}<div>${camposHtml(t)}${opcoesHtml(t)}</div></div>`;
       case 'segundaVia': return `<div class="grade"><div class="painel"><h3>Selecionar e enviar</h3>${tabelaBoletos(true)}
           <p class="dica">O Pix e a linha digitável vão para a área de transferência — cole na conversa do Opa.</p></div>${checksHtml(t)}</div>`;
+      case 'cancelamento': return corpoCancelamento(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
         const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
@@ -1727,7 +1863,7 @@
 
   async function salvarRetorno(d) {
     const pedido = st;
-    const { idAtendimento, tela: t, historico, selecao, checks, campos, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, registro, resultado, inicio } = st;
+    const { idAtendimento, tela: t, historico, selecao, checks, campos, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, registro, resultado, inicio } = st;
     // Sem identidade validada, o cadastro consultado não fica guardado: a busca é feita de novo
     const docliente = identidadeValidada ? { busca, cliente, contratos, contrato, identidadeValidada } : {};
     const quando = lerQuando(d);
@@ -1735,7 +1871,7 @@
       await apiGravar('/api/andamento', {
         id: st.retorno?.id, nome: d.nome, telefone: d.telefone, motivo: d.motivo, observacao: d.observacao, quando,
         contrato: identidadeValidada ? contrato?.id : null, idCliente: identidadeValidada ? cliente?.id : null, passo: tela().titulo, versaoFluxo, estatistica: estatistica(),
-        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, registro, resultado, inicio, ...docliente },
+        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, motivoCancelamento, registro, resultado, inicio, ...docliente },
       });
     } catch (e) {
       if (e.status !== 404 || !st.retorno) throw e;
@@ -2307,9 +2443,14 @@
       case 'pagina': carregarLista({ pagina: Number(el.dataset.p) }); break;
       case 'cliente': selecionarCliente(Number(el.dataset.i)); break;
       case 'contrato': st.contrato = st.contratos.find((c) => c.id === el.dataset.id); st.resumo = null; render(); carregarNaTarefa(); break;
+      case 'canc-pago':
+        st.campos.canc_pago = el.dataset.v;
+        if (el.dataset.v === 'outro' && !st.campos.canc_pago_valor && opcoesInstalacao().sugerida === 'outro') st.campos.canc_pago_valor = String(st.resumo.contrato.taxaInstalacao).replace('.', ',');
+        render(); break;
       case 'produto': st.produto = el.dataset.v; render(); break;
       case 'atualizar': carregarResumo(true); break;
       case 'copiar-fala': copiar(falaDe(t), el); break;
+      case 'copiar-cancelamento': copiar(mensagemCancelamento(contaCancelamento()), el); break;
       case 'copiar-resumo': copiar(textoResumo(), el); break;
       case 'copiar-texto': copiar(el.dataset.texto, el); break;
       case 'pix': pegarPix(el.dataset.id, el); break;
@@ -2364,7 +2505,10 @@
   app.addEventListener('input', (ev) => {
     const el = ev.target;
     const acao = el.dataset.acao;
-    if (acao === 'campo') st.campos[el.dataset.id] = el.value;
+    if (acao === 'campo') {
+      st.campos[el.dataset.id] = el.value;
+      if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
+    }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;
     else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {
       // Texto mudou: o que estava escolhido deixa de valer até buscar de novo

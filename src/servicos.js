@@ -778,6 +778,9 @@ async function resumoDoContrato(idContrato) {
   if (!bruto) throw Object.assign(new Error('Contrato não encontrado'), { status: 404 });
   const contrato = mapContrato(bruto);
   contrato.mesesDeContrato = mesesDesde(contrato.dataAtivacao);
+  // Para o cancelamento. 0 ou vazio = não informado no IXC
+  contrato.taxaInstalacao = Number(bruto.taxa_instalacao) || null;
+  contrato.mesesFidelidade = Number(bruto.fidelidade) || null;
 
   const avisos = [];
   const seguro = async (nome, fn, padrao) => {

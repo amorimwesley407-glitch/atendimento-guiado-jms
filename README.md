@@ -97,6 +97,17 @@ minutos antes, com o painel aberto.
   e os códigos do contrato e do cliente. Os atendimentos sem retorno também
   entram nesse registro ao serem finalizados.
 
+## Cancelamento
+
+No roteiro, **Cancelamento** tem três telas: motivo (opcional), uma alternativa e o
+encerramento. O atendente informa quanto o cliente pagou de instalação (o painel mostra a
+taxa que está no contrato do IXC, quando há) e a última tela calcula a multa de
+fidelidade (desconto ÷ 12 × meses que faltam; o mês já começado conta como cumprido), mostra os prazos e monta a mensagem
+para o cliente. Nada é gravado no IXC: o atendente registra o pedido lá.
+
+Os valores e prazos vêm do regulamento das ofertas no site e ficam em
+`window.REGRAS_CANCELAMENTO`, no `public/flows.js`.
+
 ## Endereço do contrato
 
 Cada contrato mostra o próprio endereço. Quando, no IXC, ele está marcado para usar o

@@ -18,6 +18,17 @@ window.MENU = [
   { tarefa: 'onus', label: 'Autorizar ONU', desc: 'Passo a passo: instalação, troca de roteador ou mudança de endereço' },
 ];
 
+// Regras do cancelamento, do regulamento das ofertas em jmstelecom.net.br (itens 1.4, 1.6 e 1.8, março/2026).
+// Se o contrato mudar, altere os números aqui: a conta e o texto para o cliente mudam juntos.
+window.REGRAS_CANCELAMENTO = {
+  mesesFidelidade: 12,
+  taxaInstalacao: 400, // taxa sem desconto, em reais. Desconto = taxa - o que o cliente pagou
+  taxaComDesconto: 100, // o que paga quem ganhou desconto parcial
+  diasUteisEfetivar: 5,
+  diasDevolucao: 10,
+  multaEquipamento: 500, // não devolvido ou danificado, em reais
+};
+
 // Processos de "Autorizar ONU". Pode editar à vontade os textos: nome, desc, curto (barra de
 // passos), titulo, instrucao e problema (o que fazer se der errado). Não mude os "tipo" nem a ordem.
 window.PROCESSOS_ONU = {
@@ -108,7 +119,7 @@ window.FLUXO = {
       { label: 'Suporte técnico', desc: 'Diagnóstico', next: 's05' },
       { label: 'Financeiro', desc: 'Boleto, cobrança, pagamento', next: 's29' },
       { label: 'Alteração / mudança', desc: 'Plano, endereço, suspensão', next: 'pendente_contratos' },
-      { label: 'Cancelamento', desc: 'Encerrar contrato', next: 'pendente_cancelamento' },
+      { label: 'Cancelamento', desc: 'Encerrar contrato', next: 's42' },
       { label: 'Contratação', desc: 'Novos serviços', next: 'pendente_comercial' },
       { label: 'Informações / reclamação', desc: 'Central ou encaminhamento', next: 's45' },
     ],
@@ -456,12 +467,51 @@ window.FLUXO = {
     campos: [{ id: 'contratual', label: 'O que o cliente deseja', placeholder: 'Ex.: mudança para Rua X, 50 em janeiro' }],
     botao: 'Encaminhar', next: 's45',
   },
-  pendente_cancelamento: {
-    num: '42', etapa: 4, area: 'Retenção / cancelamento', titulo: 'Entender o pedido de cancelamento',
-    fala: 'Entendo sua solicitação. Vou ajudar com o cancelamento. Se você quiser, pode me contar o motivo para que eu verifique se consigo oferecer alguma solução.',
-    aviso: 'O motivo é opcional e o pedido não pode ser dificultado. O fluxo completo de cancelamento entra na etapa 3.',
-    campos: [{ id: 'motivo_cancel', label: 'Motivo informado (opcional)', placeholder: 'Falha técnica, mudança, preço, outro' }],
-    checks: ['Pedido registrado sem insistência e protocolo informado'],
-    botao: 'Registrar pedido', next: 's46', resultadoSugerido: 'Pedido concluído',
+  // ---------------- CANCELAMENTO ----------------
+  // O pedido não pode ser dificultado: o motivo é opcional e a alternativa é oferecida uma vez só
+  s42: {
+    num: '42', etapa: 4, area: 'Cancelamento', titulo: 'Entender o pedido de cancelamento',
+    fala: 'Entendo sua solicitação. Vou ajudar com o cancelamento. Se você quiser, pode me contar o motivo, para eu ver se consigo oferecer alguma solução.',
+    aviso: 'O motivo é opcional. Se o cliente não quiser informar, siga direto com o pedido.',
+    campos: [{ id: 'motivo_cancel', label: 'O que o cliente contou (opcional)', placeholder: 'Ex.: internet cai à noite, vai mudar de cidade' }],
+    opcoesTitulo: 'Motivo informado',
+    salvarComo: 'motivoCancelamento',
+    opcoes: [
+      { valor: 'tecnico', label: 'Falha técnica ou atendimento', desc: 'Oferecer solução, se o cliente quiser', next: 's43' },
+      { valor: 'preco', label: 'Preço, benefícios ou concorrência', desc: 'Oferecer alternativa, se o cliente quiser', next: 's43' },
+      { valor: 'mudanca', label: 'Mudança de endereço', desc: 'Verificar cobertura, se o cliente quiser', next: 's43' },
+      { valor: 'outro', label: 'Outro motivo ou não quer informar', desc: 'Seguir com o pedido, sem insistir', next: 's44', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Continuar pedido',
+  },
+
+  s43: {
+    num: '43', etapa: 4, area: 'Cancelamento', titulo: 'Oferecer uma alternativa',
+    fala: 'Se você quiser, posso verificar uma alternativa para resolver essa situação. Caso prefira cancelar, seguimos com o seu pedido normalmente.',
+    aviso: 'Ofereça uma vez só. Se o cliente quiser cancelar, siga na hora.',
+    info: (st) => [{
+      tecnico: ['Problema técnico', 'Fazer o diagnóstico e priorizar o reparo'],
+      preco: ['Preço ou benefícios', 'Apresentar um plano compatível, só com condição autorizada'],
+      mudanca: ['Mudança de endereço', 'Consultar a cobertura no endereço novo'],
+    }[st.motivoCancelamento] || ['Alternativa', 'Conforme o motivo informado']],
+    campos: [{ id: 'alternativa_cancel', label: 'Alternativa oferecida', placeholder: 'Ex.: visita técnica amanhã de manhã' }],
+    opcoesTitulo: 'Qual é a decisão do cliente?',
+    opcoes: [
+      { label: 'Deseja cancelar', desc: 'Seguir na hora, sem nova tentativa', next: 's44', resultado: 'Pedido concluído' },
+      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => (st.motivoCancelamento === 'tecnico' ? 's05' : 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
+      { label: 'Aceitou a solução e quer manter', desc: 'Confirmar a condição combinada e finalizar', next: 's46', resultado: 'Resolvido e confirmado' },
+    ],
+    botao: 'Registrar decisão',
+  },
+
+  s44: {
+    num: '44', etapa: 4, area: 'Cancelamento', titulo: 'Registrar o cancelamento', tipo: 'cancelamento',
+    fala: 'Vou dar sequência ao seu cancelamento e explicar como fica o encerramento, os valores e a devolução do equipamento. Depois envio o protocolo.',
+    campos: [
+      { id: 'canc_equipamento', label: 'Como o equipamento será devolvido', placeholder: 'Ex.: cliente leva na loja até 03/01' },
+      { id: 'canc_protocolo', label: 'Protocolo do pedido no IXC', placeholder: 'Ex.: 20261224001' },
+    ],
+    checks: ['Cancelamento registrado no IXC e protocolo enviado ao cliente', 'Cliente informado dos valores, do prazo e da devolução do equipamento'],
+    botao: 'Registrar cancelamento', next: 's46', resultadoSugerido: 'Pedido concluído',
   },
 };
