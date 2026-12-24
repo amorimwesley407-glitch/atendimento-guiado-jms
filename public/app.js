@@ -7,7 +7,7 @@
   const PROCESSOS_ONU = window.PROCESSOS_ONU;
   const MENU = window.MENU || [];
   const VLANS = window.VLANS || [];
-  const MENU_USUARIOS = { tarefa: 'usuarios', label: 'Usuários', desc: 'Equipe, perfis, senhas e pausa da gravação de ONU' }; // só para o administrador
+  const MENU_USUARIOS = { tarefa: 'usuarios', label: 'Usuários', desc: 'Equipe, perfis, senhas e pausa da gravação de ONU' }; // só para o administrador, na lista que abre no nome
   const app = document.getElementById('app');
   if (!FLUXO || !ETAPAS || !PROCESSOS_ONU) {
     app.innerHTML = '<main class="conteudo"><div class="erro"><b>O arquivo public/flows.js está com erro e não abriu.</b> Veja a linha indicada na janela preta do painel, corrija e recarregue a página.</div></main>';
@@ -34,6 +34,8 @@
     chave: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
     menu: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
     mais: '<path d="M12 5v14M5 12h14"/>',
+    pessoa: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
+    baixo: '<path d="m6 9 6 6 6-6"/>',
     relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   };
   const icone = (nome, classe = '') => `<svg class="ico ${classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] || ''}</svg>`;
@@ -705,7 +707,7 @@
     return `<main class="conteudo">${avisosGerais()}
       <div class="titulo"><h1>${saudacao()}, ${esc(primeiroNome(eu?.nome))}.</h1></div>
       <p class="saudacao">O que você precisa fazer?</p>
-      <div class="menu ${cascata ? 'cascata' : ''}">${[...MENU, ...(eu?.perfil === 'admin' ? [MENU_USUARIOS] : [])].map((m) => `
+      <div class="menu ${cascata ? 'cascata' : ''}">${MENU.map((m) => `
         <button class="cartao ${m.destaque ? 'destaque' : ''}" data-acao="tarefa" data-t="${esc(m.tarefa)}">
           <span class="icone">${icone(ICONE_TAREFA[m.tarefa] || 'seta')}</span>
           <span><b>${esc(m.label)}${m.tarefa === 'andamento' ? ` <span id="conta-retornos">${contaRetornos()}</span>` : ''}</b><small>${esc(m.desc || '')}</small></span>
@@ -1868,7 +1870,7 @@
         <button class="mini" data-acao="ret-nao-atendeu" data-id="${x.id}">Não atendeu</button>
         <button class="mini" data-acao="ret-remarcar" data-id="${x.id}">Mudar horário</button>
         <button class="mini" data-acao="ret-finalizar" data-id="${x.id}">Finalizar</button>
-        <label>Responsável <select data-acao="ret-passar" data-id="${x.id}">${equipe(retornos.equipe).map((y) => `<option value="${esc(y.usuario)}" ${y.usuario === x.responsavel ? 'selected' : ''}>${esc(y.nome)}</option>`).join('')}</select></label></div></article>`;
+        <label><span class="responsavel">${avatar(retornos.equipe.find((y) => y.usuario === x.responsavel) || { nome: x.responsavelNome })} Responsável</span> <select data-acao="ret-passar" data-id="${x.id}">${equipe(retornos.equipe).map((y) => `<option value="${esc(y.usuario)}" ${y.usuario === x.responsavel ? 'selected' : ''}>${esc(y.nome)}</option>`).join('')}</select></label></div></article>`;
   }
 
   // ---------- login ----------
@@ -2155,6 +2157,63 @@
 
   const iniciais = (nome) => String(nome || '').trim().split(/\s+/).filter(Boolean).map((p, i, a) => (i === 0 || i === a.length - 1 ? p[0] : '')).join('').slice(0, 2).toUpperCase();
 
+  // Foto ou, sem ela, as iniciais. "foto" é o número da versão: muda quando a pessoa troca a imagem
+  const avatar = (u, classe = '') => `<span class="avatar ${classe}" aria-hidden="true">${u.foto ? `<img src="/api/fotos/${encodeURIComponent(u.usuario)}?v=${Number(u.foto)}" alt="">` : esc(iniciais(u.nome))}</span>`;
+
+  function abrirConta(abrir) {
+    const l = app.querySelector('#lista-conta');
+    if (!l || l.hidden === !abrir) return;
+    l.hidden = !abrir;
+    app.querySelector('[data-acao="conta"]').setAttribute('aria-expanded', String(abrir));
+  }
+
+  // Corta no centro e reduz: o que sobe tem uns 20 KB, qualquer que seja a foto original
+  async function prepararFoto(arquivo) {
+    const LADO = 256;
+    let img;
+    try { img = await createImageBitmap(arquivo); } catch { throw new Error('Não consegui abrir essa imagem. Use uma foto JPG ou PNG.'); }
+    const c = document.createElement('canvas'); c.width = LADO; c.height = LADO;
+    const g = c.getContext('2d'); const lado = Math.min(img.width, img.height);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, LADO, LADO); // PNG transparente
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, LADO, LADO);
+    return c.toDataURL('image/jpeg', 0.85);
+  }
+
+  // Numa janela: dá para abrir no meio de um atendimento sem perder nada
+  function abrirPerfil() {
+    let foto; // undefined = não mexeu, null = tirar, texto = nova
+    abrirJanela('Meu perfil', `<div class="perfil-foto"><span id="previa-foto">${avatar(eu, 'grande')}</span><div>
+        <label class="mini escolher-foto">Escolher foto<input type="file" accept="image/*"></label>
+        <button class="mini claro" type="button" id="tirar-foto" ${eu.foto ? '' : 'hidden'}>Remover foto</button></div></div>
+      <label class="campo"><span>Nome (aparece nas falas e no resumo)</span><input name="nome" required minlength="2" maxlength="60" value="${esc(eu.nome)}" autocomplete="name"></label>
+      <dl class="perfil-fixo"><div><dt>Usuário para entrar</dt><dd>${esc(eu.usuario)}</dd></div><div><dt>Perfil de acesso</dt><dd>${esc(eu.perfilNome)}</dd></div></dl>
+      <p class="dica">${eu.perfil === 'admin' ? 'O usuário não pode ser mudado. O perfil, só por outro administrador.' : 'O usuário não pode ser mudado. O perfil, só pelo administrador.'}</p>
+      <button class="mini" type="button" id="ir-senha">${icone('chave')} Trocar a senha</button>`, 'Salvar', async (d) => {
+      const r = await apiGravar('/api/perfil', { nome: d.nome, ...(foto === undefined ? {} : { foto: foto && foto.split(',')[1] }) });
+      eu = r.usuario;
+      render();
+      carregarRetornos();
+    });
+    const j = janela; const previa = j.querySelector('#previa-foto'); const tirar = j.querySelector('#tirar-foto'); const erro = j.querySelector('.erro');
+    j.querySelector('[type="file"]').addEventListener('change', async (ev) => {
+      const arquivo = ev.target.files[0];
+      ev.target.value = ''; // permite escolher o mesmo arquivo de novo
+      if (!arquivo) return;
+      erro.hidden = true;
+      try {
+        foto = await prepararFoto(arquivo);
+        previa.innerHTML = `<span class="avatar grande"><img src="${foto}" alt="Prévia da foto"></span>`;
+        tirar.hidden = false;
+      } catch (e) { erro.textContent = e.message; erro.hidden = false; }
+    });
+    tirar.addEventListener('click', () => { foto = null; tirar.hidden = true; previa.innerHTML = avatar({ ...eu, foto: null }, 'grande'); });
+    j.querySelector('#ir-senha').addEventListener('click', () => {
+      if (st.aut?.gravando) return;
+      fecharJanela(); trocandoSenha = true; entrada.erro = ''; render();
+    });
+  }
+
   function cabecalho() {
     return `<header class="topo"><div class="marca"><span class="logo">//</span> JMS Telecom <span class="sep"></span> <span>Atendimento guiado</span></div>
       <div class="topo-dir">
@@ -2162,9 +2221,12 @@
         ${st.tarefa ? `<button class="mini claro" data-acao="menu" title="Menu">${icone('menu')}<span class="rotulo">Menu</span></button>` : ''}
         ${st.aut ? '' : `<button class="mini claro" data-acao="novo" title="Novo atendimento">${icone('mais')}<span class="rotulo">Novo atendimento</span></button>`}
         <span class="topo-sep"></span>
-        <span class="quem"><span class="avatar" aria-hidden="true">${esc(iniciais(eu.nome))}</span><span class="np"><b>${esc(eu.nome)}</b> · ${esc(eu.perfilNome)}</span></span>
-        <button class="mini claro" data-acao="trocar-senha" title="Trocar a senha" aria-label="Trocar a senha">${icone('chave')}</button>
-        <button class="mini claro" data-acao="sair" title="Sair" aria-label="Sair">${icone('sair')}</button>
+        <div class="conta"><button class="quem" data-acao="conta" aria-expanded="false" aria-controls="lista-conta" aria-label="Sua conta: ${esc(eu.nome)}, ${esc(eu.perfilNome)}">${avatar(eu)}<span class="np"><b>${esc(eu.nome)}</b> · ${esc(eu.perfilNome)}</span>${icone('baixo')}</button>
+          <div class="lista-conta" id="lista-conta" hidden>
+            <p><b>${esc(eu.nome)}</b><small>${esc(eu.usuario)} · ${esc(eu.perfilNome)}</small></p>
+            <button data-acao="meu-perfil">${icone('pessoa')} Meu perfil</button>
+            ${eu.perfil === 'admin' ? `<button data-acao="abrir-usuarios">${icone('usuarios')} Usuários</button>` : ''}
+            <button data-acao="sair">${icone('sair')} Sair</button></div></div>
       </div></header>`;
   }
 
@@ -2248,7 +2310,9 @@
       case 'copiar-texto': copiar(el.dataset.texto, el); break;
       case 'pix': pegarPix(el.dataset.id, el); break;
       case 'sair': sair(); break;
-      case 'trocar-senha': if (!st.aut?.gravando) { trocandoSenha = true; entrada.erro = ''; render(); } break;
+      case 'conta': abrirConta(app.querySelector('#lista-conta').hidden); break;
+      case 'meu-perfil': abrirConta(false); abrirPerfil(); break;
+      case 'abrir-usuarios': abrirConta(false); if (podeSairDaOnu()) sairPara('usuarios'); break;
       case 'cancelar-senha': trocandoSenha = false; entrada.erro = ''; render(); break;
       case 'usr-senha': mudarUsuario(el.dataset.id, { redefinirSenha: true }, `Redefinir a senha de ${el.dataset.id}?\n\nA senha atual deixa de valer e a pessoa sai de todos os computadores.`); break;
       case 'usr-ativo': mudarUsuario(el.dataset.id, { ativo: el.dataset.v === 'true' }, el.dataset.v === 'true' ? null : `Desativar ${el.dataset.id}?\n\nA pessoa sai na hora e não consegue mais entrar. Dá para reativar depois.`); break;
@@ -2315,6 +2379,14 @@
       if (antes !== !!st.relato.trim()) atualizarRodape();
     } else if (el.id === 'busca') st.busca = el.value;
     salvarRascunho();
+  });
+
+  // Lista do nome: Esc ou clique fora fecham
+  document.addEventListener('mousedown', (ev) => { if (!ev.target.closest('.conta')) abrirConta(false); });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !app.querySelector('#lista-conta:not([hidden])')) return;
+    abrirConta(false);
+    app.querySelector('[data-acao="conta"]').focus();
   });
 
   // Popup de portas: Esc ou clique fora também fecham

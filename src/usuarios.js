@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ARQUIVO = path.join(__dirname, '..', 'dados', 'usuarios.json');
+const FOTOS = path.join(__dirname, '..', 'dados', 'fotos');
 const PERFIS = { atendente: 'Atendente', suporte: 'Suporte/NOC', admin: 'Administrador' };
 const PODE = {
   gravar: ['suporte', 'admin'], // liberar e gravar ONU
@@ -59,7 +60,7 @@ function senhaTemporaria() {
 
 const normalizar = (u) => String(u || '').trim().toLowerCase();
 const achar = (usuario) => usuarios.find((u) => u.usuario === normalizar(usuario));
-const publico = (u) => ({ usuario: u.usuario, nome: u.nome, perfil: u.perfil, perfilNome: PERFIS[u.perfil], ativo: u.ativo, trocarSenha: Boolean(u.trocarSenha), criadoEm: u.criadoEm, ultimoAcesso: u.ultimoAcesso || null });
+const publico = (u) => ({ usuario: u.usuario, nome: u.nome, perfil: u.perfil, perfilNome: PERFIS[u.perfil], ativo: u.ativo, trocarSenha: Boolean(u.trocarSenha), foto: u.foto || null, criadoEm: u.criadoEm, ultimoAcesso: u.ultimoAcesso || null });
 const pode = (u, acao) => Boolean(u && PODE[acao]?.includes(u.perfil));
 
 function validarUsuario(usuario) {
@@ -151,6 +152,44 @@ function trocarSenha(usuario, atual, nova, token) {
   return publico(u);
 }
 
+// ---------- o próprio perfil ----------
+// O navegador já manda a foto cortada e reduzida, sempre em JPEG
+const MAX_FOTO = 60 * 1024;
+const arquivoFoto = (u) => path.join(FOTOS, `${u.usuario}.jpg`);
+
+function lerFoto(base64) {
+  const b = typeof base64 === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(base64) ? Buffer.from(base64, 'base64') : null;
+  if (!b || b.length < 100 || b.readUIntBE(0, 3) !== 0xffd8ff) throw recusar('Foto inválida. Escolha outra imagem.');
+  if (b.length > MAX_FOTO) throw recusar('Foto grande demais. Escolha outra imagem.');
+  return b;
+}
+
+// Nome e foto são da própria pessoa. Usuário e perfil de acesso só o administrador muda
+// foto: imagem em base64, null para tirar, ausente para manter
+function mudarPerfil(usuario, { nome, foto }) {
+  const u = achar(usuario);
+  const novoNome = nome === undefined ? u.nome : validarNome(nome);
+  const imagem = foto ? lerFoto(foto) : null;
+  if (imagem) {
+    fs.mkdirSync(FOTOS, { recursive: true });
+    fs.writeFileSync(`${arquivoFoto(u)}.tmp`, imagem);
+    fs.renameSync(`${arquivoFoto(u)}.tmp`, arquivoFoto(u));
+    u.foto = Date.now(); // muda o endereço da imagem, para o navegador não mostrar a antiga
+  } else if (foto === null) {
+    fs.rmSync(arquivoFoto(u), { force: true });
+    delete u.foto;
+  }
+  u.nome = novoNome;
+  salvar();
+  return publico(u);
+}
+
+function fotoDe(usuario) {
+  const u = achar(usuario);
+  if (!u?.foto) return null;
+  try { return fs.readFileSync(arquivoFoto(u)); } catch { return null; }
+}
+
 // ---------- administração ----------
 const listar = () => usuarios.map(publico).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
@@ -200,4 +239,4 @@ if (require.main === module) {
   console.log('Abra o painel e entre com ela. A senha será trocada no primeiro acesso.');
 }
 
-module.exports = { PERFIS, pode, existeAlgum, criarPrimeiro, entrar, sair, daSessao, trocarSenha, listar, criar, alterar };
+module.exports = { PERFIS, pode, existeAlgum, criarPrimeiro, entrar, sair, daSessao, trocarSenha, mudarPerfil, fotoDe, listar, criar, alterar };

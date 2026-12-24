@@ -111,7 +111,10 @@ no resumo do atendimento e no histórico de autorizações.
 - **Primeiro acesso:** com o painel sem usuários, abra `http://localhost:3000`
   no computador onde ele roda e crie o seu usuário. Ele já nasce Administrador.
   Pela rede, essa tela não funciona.
-- **Novo usuário:** menu **Usuários** → Novo usuário. O painel gera uma senha
+- **Seu nome, no alto da tela:** abre **Meu perfil** (foto, nome e senha),
+  **Usuários** (só o Administrador) e **Sair**. A foto fica em `dados/fotos/`,
+  reduzida, e só aparece para quem entrou no painel.
+- **Novo usuário:** clique no seu nome → **Usuários** → Novo usuário. O painel gera uma senha
   temporária, que aparece uma vez só. A pessoa cria a própria senha ao entrar.
 - **Esqueceu a senha:** o Administrador usa **Redefinir senha**. Se o único
   Administrador esquecer a dele, feche o painel e rode

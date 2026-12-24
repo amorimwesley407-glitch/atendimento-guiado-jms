@@ -139,7 +139,7 @@ const rotas = [
   }, 'admin'],
 
   // ---- Em andamento (retornos combinados; fica só no painel) ----
-  ['GET', /^\/api\/andamento$/, async () => ({ ...andamento.listar(), equipe: usuarios.listar().filter((x) => x.ativo).map(({ usuario, nome }) => ({ usuario, nome })) })],
+  ['GET', /^\/api\/andamento$/, async () => ({ ...andamento.listar(), equipe: usuarios.listar().filter((x) => x.ativo).map(({ usuario, nome, foto }) => ({ usuario, nome, foto })) })],
 
   ['POST', /^\/api\/andamento$/, async (corpo, m, u) => andamento.agendar(corpo, u)],
 
@@ -171,6 +171,8 @@ const rotas = [
 
   // ---- Conta e administração ----
   ['POST', /^\/api\/senha$/, async (corpo, m, u, token) => ({ usuario: usuarios.trocarSenha(u.usuario, corpo.atual, corpo.nova, token) })],
+
+  ['POST', /^\/api\/perfil$/, async (corpo, m, u) => ({ usuario: usuarios.mudarPerfil(u.usuario, { nome: corpo.nome, foto: corpo.foto }) })],
 
   ['GET', /^\/api\/usuarios$/, async () => ({ usuarios: usuarios.listar(), perfis: usuarios.PERFIS, gravacao: autorizar.configuracao() }), 'admin'],
 
@@ -280,13 +282,21 @@ async function tratarApi(req, res, url) {
       return res.end(pdf);
     }
 
+    const mFoto = url.pathname.match(/^\/api\/fotos\/([a-z0-9._-]{1,30})$/);
+    if (req.method === 'GET' && mFoto) {
+      const foto = usuarios.fotoDe(mFoto[1]);
+      if (!foto) return json(res, 404, { erro: 'Sem foto' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' });
+      return res.end(foto);
+    }
+
     for (const [metodo, padrao, fn, permissao] of rotas) {
       const m = url.pathname.match(padrao);
       if (!m || req.method !== metodo) continue;
       if (permissao && !usuarios.pode(u, permissao)) {
         throw erro(permissao === 'gravar' ? 'O seu perfil não grava ONU. Peça a alguém do Suporte/NOC.' : 'Só o administrador pode fazer isso.', 403);
       }
-      const entrada = metodo === 'POST' ? await lerCorpo(req, url.pathname === '/api/andamento' ? 100000 : undefined) : url.searchParams; // o ponto do atendimento é maior
+      const entrada = metodo === 'POST' ? await lerCorpo(req, ['/api/andamento', '/api/perfil'].includes(url.pathname) ? 100000 : undefined) : url.searchParams; // o ponto do atendimento e a foto são maiores
       return json(res, 200, await fn(entrada, m, u, token));
     }
     return json(res, 404, { erro: 'Rota não encontrada' });
