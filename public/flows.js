@@ -18,6 +18,15 @@ window.MENU = [
   { tarefa: 'onus', label: 'Autorizar ONU', desc: 'Passo a passo: instalação, troca de roteador ou mudança de endereço' },
 ];
 
+// Regras da cobrança. Multa, juros, suspensão e encerramento: regulamento das ofertas em jmstelecom.net.br (item 1.7, março/2026).
+window.REGRAS_COBRANCA = {
+  multaPorcento: 2,
+  jurosMesPorcento: 1, // proporcional aos dias
+  diasSuspensao: 15,
+  diasEncerramento: 60,
+  diasPrazoSemSupervisor: 0, // 0 = todo prazo precisa do supervisor. A confirmar com a JMS
+};
+
 // Regras do cancelamento, do regulamento das ofertas em jmstelecom.net.br (itens 1.4, 1.6 e 1.8, março/2026).
 // Se o contrato mudar, altere os números aqui: a conta e o texto para o cliente mudam juntos.
 window.REGRAS_CANCELAMENTO = {
@@ -84,11 +93,12 @@ window.FLUXO = {
     num: '01', etapa: 0, area: 'Início', titulo: 'Iniciar atendimento',
     fala: 'Olá! Sou {atendente}, da JMS Telecom. Tudo bem? Como posso ajudar você?',
     opcoesTitulo: 'Quem está entrando em contato?',
+    salvarComo: 'ativo', // só a ligação feita pela JMS muda o caminho (tela 40)
     opcoes: [
-      { label: 'Já sou cliente', desc: 'Localizar cadastro existente', next: 's02' },
-      { label: 'Quero contratar', desc: 'Iniciar atendimento comercial', next: 'pendente_comercial' },
-      { label: 'Atendimento ativo', desc: 'Cobrança, pós-venda ou retorno programado', next: 'pendente_ativo' },
-      { label: 'Não consegui identificar', desc: 'Acolher e encaminhar sem expor dados', next: 's45' },
+      { valor: 'nao', label: 'Já sou cliente', desc: 'Localizar cadastro existente', next: 's02' },
+      { valor: 'nao', label: 'Quero contratar', desc: 'Iniciar atendimento comercial', next: 'pendente_comercial' },
+      { valor: 'sim', label: 'Atendimento ativo', desc: 'Cobrança, pós-venda ou retorno programado', next: 's40' },
+      { valor: 'nao', label: 'Não consegui identificar', desc: 'Acolher e encaminhar sem expor dados', next: 's45' },
     ],
     botao: 'Avançar',
   },
@@ -102,7 +112,7 @@ window.FLUXO = {
   s03: {
     num: '03', etapa: 2, area: 'Contrato', titulo: 'Análise automática do contrato', tipo: 'resumo',
     fala: 'Agradeço, {primeiroNome}. Vou consultar seu contrato e a situação dos serviços para ajudar da melhor forma.',
-    botao: 'Próximo', next: 's04',
+    botao: 'Próximo', next: (st) => (st.ativo === 'cobranca' ? 's34' : 's04'),
   },
 
   s04: {
@@ -363,7 +373,7 @@ window.FLUXO = {
     num: '30', etapa: 4, area: 'Financeiro', titulo: 'Enviar segunda via e orientar Pix', tipo: 'segundaVia',
     fala: 'Encontrei a fatura. Vou enviar por aqui. Você pode pagar pelo Pix copia e cola, pelo aplicativo do seu banco — confira se o recebedor é a JMS antes de confirmar.',
     checks: ['Boleto vigente ou Pix oficial enviado ao cliente', 'Cliente confirmou recebimento', 'Orientação de autoatendimento oferecida'],
-    botao: 'Concluir envio', next: 's46', resultadoSugerido: 'Pedido concluído',
+    botao: 'Concluir envio', next: (st) => (st.ativo === 'cobranca' ? 's36' : 's46'), resultadoSugerido: 'Pedido concluído',
   },
 
   s31: {
@@ -382,6 +392,7 @@ window.FLUXO = {
   s32: {
     num: '32', etapa: 4, area: 'Financeiro', titulo: 'Analisar e negociar débitos', tipo: 'financeiroInfo',
     fala: 'Quero entender sua situação e verificar uma alternativa que ajude você a regularizar os valores. Vou conferir o histórico antes de apresentar uma proposta.',
+    aviso: 'Prazo, parcelamento e retirada de multa ou juros precisam da autorização do supervisor.',
     campos: [{ id: 'proposta', label: 'Valor e prazo negociado', placeholder: 'Condição autorizada' }],
     opcoesTitulo: 'Cliente concorda?',
     opcoes: [
@@ -453,13 +464,6 @@ window.FLUXO = {
     campos: [{ id: 'comercial', label: 'Resumo do atendimento comercial', placeholder: 'Endereço, interesse, resultado' }],
     botao: 'Continuar', next: 's46',
   },
-  pendente_ativo: {
-    num: '40', etapa: 4, area: 'Atendimento ativo', titulo: 'Atendimento programado',
-    fala: 'Olá! Sou {atendente}, da JMS. Estou entrando em contato para acompanhar seu serviço. Posso confirmar com quem estou falando?',
-    aviso: 'Confirme a identidade antes de revelar qualquer detalhe do contrato ou de faturas. Os fluxos de cobrança e pós-venda entram na etapa 3.',
-    checks: ['Identidade confirmada antes de revelar detalhes do contrato'],
-    botao: 'Identificar cliente', next: 's02',
-  },
   pendente_contratos: {
     num: '26', etapa: 4, area: 'Contratos', titulo: 'Solicitação contratual',
     fala: 'Vou verificar as condições do seu contrato e orientar você sobre as opções disponíveis, sem realizar alteração sem sua confirmação.',
@@ -467,6 +471,72 @@ window.FLUXO = {
     campos: [{ id: 'contratual', label: 'O que o cliente deseja', placeholder: 'Ex.: mudança para Rua X, 50 em janeiro' }],
     botao: 'Encaminhar', next: 's45',
   },
+  // ---------------- ATENDIMENTO ATIVO E COBRANÇA (a JMS liga para o cliente) ----------------
+  s40: {
+    num: '40', etapa: 0, area: 'Atendimento ativo', titulo: 'Ligação da JMS para o cliente',
+    fala: 'Olá! Sou {atendente}, da JMS Telecom. Tudo bem? Posso confirmar com quem estou falando?',
+    aviso: 'Só fale de contrato ou fatura depois de confirmar a identidade. Se outra pessoa atender, não diga o assunto nem deixe recado sobre dívida.',
+    campos: [{ id: 'ativo_procurado', label: 'Se não falou com o titular: nome ou contrato procurado', placeholder: 'Ex.: João Silva, contrato 1234' }],
+    opcoesTitulo: 'Motivo da ligação',
+    salvarComo: 'ativo',
+    opcoes: [
+      { valor: 'cobranca', label: 'Cobrança', desc: 'Cliente com boleto vencido', next: 's02' },
+      { valor: 'posvenda', label: 'Pós-venda ou retorno', desc: 'Acompanhar o serviço', next: 's02' },
+      { valor: 'semcontato', label: 'Ninguém atendeu ou não é o titular', desc: 'Registrar a tentativa ou agendar outra ligação', next: 's46', resultado: 'Encaminhado / agendado' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s34: {
+    num: '34', etapa: 4, area: 'Cobrança', titulo: 'Falar da fatura em atraso', tipo: 'cobranca',
+    fala: (st) => {
+      const qtd = st.resumo?.financeiro.vencidos.length;
+      const falhou = (st.resumo?.avisos || []).some((a) => a.startsWith('Financeiro'));
+      if (!st.resumo || falhou) return 'Obrigado pela confirmação, {primeiroNome}. Só um momento, vou conferir as informações do seu contrato.';
+      if (!qtd) return 'Obrigado pela confirmação, {primeiroNome}. Conferi aqui e não há fatura vencida no seu contrato.';
+      return `Obrigado pela confirmação, {primeiroNome}. Vi que há ${qtd === 1 ? 'uma fatura em atraso' : `${qtd} faturas em atraso`} e quero ajudar você a regularizar. Como fica melhor para você?`;
+    },
+    opcoesTitulo: 'Qual foi a resposta?',
+    opcoes: [
+      { label: 'Pode pagar agora', desc: 'Enviar Pix ou segunda via', next: 's30' },
+      { label: 'Precisa de prazo', desc: 'Combinar uma data', next: 's35' },
+      { label: 'Já pagou', desc: 'Conferir comprovante e baixa', next: 's31' },
+      { label: 'Tem dificuldade para pagar', desc: 'Negociar ou passar para o supervisor', next: 's32' },
+      { label: 'Não quis conversar ou a ligação caiu', desc: 'Registrar a tentativa, sem insistir', next: 's46', resultado: 'Encaminhado / agendado' },
+    ],
+    botao: 'Registrar resposta',
+  },
+
+  s35: {
+    num: '35', etapa: 4, area: 'Cobrança', titulo: 'Combinar a data do pagamento', tipo: 'compromisso',
+    fala: 'Entendi. Qual data seria possível para você? Vou verificar as condições e confirmar o que podemos combinar.',
+    aviso: 'Não prometa liberar a internet até a data combinada. Isso depende do supervisor.',
+    opcoesTitulo: 'Resultado',
+    opcoes: [
+      { label: 'Data combinada e autorizada', desc: 'Agendar a conferência do pagamento', agendar: true, next: 's46' },
+      { label: 'Precisa do supervisor', desc: 'Encaminhar para análise, sem prometer prazo', next: 's45' },
+      { label: 'Prefere outra opção', desc: 'Negociar valores ou vencimento', next: 's32' },
+    ],
+    botao: 'Salvar compromisso',
+  },
+
+  s36: {
+    num: '36', etapa: 4, area: 'Cobrança', titulo: 'Orientar o Pix do boleto',
+    fala: 'Para o pagamento ser identificado mais fácil, recomendamos usar o Pix gerado no próprio boleto, pelo aplicativo ou site. Posso mostrar como localizar essa opção?',
+    info: [
+      ['Qual Pix usar', 'O que vem na própria fatura, não uma chave salva no banco'],
+      ['Como pagar', 'Copiar o código e colar em "Pix copia e cola" no aplicativo do banco'],
+      ['Antes de confirmar', 'Conferir se o recebedor é a JMS e se o valor está certo'],
+    ],
+    opcoesTitulo: 'Resultado',
+    opcoes: [
+      { label: 'Entendeu e consegue acessar', desc: 'Registrar orientação e finalizar', next: 's46', resultado: 'Pedido concluído' },
+      { label: 'Precisa de ajuda para acessar', desc: 'Orientar a Central do Cliente', next: 's28' },
+      { label: 'Já fez um Pix que não apareceu', desc: 'Conferir comprovante e baixa', next: 's31' },
+    ],
+    botao: 'Registrar orientação',
+  },
+
   // ---------------- CANCELAMENTO ----------------
   // O pedido não pode ser dificultado: o motivo é opcional e a alternativa é oferecida uma vez só
   s42: {

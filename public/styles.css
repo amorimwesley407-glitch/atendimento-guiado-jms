@@ -220,6 +220,8 @@ textarea { resize: vertical; line-height: 1.5; }
 @media (max-width: 760px) { .form-linha { grid-template-columns: 1fr; } }
 
 .campo.sob { margin-top: 14px; }
+.campo[hidden] { display: none; }
+#cob-situacao { margin-bottom: 14px; }
 .rotulo-opcoes { margin: 14px 0 6px; font-size: 13px; }
 .titulo-mensagem { margin-top: 18px !important; }
 .campo select { width: 100%; }

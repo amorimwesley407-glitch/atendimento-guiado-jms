@@ -118,7 +118,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, boletoId: null, pix: {}, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -203,8 +203,13 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
+    if (['cobranca', 'compromisso'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
+    if (t.tipo === 'compromisso' && t.opcoes[st.selecao[st.tela]].agendar) {
+      const { falta } = lerCompromisso();
+      if (falta) return [false, falta];
+    }
     const obrig = checksObrigatorios(t);
     const marcados = st.checks[st.tela] || [];
     if (obrig.length && obrig.some((_, i) => !marcados[i])) return [false, 'Conclua as verificações antes de avançar.'];
@@ -237,6 +242,17 @@
       if (fid === 'sim' && pago && x.tipo !== 'terminou') passo.campos.push(`Pagou de instalação: ${pago === 'naosei' ? 'não sabe' : brl(valorPago())}`);
       passo.campos.push(`Fidelidade: ${FIDELIDADE[fid]}`, `Multa estimada: ${textoMulta(x)}`);
     }
+    if (t.tipo === 'cobranca' && !semFinanceiro()) {
+      const x = contaCobranca();
+      passo.campos.push(x.itens.length ? `Vencido: ${x.itens.length} boleto(s), ${brl(x.original)}, atraso de até ${emDias(x.maisAntigo.dias)}` : 'Nenhum boleto vencido');
+    }
+    if (t.tipo === 'compromisso') {
+      const { data, precisa } = lerCompromisso(); const c = st.campos;
+      const combinado = t.opcoes[st.selecao[st.tela]].agendar;
+      if (data) passo.campos.push(`${combinado ? 'Data combinada' : 'Data pedida pelo cliente'}: ${diaBr(data)}`);
+      if (combinado && precisa) passo.campos.push(`Autorizado por: ${c.cob_autorizou.trim()}`);
+      if (c.cob_motivo?.trim()) passo.campos.push(`Motivo do atraso: ${c.cob_motivo.trim()}`);
+    }
     if (t.tipo === 'segundaVia' && st.boletoId) passo.campos.push(`Boleto: ${st.boletoId}`);
     st.registro = st.registro.filter((p) => p.num !== t.num);
     st.registro.push(passo);
@@ -245,9 +261,10 @@
   function avancar() {
     const [ok] = podeAvancar();
     if (!ok) return;
+    const t = tela();
+    if (t.tipo === 'compromisso' && t.opcoes[st.selecao[st.tela]].agendar) return agendarCompromisso();
     registrarPasso();
     direcao = 1;
-    const t = tela();
     const next = proximaTela();
     if (t.tipo === 'finalizacao' && !next) {
       st.resultado = t.opcoes[st.selecao[st.tela]].label;
@@ -272,9 +289,10 @@
 
   function voltar() {
     if (!st.historico.length) return irPara(null);
+    const saiu = tela().num;
     st.tela = st.historico.pop();
     // O passo volta ao resumo quando avançar de novo: um caminho abandonado não fica registrado
-    st.registro = st.registro.filter((p) => p.num !== tela().num);
+    st.registro = st.registro.filter((p) => p.num !== tela().num && p.num !== saiu);
     direcao = -1;
     render();
   }
@@ -301,7 +319,9 @@
   function podeAgendar() {
     if (!st.historico.length) return false;
     const querContratar = FLUXO.s01.opcoes[st.selecao.s01]?.next === 'pendente_comercial';
-    return Boolean(st.retorno || querContratar || (st.cliente && st.identidadeValidada && st.contrato));
+    // Ligação sem contato: dá para agendar outra tentativa antes de identificar
+    const semContato = st.tela === 's40' && FLUXO.s40.opcoes[st.selecao.s40]?.valor === 'semcontato';
+    return Boolean(st.retorno || querContratar || semContato || (st.cliente && st.identidadeValidada && st.contrato));
   }
   const perguntaSair = () => (st.retorno
     ? `${st.retorno.nome} continua em “Em andamento”, no ponto em que estava antes. O que você fez agora não fica guardado.\n\nPara guardar, use “Agendar retorno”. Sair mesmo assim?`
@@ -397,7 +417,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento'].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso'].includes(t.tipo)) carregarResumo(false);
   }
 
   async function buscarCliente() {
@@ -703,12 +723,11 @@
     prepararCancelamento();
     const c = st.campos; const ct = st.resumo.contrato; const fin = st.resumo.financeiro;
     const emAberto = fin.abertos.reduce((s, b) => s + b.valorAberto, 0);
-    const semFinanceiro = (st.resumo.avisos || []).some((a) => a.startsWith('Financeiro'));
-    const boletos = semFinanceiro ? 'Não foi possível consultar' : fin.abertos.length ? `${fin.abertos.length} · ${brl(emAberto)}` : 'Nenhum';
+    const boletos = semFinanceiro() ? 'Não foi possível consultar' : fin.abertos.length ? `${fin.abertos.length} · ${brl(emAberto)}` : 'Nenhum';
     const { ops, sugerida } = opcoesInstalacao();
     return `${avisosResumo()}<div class="grade"><div>
         <div class="painel"><h3>Fidelidade</h3>
-          ${linhas([['Contrato', esc(`${ct.id} · ${ct.plano}`)], ['Ativado em', esc(dataBr(ct.dataAtivacao))], ['Boletos em aberto', boletos, semFinanceiro || fin.vencidos.length ? 'ruim' : '']])}
+          ${linhas([['Contrato', esc(`${ct.id} · ${ct.plano}`)], ['Ativado em', esc(dataBr(ct.dataAtivacao))], ['Boletos em aberto', boletos, semFinanceiro() || fin.vencidos.length ? 'ruim' : '']])}
           <label class="campo sob"><span>O cliente está na fidelidade?</span><select data-acao="campo" data-id="canc_fidelidade"><option value="">Escolha…</option>${Object.entries(FIDELIDADE).map(([k, v]) => `<option value="${k}" ${c.canc_fidelidade === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
           <div id="canc-fidelidade" ${c.canc_fidelidade === 'sim' ? '' : 'hidden'}>
             <label class="campo"><span>Início da fidelidade (confira no contrato)</span><input type="date" data-acao="campo" data-id="canc_inicio" max="${dataLocal(new Date())}" value="${esc(c.canc_inicio || '')}"></label>
@@ -727,9 +746,110 @@
     atualizarRodape();
   }
 
+  // ---------- cobrança ----------
+  // Só calcula e orienta: nada é gravado no IXC. Regras em window.REGRAS_COBRANCA (flows.js)
+  const semFinanceiro = () => (st.resumo?.avisos || []).some((a) => a.startsWith('Financeiro'));
+  const diasEntre = (a, b) => Math.round((b - a) / 86400000);
+  const somarDias = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
+  const hojeLocal = () => diaLocal(dataLocal(new Date()));
+  const emDias = (n) => (n === 1 ? '1 dia' : `${n} dias`);
+
+  function contaCobranca() {
+    const R = window.REGRAS_COBRANCA; const hoje = hojeLocal();
+    const itens = st.resumo.financeiro.vencidos.filter((b) => diaLocal(b.vencimento)).map((b) => {
+      const dias = diasEntre(diaLocal(b.vencimento), hoje);
+      const acrescimo = b.valorAberto * (R.multaPorcento / 100 + (R.jurosMesPorcento / 100 / 30) * dias);
+      return { ...b, dias, estimado: Math.round((b.valorAberto + acrescimo) * 100) / 100 };
+    });
+    const maisAntigo = itens.reduce((m, b) => (!m || b.dias > m.dias ? b : m), null);
+    return { itens, maisAntigo, original: itens.reduce((s, b) => s + b.valorAberto, 0), total: itens.reduce((s, b) => s + b.estimado, 0) };
+  }
+
+  // "Pode ocorrer desde/a partir de", contando do boleto vencido mais antigo
+  function prazoRegra(maisAntigo, dias) {
+    const d = somarDias(diaLocal(maisAntigo.vencimento), dias);
+    return `${d <= hojeLocal() ? 'Já pode ocorrer, desde' : 'Pode ocorrer a partir de'} ${diaBr(d)} (${dias} dias de atraso)`;
+  }
+  const linhasPrazos = (x) => (x.maisAntigo ? [
+    ['Suspensão', prazoRegra(x.maisAntigo, window.REGRAS_COBRANCA.diasSuspensao)],
+    ['Encerramento do contrato', prazoRegra(x.maisAntigo, window.REGRAS_COBRANCA.diasEncerramento)],
+  ] : []);
+
+  function corpoCobranca(t) {
+    const x = contaCobranca(); const c = st.resumo.contrato; const R = window.REGRAS_COBRANCA;
+    const aviso = semFinanceiro() ? 'Não consegui consultar os boletos. Não cobre o cliente antes de conferir no IXC.'
+      : x.itens.length ? '' : 'Nenhum boleto vencido neste contrato agora. Não cobre o cliente. Se ele já tinha prometido pagar, marque “Já pagou” e confirme a baixa.';
+    const tabela = x.itens.length ? `<table class="tabela"><thead><tr><th>Vencimento</th><th>Atraso</th><th>Valor</th><th>Estimado hoje</th></tr></thead><tbody>
+        ${x.itens.map((b) => `<tr><td>${esc(dataBr(b.vencimento))}</td><td class="ruim">${emDias(b.dias)}</td><td>${brl(b.valorAberto)}</td><td>${brl(b.estimado)}</td></tr>`).join('')}</tbody></table>
+        <p class="dica">Estimativa com multa de ${R.multaPorcento}% e juros de ${R.jurosMesPorcento}% ao mês, sem contar a perda do desconto por pagar em dia. Vale o valor do boleto atualizado.</p>` : '';
+    return `${avisosResumo()}${aviso ? `<div class="aviso">${aviso}</div>` : ''}<div class="grade">
+      <div class="painel"><h3>Boletos vencidos <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>
+        ${linhas([['Contrato', esc(`${c.id} · ${c.plano}`)], ['Serviço hoje', esc(c.statusInternetTexto), c.statusInternet === 'A' ? 'bom' : 'ruim'],
+    ...(x.itens.length ? [['Total estimado', brl(x.total), 'ruim']] : []), ...linhasPrazos(x)])}
+        ${tabela}</div>${opcoesHtml(t)}</div>`;
+  }
+
+  // Trocou de contrato: o combinado do anterior não vale
+  function prepararCompromisso() {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    if (c.cob_contrato === id) return;
+    Object.keys(c).filter((k) => k.startsWith('cob_')).forEach((k) => delete c[k]);
+    c.cob_contrato = id;
+  }
+  const DIAS_COMPROMISSO = 89; // o retorno aceita até 90 dias
+  function lerCompromisso() {
+    prepararCompromisso();
+    const d = diaLocal(st.campos.cob_data); const dias = d ? diasEntre(hojeLocal(), d) : null;
+    if (!d) return { falta: 'Informe a data combinada.' };
+    if (dias < 0) return { falta: 'A data combinada já passou.' };
+    if (dias > DIAS_COMPROMISSO) return { falta: `Escolha uma data dentro de ${DIAS_COMPROMISSO} dias.` };
+    const precisa = dias > window.REGRAS_COBRANCA.diasPrazoSemSupervisor;
+    return { data: d, dias, precisa, falta: precisa && !st.campos.cob_autorizou?.trim() ? 'Informe quem autorizou o prazo ou escolha “Precisa do supervisor”.' : '' };
+  }
+
+  function situacaoCompromisso() {
+    const x = lerCompromisso(); const { maisAntigo } = contaCobranca();
+    if (!x.data) return `<p class="dica">${esc(x.falta)}</p>`;
+    const suspende = maisAntigo && somarDias(diaLocal(maisAntigo.vencimento), window.REGRAS_COBRANCA.diasSuspensao);
+    return `<p class="dica">${x.dias ? `Prazo de ${emDias(x.dias)}.` : 'Pagamento hoje.'} ${x.precisa ? 'Precisa da autorização do supervisor.' : 'Dentro do prazo que o atendente pode dar.'}${suspende && suspende > hojeLocal() && suspende <= x.data ? ` A suspensão pode ocorrer antes, a partir de ${diaBr(suspende)}. Avise o cliente.` : ''}</p>`;
+  }
+
+  function corpoCompromisso(t) {
+    prepararCompromisso();
+    const x = contaCobranca(); const c = st.campos; const R = window.REGRAS_COBRANCA; const lido = lerCompromisso();
+    return `${avisosResumo()}${avisoHtml(t)}<div class="grade"><div>
+      <div class="painel"><h3>Compromisso</h3>
+        <label class="campo"><span>Data combinada para o pagamento</span><input type="date" data-acao="campo" data-id="cob_data" min="${dataLocal(new Date())}" max="${dataLocal(somarDias(new Date(), DIAS_COMPROMISSO))}" value="${esc(c.cob_data || '')}"></label>
+        <div id="cob-situacao">${situacaoCompromisso()}</div>
+        <label class="campo" id="cob-autorizou" ${lido.precisa ? '' : 'hidden'}><span>Supervisor que autorizou o prazo</span><input type="text" data-acao="campo" data-id="cob_autorizou" maxlength="60" value="${esc(c.cob_autorizou || '')}" placeholder="Nome do supervisor" autocomplete="off"></label>
+        <label class="campo"><span>Motivo do atraso (opcional)</span><input type="text" data-acao="campo" data-id="cob_motivo" maxlength="200" value="${esc(c.cob_motivo || '')}" placeholder="Ex.: recebe no dia 5" autocomplete="off"></label></div>
+      <div class="painel"><h3>Situação</h3>${linhas([
+    ['Total estimado hoje', semFinanceiro() ? 'Não foi possível consultar' : x.itens.length ? brl(x.total) : 'Nenhum boleto vencido'],
+    ['Serviço hoje', esc(st.resumo.contrato.statusInternetTexto)], ...linhasPrazos(x),
+    ['Prazo sem supervisor', R.diasPrazoSemSupervisor ? `Até ${emDias(R.diasPrazoSemSupervisor)}` : 'Nenhum: todo prazo precisa de autorização'],
+  ])}</div></div>${opcoesHtml(t)}</div>`;
+  }
+
+  // A cada tecla, só o que depende da data muda: o campo não perde o foco
+  function atualizarCompromisso() {
+    app.querySelector('#cob-autorizou').hidden = !lerCompromisso().precisa;
+    app.querySelector('#cob-situacao').innerHTML = situacaoCompromisso();
+    atualizarRodape();
+  }
+
+  // O combinado vira um retorno: no dia, alguém abre e confere se pagou
+  function agendarCompromisso() {
+    const { data } = lerCompromisso(); const c = st.campos; const dia = dataLocal(data);
+    const { itens, total } = contaCobranca();
+    abrirAgendar({
+      dia, hora: new Date(`${dia}T16:00`) > new Date() ? '16:00' : '', motivo: 'Promessa de pagamento',
+      observacao: [`Prometeu pagar em ${diaBr(data)}.`, itens.length && `Vencido hoje: ${brl(total)} (estimado).`, c.cob_autorizou?.trim() && `Autorizado por ${c.cob_autorizou.trim()}.`, c.cob_motivo?.trim() && `Motivo: ${c.cob_motivo.trim()}`].filter(Boolean).join(' '),
+    });
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento'].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso'].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -742,10 +862,12 @@
       case 'semConexao': return `<div class="grade">${painelUltimoEvento()}${opcoesHtml(t)}</div>`;
       case 'quedas': return `<div class="grade">${painelQuedas()}${opcoesHtml(t)}</div>`;
       case 'financeiro': return `<div class="grade">${painelFinanceiro()}${opcoesHtml(t)}</div>`;
-      case 'financeiroInfo': return `<div class="grade">${painelFinanceiro()}<div>${camposHtml(t)}${opcoesHtml(t)}</div></div>`;
+      case 'financeiroInfo': return `${avisoHtml(t)}<div class="grade">${painelFinanceiro()}<div>${camposHtml(t)}${opcoesHtml(t)}</div></div>`;
       case 'segundaVia': return `<div class="grade"><div class="painel"><h3>Selecionar e enviar</h3>${tabelaBoletos(true)}
           <p class="dica">O Pix e a linha digitável vão para a área de transferência — cole na conversa do Opa.</p></div>${checksHtml(t)}</div>`;
       case 'cancelamento': return corpoCancelamento(t);
+      case 'cobranca': return corpoCobranca(t);
+      case 'compromisso': return corpoCompromisso(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
         const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
@@ -1832,10 +1954,10 @@
   }
 
   const opcoesDe = (l, atual) => `<option value="">Escolha…</option>${l.map((x) => `<option ${x === atual ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
-  const camposQuando = () => {
+  const camposQuando = (pre) => {
     const limite = new Date(Date.now() + 90 * 86400000);
-    return `<div class="form-linha"><label class="campo"><span>Dia combinado</span><input type="date" name="dia" required min="${dataLocal(new Date())}" max="${dataLocal(limite)}" value="${dataLocal(new Date())}"></label>
-      <label class="campo"><span>Horário</span><input type="time" name="hora" required></label></div>`;
+    return `<div class="form-linha"><label class="campo"><span>Dia combinado</span><input type="date" name="dia" required min="${dataLocal(new Date())}" max="${dataLocal(limite)}" value="${pre?.dia || dataLocal(new Date())}"></label>
+      <label class="campo"><span>Horário</span><input type="time" name="hora" required value="${pre?.hora || ''}"></label></div>`;
   };
   // O horário é o do computador do atendente, mesmo que a VM esteja em outro fuso
   function lerQuando(d) {
@@ -1850,28 +1972,34 @@
     return { motivo: st.registro.find((p) => p.num === FLUXO[id]?.num)?.escolha || '', produto: st.produto || '', inicio: st.inicio };
   }
 
-  function abrirAgendar() {
+  // pre: promessa de pagamento, já preenchida pela tela de compromisso
+  function abrirAgendar(pre) {
     if (!retornos.motivos.length) { carregarRetornos(); return alert('Ainda estou carregando a lista de retornos. Tente de novo em alguns segundos.'); }
     const r = st.retorno; const val = st.identidadeValidada; const c = val ? st.cliente : null;
-    abrirJanela(r ? 'Agendar outro retorno' : 'Agendar retorno', `<p class="dica sob">O atendimento fica em “Em andamento”, neste passo, até alguém finalizar.</p>
+    abrirJanela(pre ? 'Agendar a conferência do pagamento' : r ? 'Agendar outro retorno' : 'Agendar retorno', `<p class="dica sob">${pre ? 'Fica em “Em andamento”. No dia, abra o retorno e confira se o cliente pagou.' : 'O atendimento fica em “Em andamento”, neste passo, até alguém finalizar.'}</p>
       <label class="campo"><span>Cliente</span><input name="nome" required maxlength="100" value="${esc(c?.nome || r?.nome || '')}"></label>
       <label class="campo"><span>Telefone para contato</span><input name="telefone" type="tel" required maxlength="30" value="${esc(r?.telefone || c?.telefone || '')}" placeholder="(11) 90000-0000"></label>
-      ${camposQuando()}
-      <label class="campo"><span>Motivo</span><select name="motivo" required>${opcoesDe(retornos.motivos, r?.motivo)}</select></label>
-      <label class="campo"><span>Observação (opcional)</span><textarea name="observacao" rows="3" maxlength="500" placeholder="Ex.: falta testar pelo cabo. Falar com a esposa.">${esc(r?.observacao || '')}</textarea></label>`, 'Salvar retorno', salvarRetorno);
+      ${camposQuando(pre)}
+      <label class="campo"><span>Motivo</span><select name="motivo" required>${opcoesDe(retornos.motivos, pre?.motivo || r?.motivo)}</select></label>
+      <label class="campo"><span>Observação (opcional)</span><textarea name="observacao" rows="3" maxlength="500" placeholder="Ex.: falta testar pelo cabo. Falar com a esposa.">${esc(pre?.observacao || r?.observacao || '')}</textarea></label>`, 'Salvar retorno', (d) => salvarRetorno(d, Boolean(pre)));
   }
 
-  async function salvarRetorno(d) {
+  async function salvarRetorno(d, compromisso) {
     const pedido = st;
-    const { idAtendimento, tela: t, historico, selecao, checks, campos, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, registro, resultado, inicio } = st;
+    if (compromisso) registrarPasso();
+    let { tela: t, historico, selecao } = st;
+    // Promessa: volta na tela da fatura, para conferir se pagou. Nova ligação: volta sem resposta marcada
+    if (compromisso) { t = 's34'; historico = historico.slice(0, historico.lastIndexOf('s34')); }
+    if (compromisso || t === 's40') { const { s34, s35, s40, ...resto } = selecao; selecao = compromisso ? { ...resto, s40 } : resto; }
+    const { idAtendimento, checks, campos, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, registro, resultado, inicio } = st;
     // Sem identidade validada, o cadastro consultado não fica guardado: a busca é feita de novo
     const docliente = identidadeValidada ? { busca, cliente, contratos, contrato, identidadeValidada } : {};
     const quando = lerQuando(d);
     try {
       await apiGravar('/api/andamento', {
         id: st.retorno?.id, nome: d.nome, telefone: d.telefone, motivo: d.motivo, observacao: d.observacao, quando,
-        contrato: identidadeValidada ? contrato?.id : null, idCliente: identidadeValidada ? cliente?.id : null, passo: tela().titulo, versaoFluxo, estatistica: estatistica(),
-        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, motivoCancelamento, registro, resultado, inicio, ...docliente },
+        contrato: identidadeValidada ? contrato?.id : null, idCliente: identidadeValidada ? cliente?.id : null, passo: FLUXO[t].titulo, versaoFluxo, estatistica: estatistica(),
+        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, motivoCancelamento, ativo, registro, resultado, inicio, ...docliente },
       });
     } catch (e) {
       if (e.status !== 404 || !st.retorno) throw e;
@@ -2508,6 +2636,7 @@
     if (acao === 'campo') {
       st.campos[el.dataset.id] = el.value;
       if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
+      if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
     }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;
     else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {

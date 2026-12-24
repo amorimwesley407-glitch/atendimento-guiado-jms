@@ -97,6 +97,16 @@ minutos antes, com o painel aberto.
   e os códigos do contrato e do cliente. Os atendimentos sem retorno também
   entram nesse registro ao serem finalizados.
 
+## Cobrança
+
+Em **Atendimento guiado > Atendimento ativo > Cobrança**, para quando a JMS liga para o
+cliente. Depois de confirmar a identidade, o painel mostra os boletos vencidos, os dias
+de atraso e o valor estimado. A data prometida vira um retorno em **Em andamento**: no
+dia, ele abre na tela da fatura para conferir se o cliente pagou. Nada é gravado no IXC.
+
+Multa, juros e prazos ficam em `window.REGRAS_COBRANCA`, no `public/flows.js`.
+`diasPrazoSemSupervisor: 0` quer dizer que todo prazo precisa do supervisor.
+
 ## Cancelamento
 
 No roteiro, **Cancelamento** tem três telas: motivo (opcional), uma alternativa e o

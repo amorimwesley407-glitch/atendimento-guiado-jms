@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
-const TELAS_FIXAS = ['s01', 's04', 's06', 's46']; // usadas diretamente pelo app.js
+const TELAS_FIXAS = ['s01', 's04', 's06', 's34', 's40', 's46']; // usadas diretamente pelo app.js
 // O programa depende destes passos: só os textos são livres
 const PASSOS_ONU = {
   instalacao: ['onu', 'login', 'dados', 'conferir', 'gravar', 'final'],
@@ -28,8 +28,9 @@ function validarFluxo(arquivo = ARQUIVO) {
   let menu;
   let processos;
   let cancelamento;
+  let cobranca;
   try {
-    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento } = carregar(arquivo));
+    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento, REGRAS_COBRANCA: cobranca } = carregar(arquivo));
   } catch (e) {
     const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
     return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
@@ -58,12 +59,16 @@ function validarFluxo(arquivo = ARQUIVO) {
     if (!(Number.isFinite(cancelamento?.[k]) && cancelamento[k] > 0)) erros.push(`Regras do cancelamento: "${k}" precisa ser um número maior que zero`);
   }
 
+  for (const k of ['multaPorcento', 'jurosMesPorcento', 'diasSuspensao', 'diasEncerramento', 'diasPrazoSemSupervisor']) {
+    if (!(Number.isFinite(cobranca?.[k]) && cobranca[k] >= 0)) erros.push(`Regras da cobrança: "${k}" precisa ser um número, zero ou maior`);
+  }
+
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);
 
   // Valores que cada variável de estado pode assumir (ex.: situacao), para testar os "next" que são função
   const variaveis = {};
   for (const t of Object.values(fluxo)) {
-    if (t.salvarComo) variaveis[t.salvarComo] = (t.opcoes || []).map((o) => o.valor);
+    if (t.salvarComo) variaveis[t.salvarComo] = [...(variaveis[t.salvarComo] || []), ...(t.opcoes || []).map((o) => o.valor)];
   }
 
   const destinos = (next) => {
