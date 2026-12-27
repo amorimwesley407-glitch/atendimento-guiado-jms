@@ -9,7 +9,23 @@ function credencial(token = config.ixcToken) {
   return 'Basic ' + Buffer.from(t).toString('base64');
 }
 
-function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo = 'POST', token } = {}) {
+// O IXC está respondendo? Vale a última consulta. Recusa ou "não encontrado" também é resposta;
+// só conta como falha não conectar, demorar demais ou dar erro interno (HTTP 5xx).
+const saude = { fora: false, ultimaResposta: 0, ultimaConferencia: 0 };
+const respondeu = () => { saude.fora = false; saude.ultimaResposta = Date.now(); };
+// Uma consulta antiga que estoura o tempo não desfaz a resposta que chegou depois dela
+const falhou = (inicio) => { if (saude.ultimaResposta < inicio) { saude.fora = true; saude.ultimaConferencia = Date.now(); } };
+
+/** Diz se o IXC está sem resposta. Só nesse caso, tenta uma leitura pequena por minuto para saber se voltou. */
+function semResposta() {
+  if (saude.fora && Date.now() - saude.ultimaConferencia > 55000) {
+    saude.ultimaConferencia = Date.now();
+    listar('cliente', { query: '0', oper: '>', rp: 1 }).catch(() => {});
+  }
+  return saude.fora;
+}
+
+function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo = 'POST', token, dependeDaOlt = false } = {}) {
   // Listagens usam GET com corpo JSON + header ixcsoft:listar (forma já validada no IXC da JMS pelo mcp-isp)
   return new Promise((resolve, reject) => {
     if (!config.ixcConfigurado) {
@@ -33,7 +49,9 @@ function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo 
     };
     if (url.protocol === 'https:' && config.ixcIgnorarSsl) opcoes.rejectUnauthorized = false;
 
+    const inicio = Date.now();
     const req = lib.request(opcoes, (res) => {
+      if (res.statusCode < 500) respondeu(); else if (!dependeDaOlt) falhou(inicio);
       const partes = [];
       res.on('data', (c) => partes.push(c));
       res.on('end', () => {
@@ -50,7 +68,7 @@ function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo 
       });
     });
     req.on('timeout', () => req.destroy(new Error('Tempo esgotado ao consultar o IXC')));
-    req.on('error', reject);
+    req.on('error', (e) => { if (!dependeDaOlt) falhou(inicio); reject(e); });
     req.write(dados);
     req.end();
   });
@@ -77,7 +95,7 @@ async function listar(tabela, { qtype, query, oper = '=', page = 1, rp = 100, so
 // Listagem só com grid_param, sem qtype (forma que a documentação usa para ONUs por OLT).
 // Em fh_onu_nao_autorizadas, filtrar por id_olt faz o IXC consultar a OLT na hora (o "Consultar todas" da tela)
 async function listarPorGrid(tabela, grid, { rp = 1000, timeoutMs = 20000 } = {}) {
-  return lerLista(await requisicao(tabela, { grid_param: JSON.stringify(grid), page: '1', rp: String(rp) }, { listar: true, timeoutMs }));
+  return lerLista(await requisicao(tabela, { grid_param: JSON.stringify(grid), page: '1', rp: String(rp) }, { listar: true, timeoutMs, dependeDaOlt: true })); // demora da OLT não é o IXC fora do ar
 }
 
 // Células da grade podem trazer HTML (ícones, links): fica só o texto
@@ -131,10 +149,10 @@ async function getBoletoBase64(idAreceber) {
 
 // Gravar na OLT demora: espera até 2 minutos
 function gravar(metodo, caminho, corpo) {
-  return requisicao(caminho, corpo, { metodo, timeoutMs: 120000, token: config.ixcTokenGravacao || undefined });
+  return requisicao(caminho, corpo, { metodo, timeoutMs: 120000, token: config.ixcTokenGravacao || undefined, dependeDaOlt: true });
 }
 
 // Botão "Potência/Resumo ONU": só lê, mas consulta a OLT na hora e pode demorar
-const lerPotencia = (idFibra) => requisicao('botao_rel_22991', { id: String(idFibra) }, { timeoutMs: 60000 });
+const lerPotencia = (idFibra) => requisicao('botao_rel_22991', { id: String(idFibra) }, { timeoutMs: 60000, dependeDaOlt: true });
 
-module.exports = { listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, requisicao };
+module.exports = { semResposta, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, requisicao };

@@ -79,7 +79,8 @@ h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sa
 .modo { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 99px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .modo::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .modo.mock { background: var(--ambar-fundo); color: var(--ambar); }
-.modo.real { background: var(--verde-fundo); color: var(--verde); }
+.modo.fora { background: var(--vermelho-fundo); color: var(--vermelho); }
+.relogio { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; padding: 0 6px; }
 .quem { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; padding: 0 6px 0 10px; color: var(--suave); }
 .quem b { color: var(--texto); font-weight: 600; }
 .avatar {
@@ -563,7 +564,9 @@ main.entra.tras { --dx: -14px; --dy: 0; }
   .marca .sep, .marca .sep + * { display: none; }
   .topo-dir { gap: 2px; }
   .topo .rotulo, .topo-sep { display: none; }
-  .modo { font-size: 0; padding: 6px; gap: 0; }
+  .modo.mock { font-size: 0; padding: 6px; gap: 0; }
+  .modo .resto, .relogio .dia { display: none; }
+  .relogio { padding: 0 4px; }
   button.quem { padding: 3px 4px; gap: 2px; }
   .quem .np { display: none; }
   /* Etapas: só a atual com nome, linhas curtas */

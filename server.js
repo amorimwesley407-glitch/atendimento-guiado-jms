@@ -23,7 +23,7 @@ const COOKIE = 'jms_sessao';
 const TABELAS_DEBUG = ['cliente', 'cliente_contrato', 'radusuarios', 'radpop_radio_cliente_fibra', 'radacct', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto', 'su_ticket'];
 
 function json(res, status, dados, cabecalhos = {}) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cabecalhos });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Ixc': servicos.ixcSemResposta() ? 'sem-resposta' : 'ok', ...cabecalhos });
   res.end(JSON.stringify(dados));
 }
 

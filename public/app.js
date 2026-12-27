@@ -106,6 +106,8 @@
   // Sessão vencida no meio do trabalho: pede a senha de novo e mantém a tela onde estava
   async function pedir(caminho, opcoes) {
     const r = await fetch(caminho, { credentials: 'same-origin', ...opcoes });
+    const ixc = r.headers.get('X-Ixc'); // toda resposta do painel diz se o IXC está respondendo
+    if (ixc && (ixc === 'sem-resposta') !== ixcFora) { ixcFora = !ixcFora; desenharAvisoIxc(); }
     const dados = await r.json().catch(() => ({}));
     if (r.status === 401 && dados.sessao === false && eu) { eu = null; entrada.erro = dados.erro; render(); }
     if (r.status === 403 && dados.trocarSenha && eu) { eu.trocarSenha = true; render(); }
@@ -148,6 +150,7 @@
   }
   let st = estadoInicial();
   let modo = { modo: '...', ixcConfigurado: false };
+  let ixcFora = false;
   let eu = null; // usuário logado
   const entrada = { pronto: false, erro: '', primeiroAcesso: false, daqui: false, usuario: '', enviando: false };
   let trocandoSenha = false; // troca pedida pelo próprio usuário (a obrigatória vem de eu.trocarSenha)
@@ -2819,10 +2822,29 @@
     });
   }
 
+  // Data e hora do computador da atendente, andando sozinhas. No celular fica só a hora
+  function relogio() {
+    const d = new Date();
+    const semana = d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+    return `<span class="dia">${semana}, ${doisDigitos(d.getDate())}/${doisDigitos(d.getMonth() + 1)} · </span>${doisDigitos(d.getHours())}:${doisDigitos(d.getMinutes())}`;
+  }
+  setInterval(() => {
+    const el = document.getElementById('relogio'); const agora = relogio();
+    if (el && el.innerHTML !== agora) el.innerHTML = agora;
+  }, 1000);
+
+  const avisoIxc = () => (ixcFora ? '<span class="modo fora" title="A última consulta ao IXC falhou. O painel tenta de novo sozinho.">IXC<span class="resto"> sem resposta</span></span>' : '');
+  function desenharAvisoIxc() {
+    const el = document.getElementById('aviso-ixc');
+    if (el) el.innerHTML = avisoIxc();
+  }
+
   function cabecalho() {
     return `<header class="topo"><div class="marca"><span class="logo"><img src="/logo.png" alt=""></span> JMS Telecom <span class="sep"></span> <span>Atendimento guiado</span></div>
       <div class="topo-dir">
-        <span class="modo ${modo.modo === 'ixc' ? 'real' : 'mock'}">${modo.modo === 'ixc' ? 'IXC · dados reais' : 'Dados simulados'}</span>
+        <span id="aviso-ixc" role="status">${avisoIxc()}</span>
+        ${modo.modo === 'mock' ? '<span class="modo mock" title="Dados simulados">Dados simulados</span>' : ''}
+        <time class="relogio" id="relogio">${relogio()}</time>
         ${st.tarefa ? `<button class="mini claro" data-acao="menu" title="Menu">${icone('menu')}<span class="rotulo">Menu</span></button>` : ''}
         ${st.aut ? '' : `<button class="mini claro" data-acao="novo" title="Novo atendimento">${icone('mais')}<span class="rotulo">Novo atendimento</span></button>`}
         <span class="topo-sep"></span>

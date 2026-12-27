@@ -916,7 +916,11 @@ async function pdfDoBoleto(idAreceber) {
   return Buffer.from(b64.replace(/^data:application\/pdf;base64,/, ''), 'base64');
 }
 
+// O modo simulado não tem IXC para cair
+const ixcSemResposta = () => Boolean(fonte.semResposta?.());
+
 module.exports = {
+  ixcSemResposta,
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, agendaDoDia, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
   conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, nomesDosLogins, loginPorId, fonte,

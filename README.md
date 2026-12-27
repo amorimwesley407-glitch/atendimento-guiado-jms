@@ -71,6 +71,9 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
 ## Segurança
 
 - O token fica só no `.env`, que está no `.gitignore`. Nunca vai para o navegador.
+- O topo mostra a data e a hora do computador. Se a última consulta ao IXC falhar (sem conexão,
+  demora ou erro interno), aparece "IXC sem resposta". Nesse caso o painel faz uma leitura pequena
+  por minuto e tira o aviso quando o IXC voltar.
 - O servidor escuta apenas em `127.0.0.1`: outras máquinas da rede não acessam.
 - Dados do cliente ficam mascarados até o atendente marcar "identidade validada".
 
