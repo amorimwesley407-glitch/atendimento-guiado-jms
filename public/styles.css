@@ -244,12 +244,14 @@ button.hora[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--tinta); }
 .tabela tr.visita td > div { padding: 12px 14px; border-radius: 10px; background: var(--superficie-2); line-height: 1.6; }
 .login-os { overflow-wrap: anywhere; }
 .sem-login { color: var(--suave); font-weight: 400; }
-.agenda-legenda { margin: 12px 0 0; font-size: 13px; color: var(--suave); }
+.agenda-legenda { margin-left: auto; }
+.grade .agenda-legenda { margin-left: 0; }
+.agenda-titulo small { font-size: 13px; color: var(--suave); }
 .agenda-legenda .hora { padding: 2px 8px; font-size: 12px; }
 .agenda-sem { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--linha); font-size: 14px; }
 .agenda-sem p { margin: 6px 0; line-height: 1.7; }
 .agenda-sem small { color: var(--suave); }
-@media (max-width: 700px) { .tabela.agenda { width: 100%; min-width: 0; } .tabela.agenda th:first-child { width: 30%; } .agenda-legenda { gap: 6px; } }
+@media (max-width: 700px) { .tabela.agenda { width: 100%; min-width: 0; } .tabela.agenda th:first-child { width: 30%; } .agenda-legenda { gap: 6px; margin-left: 0; } }
 #opa-resultado p { margin: 10px 0 0; font-size: 14px; }
 .painel-historico { margin-top: 16px; }
 .hist { list-style: none; margin: 0 0 12px; padding: 0; }

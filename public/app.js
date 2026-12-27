@@ -1042,9 +1042,10 @@
     const barra = `<div class="agenda-dia">${atalho(0, hoje, 'Hoje')}${atalho(1, amanha, 'Amanhã')}
       <span class="agenda-outro"><button class="mini" data-acao="agenda-dia" data-n="-1" aria-label="Dia anterior" ${dia <= minimo ? 'disabled' : ''}>‹</button>
       <input type="date" data-acao="agenda-data" value="${dia}" min="${minimo}" aria-label="Escolher outro dia">
-      <button class="mini" data-acao="agenda-dia" data-n="1" aria-label="Próximo dia">›</button></span></div>`;
+      <button class="mini" data-acao="agenda-dia" data-n="1" aria-label="Próximo dia">›</button></span>
+      <span class="agenda-legenda"><span class="hora">Agendada</span><span class="hora agora">● Em execução ou a caminho</span><span class="hora feita">✓ Feita</span></span></div>`;
     const data = diaLocal(dia).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
-    const titulo = (total) => `<p class="agenda-titulo"><b>${esc(data[0].toUpperCase() + data.slice(1))}</b>${total == null ? '' : ` · ${total ? `${total} visita${total === 1 ? '' : 's'}` : 'nenhuma visita marcada'}`}</p>`;
+    const titulo = (total) => `<p class="agenda-titulo"><b>${esc(data[0].toUpperCase() + data.slice(1))}</b>${total == null ? '' : ` · ${total ? `${total} visita${total === 1 ? '' : 's'} <small>· Clique na hora para ver a visita.</small>` : 'nenhuma visita marcada'}`}</p>`;
     if (erro) return `${barra}${titulo()}<p class="dica">Não consegui abrir a agenda: ${esc(erro)} <button class="mini" data-acao="agenda-dia" data-n="0">Tentar de novo</button></p>`;
     if (!dados) return `${barra}${titulo()}<p class="dica"><span class="spin"></span> Consultando a agenda no IXC…</p>`;
     const { com, sem, sumidos } = separarAgenda(dados);
@@ -1064,8 +1065,7 @@
     return `${barra}${titulo(com.reduce((n, t) => n + t.visitas.length, 0))}
       ${dados.incompleta ? '<div class="aviso">O IXC não mandou todas as visitas deste dia. Confira por lá.</div>' : ''}
       ${sumidos.length ? `<div class="aviso">Não achei no IXC: ${esc(sumidos.join(', '))}. O nome pode ter mudado.</div>` : ''}
-      ${com.length ? `<table class="tabela agenda"><thead><tr><th>Técnico</th><th>Manhã</th><th>Tarde</th></tr></thead><tbody>${linhasT}</tbody></table>
-      <p class="agenda-legenda"><span class="hora">Agendada</span><span class="hora agora">● Em execução ou a caminho</span><span class="hora feita">✓ Feita</span> Clique na hora para ver a visita.</p>` : ''}
+      ${com.length ? `<table class="tabela agenda"><thead><tr><th>Técnico</th><th>Manhã</th><th>Tarde</th></tr></thead><tbody>${linhasT}</tbody></table>` : ''}
       ${sem.length ? `<div class="agenda-sem"><b>Sem visita marcada</b><p>${sem.map((t) => `<span title="${esc(t.nome)}">${esc(t.curto)}</span>`).join(' · ')}</p>
       <small>Não quer dizer livre: folga, almoço e deslocamento não aparecem aqui.</small></div>` : ''}
       <p class="dica">Combine o período com o cliente, não a hora exata. Consultado às ${esc(as)}. <button class="mini" data-acao="agenda-dia" data-n="0">Atualizar</button></p>`;
