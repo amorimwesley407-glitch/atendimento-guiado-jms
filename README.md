@@ -184,7 +184,9 @@ no resumo do atendimento e no histórico de autorizações.
 
 O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
 agenda dos técnicos, segunda via / Pix, OS em aberto e autorizar ONU. Textos e ordem ficam em
-`window.MENU`, no `public/flows.js`. Todas são somente leitura, exceto autorizar ONU, que precisa ser liberada na tela.
+`window.MENU`, no `public/flows.js`. No fim da consulta do cliente, o botão
+**Começar atendimento guiado** abre o roteiro no motivo do contato, com o cliente
+e o contrato já escolhidos. Todas são somente leitura, exceto autorizar ONU, que precisa ser liberada na tela.
 
 ### Autorizar ONU
 

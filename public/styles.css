@@ -223,6 +223,8 @@ textarea { resize: vertical; line-height: 1.5; }
 .campo.sob { margin-top: 14px; }
 .campo[hidden] { display: none; }
 #cob-situacao { margin-bottom: 14px; }
+.comecar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.comecar .dica { margin: 4px 0 0; }
 .painel-agenda { min-width: 0; }
 .agenda-dia, .agenda-outro, .horas, .agenda-legenda { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .agenda-dia input { width: auto; padding: 6px 10px; border: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--linha-forte); font: inherit; font-size: 14px; color: inherit; background: var(--superficie); }

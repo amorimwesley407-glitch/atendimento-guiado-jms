@@ -330,6 +330,26 @@
     render();
   }
 
+  // Da consulta para o roteiro, com o cliente e o contrato já escolhidos. Começa no motivo; "Voltar" passa pelas telas anteriores
+  function iniciarGuiado() {
+    if (st.tarefa !== 'consulta' || !st.identidadeValidada || !st.contrato || !st.resumo) return;
+    // A consulta também serve sem cliente na linha: no atendimento, a identidade precisa ser confirmada com ele
+    if (!confirm(`Você está falando com o cliente e confirmou a identidade dele?\n\n${st.cliente.nome} · contrato ${st.contrato.id}`)) return;
+    const { busca, clientes, cliente, contratos, contrato, resumo, anteriores } = st;
+    st = { ...estadoInicial(), tarefa: 'atendimento', busca, clientes, cliente, contratos, contrato, resumo, anteriores, identidadeValidada: true, selecao: { ...st.selecao } };
+    recuperado = false;
+    const jaCliente = FLUXO.s01.opcoes.findIndex((o) => o.next === 's02');
+    if (jaCliente >= 0) st.selecao.s01 = jaCliente;
+    for (let i = 0; i < 5 && st.tela !== 's04' && podeAvancar()[0]; i++) {
+      registrarPasso();
+      const next = proximaTela();
+      st.historico.push(st.tela);
+      st.tela = next;
+    }
+    render();
+    window.scrollTo(0, 0);
+  }
+
   // Abre uma tarefa do menu, sempre do zero (null = menu inicial)
   function irPara(tarefa) {
     if (st.retorno && !st.finalizado) soltarRetorno(st.retorno.id);
@@ -1261,7 +1281,9 @@
     if (st.resumo) {
       html += avisosResumo() + (st.tarefa === 'boletos'
         ? `<div class="painel"><h3>Boletos em aberto · contrato ${esc(st.contrato.id)} <button class="mini" data-acao="atualizar">${icone('atualizar')} Atualizar</button></h3>${tabelaBoletos(true, false)}</div>`
-        : `<div class="grade">${painelContrato()}</div>${painelHistorico()}`);
+        : `<div class="grade">${painelContrato()}</div>${painelHistorico()}
+          <div class="painel comecar"><div><h3>Vai atender este cliente?</h3><p class="dica">O roteiro começa no motivo do contato, com este cliente e o contrato ${esc(st.contrato.id)} já escolhidos.</p></div>
+          <button class="primario" data-acao="iniciar-guiado">Começar atendimento guiado ${icone('direita')}</button></div>`);
     } else if (st.carregando) html += carregandoHtml('Consultando o contrato no IXC…');
     else html += '<div><button class="mini" data-acao="atualizar">Tentar novamente</button></div>';
     return `<div class="pilha">${html}</div>`;
@@ -2849,6 +2871,7 @@
       case 'novo': if (podeSairDaOnu()) sairPara('atendimento'); break;
       case 'menu': if (podeSairDaOnu()) sairPara(null); break;
       case 'tarefa': irPara(el.dataset.t); break;
+      case 'iniciar-guiado': iniciarGuiado(); break;
       case 'autorizar': {
         const onu = st.lista.dados?.onus.find((o) => String(o.id) === el.dataset.id);
         if (!onu) break;
