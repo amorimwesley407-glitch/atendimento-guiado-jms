@@ -781,7 +781,7 @@
       : x.itens.length ? '' : 'Nenhum boleto vencido neste contrato agora. Não cobre o cliente. Se ele já tinha prometido pagar, marque “Já pagou” e confirme a baixa.';
     const tabela = x.itens.length ? `<table class="tabela"><thead><tr><th>Vencimento</th><th>Atraso</th><th>Valor</th><th>Estimado hoje</th></tr></thead><tbody>
         ${x.itens.map((b) => `<tr><td>${esc(dataBr(b.vencimento))}</td><td class="ruim">${emDias(b.dias)}</td><td>${brl(b.valorAberto)}</td><td>${brl(b.estimado)}</td></tr>`).join('')}</tbody></table>
-        <p class="dica">Estimativa com multa de ${R.multaPorcento}% e juros de ${R.jurosMesPorcento}% ao mês, sem contar a perda do desconto por pagar em dia. Vale o valor do boleto atualizado.</p>` : '';
+        <p class="dica">Valor cheio do boleto, com multa de ${R.multaPorcento}% e juros de ${R.jurosMesPorcento}% ao mês. O desconto por pagar em dia não vale mais. É uma estimativa: vale o valor do boleto atualizado.</p>` : '';
     return `${avisosResumo()}${aviso ? `<div class="aviso">${aviso}</div>` : ''}<div class="grade">
       <div class="painel"><h3>Boletos vencidos <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>
         ${linhas([['Contrato', esc(`${c.id} · ${c.plano}`)], ['Serviço hoje', esc(c.statusInternetTexto), c.statusInternet === 'A' ? 'bom' : 'ruim'],
