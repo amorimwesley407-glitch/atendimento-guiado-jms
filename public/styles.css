@@ -70,8 +70,9 @@ h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sa
 .marca { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: var(--tinta); }
 .marca .logo {
   display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
-  background: var(--tinta); color: var(--marca); font-style: italic; font-weight: 900; font-size: 13px; letter-spacing: -.04em;
+  background: var(--tinta); /* escuro de propósito: o anel do logo é branco */
 }
+.logo img { display: block; width: 80%; height: 80%; }
 .marca .sep { width: 1px; height: 18px; background: var(--linha-forte); }
 .marca .sep + * { font-weight: 400; color: var(--suave); }
 .topo-dir { display: flex; align-items: center; gap: 8px; font-size: 13px; }
@@ -488,7 +489,7 @@ textarea { resize: vertical; line-height: 1.5; }
 .entrada .primario { width: 100%; height: 42px; }
 .entrada .acoes-final .primario { width: auto; }
 .entrada .marca-grande { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-weight: 600; color: var(--tinta); }
-.entrada .marca-grande .logo { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--tinta); color: var(--marca); font-style: italic; font-weight: 900; font-size: 15px; }
+.entrada .marca-grande .logo { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--tinta); }
 .senha-temp { font-family: "Cascadia Mono", Consolas, monospace; font-size: 16px; letter-spacing: .3px; background: #fff; padding: 2px 8px; border-radius: 6px; user-select: all; box-shadow: inset 0 0 0 1px var(--linha-forte); }
 
 /* ---------- movimento ----------

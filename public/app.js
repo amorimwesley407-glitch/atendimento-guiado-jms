@@ -2311,7 +2311,7 @@
     }
     if (entrada.primeiroAcesso) {
       return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="primeiro-acesso">
-        <div class="marca-grande"><span class="logo">//</span> JMS Telecom · Atendimento guiado</div><h3>Primeiro acesso</h3>
+        <div class="marca-grande"><span class="logo"><img src="/logo.png" alt=""></span> JMS Telecom · Atendimento guiado</div><h3>Primeiro acesso</h3>
         <p class="dica sob">O painel ainda não tem usuários. Crie o seu: você será o <b>Administrador</b> e depois cadastra o resto da equipe.</p>
         <label class="campo"><span>Seu nome (aparece nas falas e no histórico)</span><input name="nome" required maxlength="60" autocomplete="name"></label>
         <label class="campo"><span>Usuário (para entrar)</span><input name="usuario" required maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex.: wesley"></label>
@@ -2320,7 +2320,7 @@
         ${erroEntrada()}${botaoEnviar('Criar e entrar')}</form></main>`;
     }
     return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="entrar">
-      <div class="marca-grande"><span class="logo">//</span> JMS Telecom · Atendimento guiado</div><h3>Entrar</h3>
+      <div class="marca-grande"><span class="logo"><img src="/logo.png" alt=""></span> JMS Telecom · Atendimento guiado</div><h3>Entrar</h3>
       <label class="campo"><span>Usuário</span><input name="usuario" required maxlength="60" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(entrada.usuario)}" ${entrada.usuario ? '' : 'autofocus'}></label>
       <label class="campo"><span>Senha</span><input name="senha" type="password" required autocomplete="current-password" ${entrada.usuario ? 'autofocus' : ''}></label>
       ${erroEntrada()}${botaoEnviar('Entrar')}
@@ -2330,7 +2330,7 @@
   function telaSenha() {
     const obrigatoria = eu.trocarSenha;
     return `${topoSimples()}<main class="conteudo entrada"><form class="painel" data-acao="nova-senha">
-      <div class="marca-grande"><span class="logo">//</span> JMS Telecom · Atendimento guiado</div>
+      <div class="marca-grande"><span class="logo"><img src="/logo.png" alt=""></span> JMS Telecom · Atendimento guiado</div>
       <h3>${obrigatoria ? 'Crie a sua senha' : 'Trocar a senha'}</h3>
       ${obrigatoria ? `<p class="dica sob">Olá, ${esc(primeiroNome(eu.nome))}. Troque a senha temporária por uma só sua para continuar.</p>` : ''}
       <input type="text" name="usuario" value="${esc(eu.usuario)}" autocomplete="username" hidden>
@@ -2640,7 +2640,7 @@
   }
 
   function cabecalho() {
-    return `<header class="topo"><div class="marca"><span class="logo">//</span> JMS Telecom <span class="sep"></span> <span>Atendimento guiado</span></div>
+    return `<header class="topo"><div class="marca"><span class="logo"><img src="/logo.png" alt=""></span> JMS Telecom <span class="sep"></span> <span>Atendimento guiado</span></div>
       <div class="topo-dir">
         <span class="modo ${modo.modo === 'ixc' ? 'real' : 'mock'}">${modo.modo === 'ixc' ? 'IXC · dados reais' : 'Dados simulados'}</span>
         ${st.tarefa ? `<button class="mini claro" data-acao="menu" title="Menu">${icone('menu')}<span class="rotulo">Menu</span></button>` : ''}
