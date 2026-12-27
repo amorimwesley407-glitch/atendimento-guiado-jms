@@ -197,6 +197,9 @@ São três processos, cada um com seu passo a passo:
   caixa e a porta mudam no IXC. Se for outra, desautoriza e apaga a antiga e
   autoriza no lugar novo.
 
+Se a velocidade no nome do perfil for diferente da do plano, a tela avisa, sem
+travar. Se o nome não disser a velocidade, não há aviso.
+
 Os textos ficam em `window.PROCESSOS_ONU`, no `public/flows.js`. Os `tipo` e a
 ordem dos passos não podem mudar.
 

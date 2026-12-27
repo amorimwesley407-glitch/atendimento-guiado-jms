@@ -1614,6 +1614,23 @@
   const nomeDaCaixa = (id) => (id ? st.aut.opcoes?.caixas.find((c) => c.id === id)?.nome || `código ${id}` : '—');
   const nomeDoPerfil = (id) => (id ? st.aut.opcoes?.perfis.find((x) => x.id === id)?.nome || `#${id}` : '—');
 
+  // Velocidade em mega escrita no nome do plano ou do perfil ("JMS 600 MEGA" → 600, "1 GIGA" → 1000); null se não disser
+  const velocidadeDe = (texto) => {
+    const mega = /(\d+)\s*mega/i.exec(texto || '');
+    if (mega) return Number(mega[1]);
+    const giga = /(\d+(?:[.,]\d+)?)\s*giga/i.exec(texto || '');
+    return giga ? Number(giga[1].replace(',', '.')) * 1000 : null;
+  };
+  const mesmaVelocidade = (x, y) => Math.abs(x - y) <= Math.max(x, y) * 0.03; // 1000 e 1024 são o mesmo plano
+  // Só avisa, não trava: o nome do perfil é digitado à mão no IXC
+  function avisoDoPerfil() {
+    const a = st.aut;
+    if (a.mesma || !a.perfil) return '';
+    const plano = velocidadeDe(a.login?.contrato?.plano); const perfil = velocidadeDe(nomeDoPerfil(a.perfil));
+    if (!plano || !perfil || mesmaVelocidade(plano, perfil)) return '';
+    return `<div class="aviso sob" id="aviso-perfil">O plano do cliente é de <b>${plano} mega</b>, mas o perfil escolhido é de <b>${perfil} mega</b>. Confira.</div>`;
+  }
+
   function linhasAutorizacao() {
     const a = st.aut; const { login: l } = a; const onu = onuDoProcesso(); const t = l.atual;
     const caixaNova = `${a.caixa.id} · ${a.caixa.nome}`;
@@ -1739,10 +1756,9 @@
     if (!o) return carregandoHtml('Buscando VLAN, perfis e caixas no IXC…');
     const op = (v, texto, atual) => `<option value="${esc(v)}" ${String(v) === String(atual) ? 'selected' : ''}>${esc(texto)}</option>`;
     // Velocidade do plano ("JMS 600 MEGA" → 600), para trazer primeiro os perfis dela
-    const mega = (t) => /(\d+)\s*mega/i.exec(t || '')?.[1];
-    const velocidade = mega(a.login.contrato.plano);
+    const velocidade = velocidadeDe(a.login.contrato.plano);
     const listaPerfis = () => {
-      const doPlano = velocidade ? o.perfis.filter((x) => mega(x.nome) === velocidade) : [];
+      const doPlano = velocidade ? o.perfis.filter((x) => { const v = velocidadeDe(x.nome); return v && mesmaVelocidade(v, velocidade); }) : [];
       const resto = o.perfis.filter((x) => !doPlano.includes(x));
       const grupo = (titulo, l) => (l.length ? `<optgroup label="${esc(titulo)}">${l.map((x) => op(x.id, `${x.nome}${x.naPon ? ` (${x.naPon} nesta PON)` : ''}`, a.perfil)).join('')}</optgroup>` : '');
       return op('', 'Selecione…', a.perfil) + grupo(`Plano de ${velocidade} mega`, doPlano)
@@ -1797,7 +1813,7 @@
         <button class="secundario" type="button" data-acao="aut-listar">Listar portas</button></div></div>
       ${a.porta && portaDeOutro(a.porta) ? `<div class="erro">A porta ${esc(a.porta)} já está ocupada. Escolha outra.</div>` : ''}
       ${porta}
-      ${a.mesma ? '' : `<label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${listaPerfis()}</select></label>`}</div>
+      ${a.mesma ? '' : `<label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${listaPerfis()}</select></label>${avisoDoPerfil()}`}</div>
       ${a.mesma ? `<div class="painel"><h3>Hoje no IXC</h3>${linhasDaAntiga(a.login.atual)}</div>` : `
       <div class="painel"><h3>Preenchido automaticamente ${editar && !a.editar ? '' : `<button class="mini" data-acao="aut-editar">${a.editar ? 'Concluir' : 'Alterar projeto ou VLAN'}</button>`}</h3>
       ${linhas([
@@ -1825,7 +1841,7 @@
 
   function passoConferir() {
     const a = st.aut; const g = modo.gravacaoOnu || {}; const { serial } = onuDoProcesso();
-    const resumo = `<div class="painel"><h3>Confira tudo <button class="mini" data-acao="copiar-autorizacao">Copiar dados</button></h3>${linhas(linhasAutorizacao().map(([k, v]) => [k, esc(v)]))}</div>`;
+    const resumo = `<div class="painel"><h3>Confira tudo <button class="mini" data-acao="copiar-autorizacao">Copiar dados</button></h3>${linhas(linhasAutorizacao().map(([k, v]) => [k, esc(v)]))}${avisoDoPerfil()}</div>`;
     if (liberadaAqui()) return resumo;
     if (!g.podeLiberar) return `${resumo}<div class="aviso">${g.ativa ? `Neste painel, a gravação só funciona com a ONU ${esc(g.serial)} e o login ${esc(g.login)}.` : esc(g.mensagem || 'A gravação está travada neste painel.')} Para esta, use “Copiar dados” e faça no IXC.</div>`;
     return `${resumo}<div class="painel"><h3>Está tudo certo?</h3>
