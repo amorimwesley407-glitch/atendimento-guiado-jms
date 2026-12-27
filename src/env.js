@@ -54,6 +54,9 @@ const config = {
     serial: (process.env.ONU_TESTE_SERIAL || '').trim().toUpperCase(),
     login: (process.env.ONU_TESTE_LOGIN || '').trim(),
   },
+  // Opa Suite: só para conferir o protocolo do atendimento (src/opa.js)
+  opaUrl: (process.env.OPA_BASE_URL || '').trim().replace(/\/+$/, '').replace(/\/api\/v1$/i, ''),
+  opaToken: (process.env.OPA_TOKEN || '').trim(),
   debugApi: (process.env.DEBUG_API || 'false').toLowerCase() === 'true',
   // Endereços pelos quais o painel pode ser aberto. Outro nome no navegador é recusado
   // (protege contra sites que se fazem passar por "localhost"). Na VM, acrescente o nome ou IP dela.

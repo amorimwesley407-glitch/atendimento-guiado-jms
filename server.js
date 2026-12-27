@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./src/env');
 const servicos = require('./src/servicos');
+const opa = require('./src/opa');
 const autorizar = require('./src/autorizar');
 const usuarios = require('./src/usuarios');
 const andamento = require('./src/andamento');
@@ -69,7 +70,10 @@ const rotas = [
     } : {}),
     fluxo: validarFluxo(),
     gravacaoOnu: autorizar.situacao(u),
+    opa: opa.disponivel(),
   })],
+
+  ['GET', /^\/api\/opa\/protocolo$/, async (q) => opa.conferirProtocolo((q.get('protocolo') || '').trim(), q.get('cliente'))],
 
   ['GET', /^\/api\/teste-conexao$/, async () => {
     const inicio = Date.now();

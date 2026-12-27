@@ -109,6 +109,16 @@ dia, ele abre na tela da fatura para conferir se o cliente pagou. Nada é gravad
 Multa, juros e prazos ficam em `window.REGRAS_COBRANCA`, no `public/flows.js`.
 `diasPrazoSemSupervisor: 0` quer dizer que todo prazo precisa do supervisor.
 
+## Protocolo do Opa Suite
+
+Ao encerrar, o atendente digita o protocolo e clica em **Conferir no Opa**. O painel diz se
+ele existe e se é do mesmo cliente, comparando o CPF/CNPJ do Opa com o do IXC. É só um
+aviso: não impede de finalizar. O painel só consulta, não lê as mensagens e não mostra
+dados de outro cliente. O Opa procura no último ano.
+
+Preencha `OPA_BASE_URL` (com https://) e `OPA_TOKEN` no `.env` e reinicie o painel. No modo
+simulado, use `OPA2026001` (Mariana), `OPA2026002` (Carlos) ou `OPA2026003` (sem CPF).
+
 ## Pós-venda
 
 Em **Atendimento guiado > Atendimento ativo > Pós-venda**, para saber como ficou uma

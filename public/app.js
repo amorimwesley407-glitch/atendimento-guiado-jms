@@ -118,7 +118,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, opa: null, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -151,7 +151,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, clientes, lista, aut, carregando, erro, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, clientes, lista, aut, carregando, erro, ...dados } = st;
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
         salvoEm: Date.now(), modo: modo.modo, usuario: eu?.usuario, versaoFluxo, tinhaResumo: !!resumo, dados,
@@ -1008,6 +1008,39 @@
   const protocoloOpa = () => String(st.campos.opa_protocolo || '').trim();
   const protocoloValido = () => /^[\w./-]{0,40}$/.test(protocoloOpa());
 
+  const MENSAGEM_OPA = {
+    ok: ['ok', 'Protocolo encontrado, é deste cliente.'],
+    semCpf: ['', 'Protocolo encontrado, mas não deu para confirmar o cliente. Confira o número.'],
+    outro: ['ruim', 'Este protocolo é de outro cliente. Confira o número.'],
+    naoAchou: ['ruim', 'Protocolo não encontrado no último ano. Confira o número.'],
+  };
+  // É só um aviso: o atendimento pode ser finalizado em qualquer situação
+  function resultadoOpa() {
+    const o = st.opa;
+    if (!o || o.protocolo !== protocoloOpa()) return '';
+    if (o.consultando) return '<p class="dica"><span class="spin"></span> Consultando o Opa Suite…</p>';
+    if (o.erro) return `<p class="opa-ruim">Não consegui consultar agora: ${esc(o.erro)} Você pode finalizar mesmo assim.</p>`;
+    const [cls, txt] = MENSAGEM_OPA[o.situacao] || ['', 'Resposta inesperada.'];
+    const extra = [o.data && `Aberto em ${dataHoraBr(o.data)}`, o.statusTexto].filter(Boolean).join(' · ');
+    return `<p class="${cls ? `opa-${cls}` : 'dica'}">${esc(txt)}${extra ? `<br><small>${esc(extra)}</small>` : ''}</p>`;
+  }
+  function mostrarOpa() {
+    const caixa = app.querySelector('#opa-resultado'); if (!caixa) return;
+    caixa.innerHTML = resultadoOpa();
+    app.querySelector('[data-acao="opa-conferir"]').disabled = protocoloOpa().length < 3 || !protocoloValido() || Boolean(st.opa?.consultando && st.opa.protocolo === protocoloOpa());
+  }
+  async function conferirOpa() {
+    const pedido = st; const protocolo = protocoloOpa();
+    if (protocolo.length < 3 || !protocoloValido()) return;
+    const minha = st.opa = { protocolo, consultando: true };
+    mostrarOpa();
+    try {
+      Object.assign(minha, await api(`/api/opa/protocolo?protocolo=${encodeURIComponent(protocolo)}${st.cliente ? `&cliente=${encodeURIComponent(st.cliente.id)}` : ''}`));
+    } catch (e) { minha.erro = e.message; }
+    minha.consultando = false;
+    if (st === pedido && st.opa === minha) mostrarOpa();
+  }
+
   function textoResumo() {
     if (st.finalizado && st.textoFinal) return st.textoFinal; // congelado ao finalizar
     const agora = new Date();
@@ -1036,7 +1069,8 @@
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
         <p class="dica">Copie e cole no Opa Suite e no IXC. O resumo não é enviado sozinho.</p>
       </div><div><div class="painel"><h3>Atendimento no Opa Suite</h3>
-        <label class="campo"><span>Protocolo do atendimento (opcional)</span><input type="text" data-acao="campo" data-id="opa_protocolo" maxlength="40" value="${esc(st.campos.opa_protocolo || '')}" placeholder="Copie do Opa Suite" autocomplete="off"></label></div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+        <label class="campo"><span>Protocolo do atendimento (opcional)</span><input type="text" data-acao="campo" data-id="opa_protocolo" maxlength="40" value="${esc(st.campos.opa_protocolo || '')}" placeholder="Copie do Opa Suite" autocomplete="off"></label>
+        ${modo.opa ? `<button type="button" class="mini" data-acao="opa-conferir" ${protocoloOpa().length < 3 || !protocoloValido() ? 'disabled' : ''}>Conferir no Opa</button><div id="opa-resultado" role="status">${resultadoOpa()}</div>` : ''}</div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
   // ---------- menu inicial e tarefas ----------
@@ -2662,6 +2696,7 @@
         if (el.dataset.id === 'pv_os') st.campos.pv_os_texto = el.dataset.texto;
         render(); break;
       case 'pv-recarregar': st.osFeitas = null; render(); break;
+      case 'opa-conferir': conferirOpa(); break;
       case 'canc-pago':
         st.campos.canc_pago = el.dataset.v;
         if (el.dataset.v === 'outro' && !st.campos.canc_pago_valor && opcoesInstalacao().sugerida === 'outro') st.campos.canc_pago_valor = String(st.resumo.contrato.taxaInstalacao).replace('.', ',');
@@ -2728,7 +2763,7 @@
       st.campos[el.dataset.id] = el.value;
       if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
       if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
-      if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); }
+      if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }
     }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;
     else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {

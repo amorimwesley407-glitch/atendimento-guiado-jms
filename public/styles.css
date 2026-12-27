@@ -222,6 +222,9 @@ textarea { resize: vertical; line-height: 1.5; }
 .campo.sob { margin-top: 14px; }
 .campo[hidden] { display: none; }
 #cob-situacao { margin-bottom: 14px; }
+#opa-resultado p { margin: 10px 0 0; font-size: 14px; }
+.opa-ok { color: var(--verde); }
+.opa-ruim { color: var(--vermelho); }
 .rotulo-opcoes { margin: 14px 0 6px; font-size: 13px; }
 .titulo-mensagem { margin-top: 18px !important; }
 .campo select { width: 100%; }
