@@ -109,6 +109,13 @@ dia, ele abre na tela da fatura para conferir se o cliente pagou. Nada é gravad
 Multa, juros e prazos ficam em `window.REGRAS_COBRANCA`, no `public/flows.js`.
 `diasPrazoSemSupervisor: 0` quer dizer que todo prazo precisa do supervisor.
 
+## Atendimentos anteriores
+
+Depois de confirmar a identidade, **Iniciar atendimento** e a análise do contrato mostram os
+atendimentos do cliente já finalizados neste painel: data, motivo, resultado, atendente,
+avaliação e protocolo do Opa. Retornos em aberto aparecem primeiro. Vem de `dados/`; as
+conversas continuam no Opa Suite e as OS no IXC.
+
 ## Protocolo do Opa Suite
 
 Ao encerrar, o atendente digita o protocolo e clica em **Conferir no Opa**. O painel diz se

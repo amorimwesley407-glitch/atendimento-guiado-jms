@@ -211,4 +211,24 @@ function concluir(corpo, u) {
   });
 }
 
-module.exports = { listar, agendar, retomar, soltar, soltarDe, remarcar, passar, finalizar, concluir };
+// Atendimentos já finalizados de um cliente, do mais novo para o mais antigo, e os retornos ainda abertos
+const HISTORICO_MAXIMO = 100;
+function historicoDoCliente(idCliente) {
+  let t = '';
+  try { t = fs.readFileSync(REGISTRO, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw recusar('Não consegui ler o histórico (dados/atendimentos.jsonl).', 500); }
+  const id = String(idCliente);
+  const itens = [];
+  for (const l of t.split('\n')) {
+    let x;
+    try { x = JSON.parse(l); } catch { continue; } // linha vazia ou cortada
+    if (x && String(x.idCliente || '') === id && x.modo === config.modo) {
+      itens.push({ quando: x.quando, usuario: x.usuario, contrato: x.contrato, motivo: x.ligacao || x.motivo || '', ligacao: Boolean(x.ligacao), resultado: x.resultado, protocoloOpa: x.protocoloOpa || null, avaliacao: x.avaliacao || null });
+    }
+  }
+  itens.sort((a, b) => String(b.quando).localeCompare(String(a.quando)));
+  const abertos = doModo().filter((x) => String(x.idCliente || '') === id).sort((a, b) => a.quando.localeCompare(b.quando))
+    .map(({ quando, motivo, contrato, responsavelNome }) => ({ quando, motivo, contrato, responsavelNome }));
+  return { total: itens.length, itens: itens.slice(0, HISTORICO_MAXIMO), abertos };
+}
+
+module.exports = { historicoDoCliente, listar, agendar, retomar, soltar, soltarDe, remarcar, passar, finalizar, concluir };

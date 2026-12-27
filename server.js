@@ -145,6 +145,12 @@ const rotas = [
   }, 'admin'],
 
   // ---- Em andamento (retornos combinados; fica só no painel) ----
+  ['GET', /^\/api\/clientes\/(\d+)\/historico$/, async (q, m) => {
+    const h = andamento.historicoDoCliente(m[1]);
+    const nomes = new Map(usuarios.listar().map((x) => [x.usuario, x.nome]));
+    return { ...h, itens: h.itens.map((x) => ({ ...x, atendente: nomes.get(x.usuario) || x.usuario })) };
+  }],
+
   ['GET', /^\/api\/andamento$/, async () => ({ ...andamento.listar(), equipe: usuarios.listar().filter((x) => x.ativo).map(({ usuario, nome, foto }) => ({ usuario, nome, foto })) })],
 
   ['POST', /^\/api\/andamento$/, async (corpo, m, u) => andamento.agendar(corpo, u)],

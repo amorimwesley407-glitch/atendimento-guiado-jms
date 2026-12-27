@@ -118,7 +118,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, opa: null, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -151,7 +151,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, opa, clientes, lista, aut, carregando, erro, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, anteriores, clientes, lista, aut, carregando, erro, ...dados } = st;
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
         salvoEm: Date.now(), modo: modo.modo, usuario: eu?.usuario, versaoFluxo, tinhaResumo: !!resumo, dados,
@@ -528,6 +528,43 @@
   // O endereço pode ser do contrato ou do cadastro do cliente: a tela diz qual, para ninguém ir ao ponto errado
   const textoEndereco = (x) => `${esc(x.endereco || '—')}${x.enderecoDoCliente ? '<br><small>endereço do cadastro do cliente</small>' : ''}`;
   const avisoEndereco = (x) => (x?.enderecoRepetido ? '<div class="aviso sob"><b>Confirme o endereço com o cliente.</b> Ele tem mais de um contrato usando o endereço do cadastro, e um deles pode ser de outro local.</div>' : '');
+
+  // ---------- histórico do cliente ----------
+  // Só o que foi finalizado neste painel. Conversas ficam no Opa Suite e OS no IXC
+  const HISTORICO_INICIAL = 5;
+  async function carregarAnteriores() {
+    const pedido = st; const id = st.cliente.id;
+    const minha = st.anteriores = { id, dados: null, erro: '', todos: false };
+    try { minha.dados = await api(`/api/clientes/${encodeURIComponent(id)}/historico`); } catch (e) { minha.erro = e.message; }
+    if (st === pedido && st.anteriores === minha) mostrarHistorico();
+  }
+  function mostrarHistorico() {
+    const caixa = app.querySelector('#historico-cliente');
+    if (caixa) caixa.innerHTML = historicoHtml();
+  }
+
+  function historicoHtml() {
+    const { dados, erro, todos } = st.anteriores;
+    if (erro) return `<p class="dica">Não consegui abrir o histórico: ${esc(erro)} <button class="mini" data-acao="hist-recarregar">Tentar de novo</button></p>`;
+    if (!dados) return '<p class="dica"><span class="spin"></span> Abrindo o histórico…</p>';
+    const abertos = dados.abertos.map((x) => `<p class="hist-aberto"><b>Retorno em aberto</b> para ${esc(dataHoraBr(x.quando))} · ${esc(x.motivo)}${x.contrato ? ` · contrato ${esc(x.contrato)}` : ''} · com ${esc(x.responsavelNome)}</p>`).join('');
+    if (!dados.itens.length) return `${abertos}<p class="dica">Nenhum atendimento deste cliente foi finalizado neste painel.</p>`;
+    const lista = todos ? dados.itens : dados.itens.slice(0, HISTORICO_INICIAL);
+    const avaliacao = (a) => a && [a.funciona && `Internet ${a.funciona === 'sim' ? 'funcionando bem' : 'com problema'}`, ['bom', 'ruim'].includes(a.tecnico) && `técnico ${a.tecnico}`, a.os && `OS ${a.os}`].filter(Boolean).join(' · ');
+    return `${abertos}<ol class="hist">${lista.map((x) => `<li>
+        <span class="hist-quando">${esc(dataHoraBr(x.quando))}</span>
+        <div><b>${esc(x.motivo || 'Motivo não registrado')}</b>${x.ligacao ? ' <span class="hist-tipo">ligação da JMS</span>' : ''}<br>${esc(x.resultado || 'Sem resultado')}
+          ${avaliacao(x.avaliacao) ? `<br><small>${esc(avaliacao(x.avaliacao))}</small>` : ''}
+          <br><small>${x.contrato ? `Contrato ${esc(x.contrato)} · ` : ''}Atendente: ${esc(x.atendente || '—')}</small></div>
+        ${x.protocoloOpa ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(x.protocoloOpa)}" title="Copiar o protocolo do Opa Suite">${icone('copiar')} ${esc(x.protocoloOpa)}</button>` : ''}</li>`).join('')}</ol>
+      ${lista.length < dados.itens.length ? `<button class="mini" data-acao="hist-todos">Ver todos (${dados.itens.length})</button>` : dados.total > dados.itens.length ? `<p class="dica">Mostrando os ${dados.itens.length} mais recentes de ${dados.total}.</p>` : ''}`;
+  }
+
+  function painelHistorico() {
+    if (!st.cliente || !st.identidadeValidada) return '';
+    if (st.anteriores?.id !== st.cliente.id) carregarAnteriores();
+    return `<div class="painel painel-historico"><h3>Atendimentos anteriores</h3><div id="historico-cliente">${historicoHtml()}</div></div>`;
+  }
 
   function painelContrato() {
     const r = st.resumo; const c = r.contrato;
@@ -928,7 +965,7 @@
 
     switch (t.tipo) {
       case 'identificacao': return corpoIdentificacao();
-      case 'resumo': return `${avisosResumo()}<div class="grade">${painelContrato()}</div>`;
+      case 'resumo': return `${avisosResumo()}<div class="grade">${painelContrato()}</div>${painelHistorico()}`;
       case 'motivo': return corpoMotivo(t);
       case 'diagnostico': return `${avisosResumo()}<div class="grade">${painelConsultas()}${opcoesHtml(t, st.tela, st.resumo.diagnostico.sugestao)}</div>`;
       case 'semConexao': return `<div class="grade">${painelUltimoEvento()}${opcoesHtml(t)}</div>`;
@@ -1096,7 +1133,7 @@
     if (st.resumo) {
       html += avisosResumo() + (st.tarefa === 'boletos'
         ? `<div class="painel"><h3>Boletos em aberto · contrato ${esc(st.contrato.id)} <button class="mini" data-acao="atualizar">${icone('atualizar')} Atualizar</button></h3>${tabelaBoletos(true, false)}</div>`
-        : `<div class="grade">${painelContrato()}</div>`);
+        : `<div class="grade">${painelContrato()}</div>${painelHistorico()}`);
     } else if (st.carregando) html += carregandoHtml('Consultando o contrato no IXC…');
     else html += '<div><button class="mini" data-acao="atualizar">Tentar novamente</button></div>';
     return `<div class="pilha">${html}</div>`;
@@ -2696,6 +2733,8 @@
         if (el.dataset.id === 'pv_os') st.campos.pv_os_texto = el.dataset.texto;
         render(); break;
       case 'pv-recarregar': st.osFeitas = null; render(); break;
+      case 'hist-recarregar': carregarAnteriores(); mostrarHistorico(); break;
+      case 'hist-todos': st.anteriores.todos = true; mostrarHistorico(); break;
       case 'opa-conferir': conferirOpa(); break;
       case 'canc-pago':
         st.campos.canc_pago = el.dataset.v;
