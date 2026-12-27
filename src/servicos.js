@@ -395,7 +395,7 @@ function nomesDosFuncionarios() {
 }
 const nomeTecnico = async (id) => (id && String(id) !== '0' ? (await nomesDosFuncionarios())?.get(String(id)) || `Técnico #${id}` : null);
 
-// Visitas marcadas em um dia, por técnico. Da visita vão o assunto e o bairro; nome do cliente e rua, não
+// Visitas marcadas em um dia, por técnico. Da visita vão o assunto, o bairro e o login; nome do cliente e rua, não
 async function agendaDoDia(dia) {
   const campo = 'su_oss_chamado.data_agenda';
   const [r, nomes] = await Promise.all([
@@ -415,7 +415,7 @@ async function agendaDoDia(dia) {
     if (!tecnicos.has(nome)) tecnicos.set(nome, []);
     tecnicos.get(nome).push({
       id: String(o.id), hora: horaDe(o.data_agenda), fim: horaDe(o.data_agenda_final), status: o.status, statusTexto: STATUS_OS[o.status] || o.status,
-      assunto: assuntos[i] || 'Sem assunto', bairro: String(o.bairro || '').trim(),
+      idLogin: idOuNull(o.id_login), assunto: assuntos[i] || 'Sem assunto', bairro: String(o.bairro || '').trim(),
     });
   }
   return {
@@ -455,7 +455,7 @@ async function mapOs(o) {
     diasAberta: diasDesde(abertura),
     agenda,
     tecnico: agenda ? await nomeTecnico(o.id_tecnico) : null,
-    idLogin: o.id_login || null,
+    idLogin: idOuNull(o.id_login),
   };
 }
 
@@ -754,6 +754,27 @@ async function sugerirLogins(termo) {
   return { opcoes: [...todos.values()].slice(0, 12), total: Math.max(contem.total, todos.size) };
 }
 
+// Só o nome do login de cada id, para as listas de OS. 5 consultas por vez; guardado por 10 minutos
+const cacheLogins = { ate: 0, nomes: new Map() };
+async function nomesDosLogins(ids) {
+  if (Date.now() > cacheLogins.ate) Object.assign(cacheLogins, { ate: Date.now() + 600000, nomes: new Map() });
+  const { nomes } = cacheLogins;
+  const saida = {};
+  const fila = [...new Set(ids)];
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (fila.length) {
+      const id = fila.pop();
+      if (!nomes.has(id)) {
+        nomes.set(id, fonte.listar('radusuarios', { query: id, oper: '=', rp: 1 })
+          .then((r) => ({ login: r.registros[0]?.login || null }))
+          .catch(() => { nomes.delete(id); return { falhou: true }; }));
+      }
+      saida[id] = await nomes.get(id);
+    }
+  }));
+  return saida;
+}
+
 async function loginPorId(id) {
   const r = await fonte.listar('radusuarios', { query: id, oper: '=', rp: 1 });
   if (!r.registros[0]) throw Object.assign(new Error('Login não encontrado'), { status: 404 });
@@ -898,5 +919,5 @@ async function pdfDoBoleto(idAreceber) {
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, agendaDoDia, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
-  conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, loginPorId, fonte,
+  conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, nomesDosLogins, loginPorId, fonte,
 };

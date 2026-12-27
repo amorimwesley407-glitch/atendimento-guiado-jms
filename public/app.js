@@ -63,7 +63,28 @@
     if (f.rxUltimo == null && f.txUltimo == null) return 'Sem leitura registrada no IXC';
     return `${f.rxUltimo ?? '—'} / ${f.txUltimo ?? '—'} dBm · leitura antiga (${dataHoraBr(f.dataLeitura)})`;
   };
-  const textoOS = (o) => `<b>${esc(o.id)} · ${esc(o.assunto)}</b><br><small>${esc(o.statusTexto)} · aberta em ${esc(dataBr(o.abertura))}${o.diasAberta == null ? '' : o.diasAberta === 0 ? ' (hoje)' : ` (há ${o.diasAberta} dia${o.diasAberta === 1 ? '' : 's'})`}${o.agenda ? `<br>Visita marcada: ${esc(/ 00:00/.test(o.agenda) ? dataBr(o.agenda) : dataHoraBr(o.agenda))}${o.tecnico ? ` · técnico ${esc(o.tecnico)}` : ' · sem técnico'}` : ''}</small>`;
+  // Login do cliente na OS. A OS só traz o número dele: o nome é pedido depois que a tela aparece
+  const loginsLidos = new Map(); // id → login, null (não existe mais) ou undefined (falhou)
+  const pedindoLogins = new Set();
+  function textoLogin(id) {
+    if (!id) return '<span class="sem-login">OS sem login</span>';
+    if (!loginsLidos.has(id)) return '<span class="sem-login">buscando…</span>';
+    const login = loginsLidos.get(id);
+    return login ? esc(login) : `<span class="sem-login">${login === null ? `login ${esc(id)} não existe mais` : 'não consegui ler'}</span>`;
+  }
+  const loginDaOs = (id) => `<span class="login-os" data-login="${esc(id || '')}">${textoLogin(id)}</span>`;
+  async function preencherLogins() {
+    const faltam = [...new Set([...app.querySelectorAll('[data-login]')].map((e) => e.dataset.login))].filter((id) => id && !loginsLidos.has(id) && !pedindoLogins.has(id)).slice(0, 100);
+    if (!faltam.length) return;
+    faltam.forEach((id) => pedindoLogins.add(id));
+    let logins = {};
+    try { ({ logins } = await api(`/api/logins/nomes?ids=${faltam.join(',')}`)); } catch (e) { /* fica "não consegui ler" */ }
+    faltam.forEach((id) => { pedindoLogins.delete(id); loginsLidos.set(id, logins[id]?.falhou ? undefined : logins[id]?.login); });
+    app.querySelectorAll('[data-login]').forEach((e) => { if (e.dataset.login) e.innerHTML = textoLogin(e.dataset.login); });
+    faltam.forEach((id) => { if (loginsLidos.get(id) === undefined) loginsLidos.delete(id); }); // tenta de novo na próxima vez
+  }
+
+  const textoOS = (o) => `<b>${esc(o.id)} · ${esc(o.assunto)}</b><br><small>Login: ${loginDaOs(o.idLogin)}<br>${esc(o.statusTexto)} · aberta em ${esc(dataBr(o.abertura))}${o.diasAberta == null ? '' : o.diasAberta === 0 ? ' (hoje)' : ` (há ${o.diasAberta} dia${o.diasAberta === 1 ? '' : 's'})`}${o.agenda ? `<br>Visita marcada: ${esc(/ 00:00/.test(o.agenda) ? dataBr(o.agenda) : dataHoraBr(o.agenda))}${o.tecnico ? ` · técnico ${esc(o.tecnico)}` : ' · sem técnico'}` : ''}</small>`;
   const textoPagos = (fin) => fin.ultimosPagos.length
     ? fin.ultimosPagos.map((b) => `Venc. ${esc(dataBr(b.vencimento))}${b.dataPagamento ? ` · pago em ${esc(dataBr(b.dataPagamento))}` : ''}`).join('<br>')
     : 'Nenhum pagamento encontrado neste contrato';
@@ -973,6 +994,7 @@
     if (!caixa) return;
     const foco = caixa.contains(document.activeElement) && document.activeElement.dataset;
     caixa.innerHTML = agendaHtml();
+    preencherLogins();
     if (foco?.acao) caixa.querySelector(`[data-acao="${foco.acao}"]${foco.n ? `[data-n="${foco.n}"]` : ''}`)?.focus();
   }
 
@@ -1031,7 +1053,7 @@
       return `<button class="hora ${classe}" data-acao="agenda-visita" data-n="${esc(v.id)}" aria-expanded="${aberta === v.id}" aria-label="${esc(`${horaBr(v.hora)}, ${v.statusTexto}. Ver a visita`)}">${simbolo ? `<span aria-hidden="true">${simbolo}</span> ` : ''}${esc(horaBr(v.hora))}</button>`;
     };
     const periodo = (l) => (l.length ? `<div class="horas">${l.map(etiqueta).join('')}</div>` : '<span class="agenda-vazia" aria-label="nenhuma">–</span>');
-    const detalhe = (v) => `<tr class="visita"><td colspan="3"><div><b>${esc(v.assunto)}</b><br>
+    const detalhe = (v) => `<tr class="visita"><td colspan="3"><div><b>${esc(v.assunto)}</b><br>Login: <b>${loginDaOs(v.idLogin)}</b><br>
         ${esc(v.fim ? `${horaBr(v.hora)} às ${horaBr(v.fim)}` : horaBr(v.hora))} · ${esc(v.statusTexto)} · ${v.bairro ? `bairro ${esc(v.bairro)}` : 'bairro não informado na OS'} · OS ${esc(v.id)}
         <button class="mini" data-acao="copiar-texto" data-texto="${esc(v.id)}">${icone('copiar')} Copiar nº</button></div></td></tr>`;
     const manha = (v) => v.hora && v.hora < '12:00';
@@ -1248,8 +1270,8 @@
   function corpoOs() {
     return corpoListaAberta({
       nome: 'OS', itens: (d) => d.os, vazio: 'Nenhuma OS com este filtro.',
-      colunas: ['OS', 'Assunto', 'Status', 'Aberta em', 'Dias', 'Agenda', 'ID do cliente'],
-      linha: (o) => `<td><b>${esc(o.id)}</b></td><td>${esc(o.assunto)}</td><td>${esc(o.statusTexto)}</td><td>${esc(dataBr(o.abertura))}</td>
+      colunas: ['OS', 'Login', 'Assunto', 'Status', 'Aberta em', 'Dias', 'Agenda', 'ID do cliente'],
+      linha: (o) => `<td><b>${esc(o.id)}</b></td><td>${loginDaOs(o.idLogin)}</td><td>${esc(o.assunto)}</td><td>${esc(o.statusTexto)}</td><td>${esc(dataBr(o.abertura))}</td>
           <td>${o.diasAberta ?? '—'}</td><td>${esc(dataBr(o.agenda))}</td><td>${esc(o.idCliente || '—')}</td>`,
     });
   }
@@ -2629,6 +2651,7 @@
   function render() {
     desenhar();
     animar();
+    preencherLogins();
   }
 
   function desenhar() {

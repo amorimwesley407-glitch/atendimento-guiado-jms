@@ -242,6 +242,8 @@ button.hora { cursor: pointer; }
 .hora.feita { background: var(--verde-fundo); color: var(--verde); }
 button.hora[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--tinta); }
 .tabela tr.visita td > div { padding: 12px 14px; border-radius: 10px; background: var(--superficie-2); line-height: 1.6; }
+.login-os { overflow-wrap: anywhere; }
+.sem-login { color: var(--suave); font-weight: 400; }
 .agenda-legenda { margin: 12px 0 0; font-size: 13px; color: var(--suave); }
 .agenda-legenda .hora { padding: 2px 8px; font-size: 12px; }
 .agenda-sem { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--linha); font-size: 14px; }

@@ -136,6 +136,12 @@ const rotas = [
     return q.get('sugerir') ? servicos.sugerirLogins(termo.slice(0, 80)) : servicos.buscarLogins(termo.slice(0, 80));
   }],
 
+  ['GET', /^\/api\/logins\/nomes$/, async (q) => {
+    const ids = (q.get('ids') || '').split(',');
+    if (ids.length > 100 || ids.some((x) => !/^[1-9]\d{0,9}$/.test(x))) throw erro('Logins inválidos');
+    return { logins: await servicos.nomesDosLogins(ids) };
+  }],
+
   ['GET', /^\/api\/logins\/(\d+)$/, async (q, m) => servicos.loginPorId(m[1])],
 
   ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m) => servicos.pixDoBoleto(m[1])],
