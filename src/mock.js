@@ -108,6 +108,8 @@ const areceber = [
 const os = [
   { id: '7001', id_cliente: '1501', id_login: '3002', id_assunto: '12', status: 'AG', mensagem: 'Sem conexão — verificar fibra', data_abertura: dataHora(0, '08:10:00'), data_agenda: dataHora(1, '09:00:00') },
   { id: '7002', id_cliente: '1501', id_login: '3001', id_assunto: '20', status: 'A', mensagem: 'Cliente pediu ponto adicional de Wi-Fi', data_abertura: dataHora(-9, '14:00:00'), data_agenda: '0000-00-00 00:00:00' },
+  { id: '6901', id_cliente: '1501', id_login: '3001', id_assunto: '20', status: 'F', mensagem: 'Troca de roteador e ajuste do Wi-Fi', data_abertura: dataHora(-4, '09:00:00'), data_fechamento: dataHora(-2, '15:30:00') },
+  { id: '6902', id_cliente: '1502', id_login: '3003', id_assunto: '12', status: 'F', mensagem: 'Conector refeito', data_abertura: dataHora(-10, '09:00:00'), data_fechamento: dataHora(-8, '11:00:00') },
 ];
 
 const tickets = [

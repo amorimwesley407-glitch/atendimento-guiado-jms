@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
-const TELAS_FIXAS = ['s01', 's04', 's06', 's34', 's40', 's46']; // usadas diretamente pelo app.js
+const TELAS_FIXAS = ['s01', 's04', 's06', 's34', 's40', 's41', 's46']; // usadas diretamente pelo app.js
 // O programa depende destes passos: só os textos são livres
 const PASSOS_ONU = {
   instalacao: ['onu', 'login', 'dados', 'conferir', 'gravar', 'final'],

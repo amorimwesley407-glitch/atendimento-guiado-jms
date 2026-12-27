@@ -112,7 +112,7 @@ window.FLUXO = {
   s03: {
     num: '03', etapa: 2, area: 'Contrato', titulo: 'Análise automática do contrato', tipo: 'resumo',
     fala: 'Agradeço, {primeiroNome}. Vou consultar seu contrato e a situação dos serviços para ajudar da melhor forma.',
-    botao: 'Próximo', next: (st) => (st.ativo === 'cobranca' ? 's34' : 's04'),
+    botao: 'Próximo', next: (st) => ({ cobranca: 's34', posvenda: 's41' }[st.ativo] || 's04'),
   },
 
   s04: {
@@ -481,7 +481,8 @@ window.FLUXO = {
     salvarComo: 'ativo',
     opcoes: [
       { valor: 'cobranca', label: 'Cobrança', desc: 'Cliente com boleto vencido', next: 's02' },
-      { valor: 'posvenda', label: 'Pós-venda ou retorno', desc: 'Acompanhar o serviço', next: 's02' },
+      { valor: 'posvenda', label: 'Pós-venda', desc: 'Instalação: 8 dias depois. Reparo: 2 dias depois', next: 's02' },
+      { valor: 'retorno', label: 'Outro retorno', desc: 'Continuar um assunto que o cliente já abriu', next: 's02' },
       { valor: 'semcontato', label: 'Ninguém atendeu ou não é o titular', desc: 'Registrar a tentativa ou agendar outra ligação', next: 's46', resultado: 'Encaminhado / agendado' },
     ],
     botao: 'Continuar',
@@ -535,6 +536,22 @@ window.FLUXO = {
       { label: 'Já fez um Pix que não apareceu', desc: 'Conferir comprovante e baixa', next: 's31' },
     ],
     botao: 'Registrar orientação',
+  },
+
+  // ---------------- PÓS-VENDA ----------------
+  s41: {
+    num: '41', etapa: 4, area: 'Pós-venda', titulo: 'Avaliar a instalação ou o reparo', tipo: 'posVenda',
+    fala: 'Obrigado pela confirmação, {primeiroNome}. Quero saber como ficou o serviço que fizemos. A internet está funcionando bem? E o atendimento do técnico, foi bom?',
+    campos: [{ id: 'pv_obs', label: 'O que o cliente contou (opcional)', placeholder: 'Ex.: no quarto o Wi-Fi ainda chega fraco' }],
+    opcoesTitulo: 'Resultado da ligação',
+    opcoes: [
+      { valor: 'satisfeito', label: 'Satisfeito e sem pendências', desc: 'Agradecer e finalizar', next: 's46', resultado: 'Resolvido e confirmado' },
+      { valor: 'problema', label: 'O problema continua', desc: 'Abrir o suporte técnico agora', next: 's05' },
+      { valor: 'reclamacao', label: 'Insatisfeito com o atendimento', desc: 'Encaminhar ao supervisor', next: 's45' },
+      { valor: 'outro', label: 'Tem outro assunto', desc: 'Voltar aos motivos de atendimento', next: 's04' },
+      { valor: 'interrompido', label: 'Não conseguiu conversar', desc: 'Registrar. Para tentar de novo, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
+    ],
+    botao: 'Registrar avaliação',
   },
 
   // ---------------- CANCELAMENTO ----------------

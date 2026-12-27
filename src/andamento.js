@@ -76,7 +76,16 @@ function listar() {
 
 function lerEstatistica(e) {
   const x = e && typeof e === 'object' ? e : {};
-  return { motivo: texto(x.motivo, 80), produto: texto(x.produto, 80), inicio: isNaN(new Date(x.inicio || '')) ? null : new Date(x.inicio).toISOString() };
+  const a = x.avaliacao && typeof x.avaliacao === 'object' ? x.avaliacao : null;
+  const um = (v, lista) => (lista.includes(v) ? v : null);
+  return {
+    ligacao: texto(x.ligacao, 80), // só quando a JMS ligou: Cobrança, Pós-venda…
+    protocoloOpa: /^[\w./-]{1,40}$/.test(x.protocoloOpa || '') ? x.protocoloOpa : null,
+    avaliacao: a && {
+      os: /^\d{1,15}$/.test(a.os || '') ? a.os : null, funciona: um(a.funciona, ['sim', 'nao']), tecnico: um(a.tecnico, ['bom', 'ruim', 'nao_sabe']), resultado: texto(a.resultado, 80),
+    },
+    motivo: texto(x.motivo, 80), produto: texto(x.produto, 80), inicio: isNaN(new Date(x.inicio || '')) ? null : new Date(x.inicio).toISOString(),
+  };
 }
 
 // Cria, ou reagenda o que foi retomado (corpo.id)

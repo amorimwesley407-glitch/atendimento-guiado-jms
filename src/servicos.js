@@ -414,6 +414,19 @@ async function mapOs(o) {
   };
 }
 
+// Últimas OS finalizadas do cliente, para o pós-venda. Vale a data de fechamento do IXC, quando informada
+async function osFinalizadasDoCliente(idCliente) {
+  const r = await fonte.listar('su_oss_chamado', {
+    qtype: 'su_oss_chamado.id_cliente', query: idCliente, oper: '=', rp: 5,
+    sortname: 'su_oss_chamado.id', sortorder: 'desc',
+    grid: [{ TB: 'su_oss_chamado.status', OP: '=', P: 'F' }],
+  });
+  return Promise.all(r.registros.map(async (o) => {
+    const fim = [o.data_fechamento, o.data_final].find((d) => d && !/^0{4}/.test(d)) || '';
+    return { ...(await mapOs(o)), fechamento: fim };
+  }));
+}
+
 // OS em aberto de todos os clientes, 50 por página
 async function osEmAberto({ status = '', ordem = 'asc', pagina = 1 } = {}) {
   const porPagina = 50;
@@ -839,6 +852,6 @@ async function pdfDoBoleto(idAreceber) {
 
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
-  pixDoBoleto, pdfDoBoleto, osEmAberto, atendimentosEmAberto, onusNaoAutorizadas,
+  pixDoBoleto, pdfDoBoleto, osEmAberto, osFinalizadasDoCliente, atendimentosEmAberto, onusNaoAutorizadas,
   conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, loginPorId, fonte,
 };

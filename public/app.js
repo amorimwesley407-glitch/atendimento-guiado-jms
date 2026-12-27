@@ -118,7 +118,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -151,7 +151,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, clientes, lista, aut, carregando, erro, ...dados } = st;
+    const { resumo, pix, osFeitas, clientes, lista, aut, carregando, erro, ...dados } = st;
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
         salvoEm: Date.now(), modo: modo.modo, usuario: eu?.usuario, versaoFluxo, tinhaResumo: !!resumo, dados,
@@ -203,9 +203,14 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
-    if (['cobranca', 'compromisso'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (['cobranca', 'compromisso', 'posVenda'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (t.tipo === 'finalizacao' && !protocoloValido()) return [false, 'Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.'];
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
+    if (t.tipo === 'posVenda') {
+      const falta = faltaPosVenda(t.opcoes[st.selecao[st.tela]].valor);
+      if (falta) return [false, falta];
+    }
     if (t.tipo === 'compromisso' && t.opcoes[st.selecao[st.tela]].agendar) {
       const { falta } = lerCompromisso();
       if (falta) return [false, falta];
@@ -241,6 +246,11 @@
       const { canc_fidelidade: fid, canc_pago: pago } = st.campos;
       if (fid === 'sim' && pago && x.tipo !== 'terminou') passo.campos.push(`Pagou de instalação: ${pago === 'naosei' ? 'não sabe' : brl(valorPago())}`);
       passo.campos.push(`Fidelidade: ${FIDELIDADE[fid]}`, `Multa estimada: ${textoMulta(x)}`);
+    }
+    if (t.tipo === 'posVenda') {
+      const c = st.campos;
+      if (c.pv_os) passo.campos.push(`Serviço: ${c.pv_os_texto}`);
+      for (const p of PERGUNTAS_PV) if (c[p.id]) passo.campos.push(`${p.titulo} ${p.opcoes.find(([v]) => v === c[p.id])[1]}`);
     }
     if (t.tipo === 'cobranca' && !semFinanceiro()) {
       const x = contaCobranca();
@@ -417,7 +427,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso'].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda'].includes(t.tipo)) carregarResumo(false);
   }
 
   async function buscarCliente() {
@@ -847,9 +857,71 @@
     });
   }
 
+  // ---------- pós-venda ----------
+  const PERGUNTAS_PV = [
+    { id: 'pv_funciona', titulo: 'A internet está funcionando bem?', opcoes: [['sim', 'Sim'], ['nao', 'Não']] },
+    { id: 'pv_tecnico', titulo: 'Como foi o atendimento do técnico?', opcoes: [['bom', 'Bom'], ['ruim', 'Ruim'], ['nao_sabe', 'Não quis avaliar']] },
+  ];
+
+  // Só este passo usa as OS finalizadas: não pesa no resumo dos outros atendimentos
+  async function carregarOsFeitas() {
+    const pedido = st; const id = st.cliente.id;
+    const minha = st.osFeitas = { id, itens: null, erro: '' };
+    try { minha.itens = await api(`/api/clientes/${encodeURIComponent(id)}/os-finalizadas`); } catch (e) { minha.erro = e.message; }
+    if (st === pedido && st.osFeitas === minha && tela().tipo === 'posVenda') render();
+  }
+
+  // Trocou de contrato: a avaliação do anterior não vale
+  function prepararPosVenda() {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    if (c.pv_contrato === id) return;
+    Object.keys(c).filter((k) => k.startsWith('pv_')).forEach((k) => delete c[k]);
+    c.pv_contrato = id;
+  }
+
+  function faltaPosVenda(resultado) {
+    prepararPosVenda();
+    const c = st.campos;
+    if (['outro', 'interrompido'].includes(resultado)) return '';
+    if (!c.pv_os) return 'Escolha o serviço avaliado.';
+    if (!c.pv_funciona) return 'Informe se a internet está funcionando bem.';
+    if (!c.pv_tecnico) return 'Informe como foi o atendimento do técnico.';
+    if (resultado === 'satisfeito' && c.pv_funciona === 'nao') return 'O cliente disse que não funciona bem. Escolha “O problema continua”.';
+    if (resultado === 'satisfeito' && c.pv_tecnico === 'ruim') return 'O cliente não gostou do técnico. Escolha “Insatisfeito com o atendimento”.';
+    return '';
+  }
+
+  const botaoPv = (id, v, nome, desc = '') => `<button type="button" class="opcao ${st.campos[id] === v ? 'sel' : ''}" aria-pressed="${st.campos[id] === v}" data-acao="pv-resposta" data-id="${id}" data-v="${esc(v)}" data-texto="${esc(nome)}"><span class="radio"></span><span><b>${esc(nome)}</b>${desc ? `<small>${esc(desc)}</small>` : ''}</span></button>`;
+
+  function corpoPosVenda(t) {
+    prepararPosVenda();
+    if (st.osFeitas?.id !== st.cliente.id) carregarOsFeitas();
+    const r = st.resumo; const login = r.conexao[0]; const { itens, erro } = st.osFeitas;
+    const logins = r.conexao.map((l) => String(l.id));
+    // O cliente pode ter OS em outro endereço: ficam por último, com aviso
+    const outroLogin = (o) => Boolean(o.idLogin && String(o.idLogin) !== '0' && logins.length && !logins.includes(String(o.idLogin)));
+    const feitas = [...(itens || [])].sort((a, b) => outroLogin(a) - outroLogin(b));
+    const haDias = (iso) => { const d = diaLocal(iso); const n = d ? diasEntre(d, hojeLocal()) : null; return n == null ? '' : n > 0 ? ` (há ${emDias(n)})` : ' (hoje)'; };
+    const quando = (o) => [outroLogin(o) && 'De outro login ou contrato do cliente', o.fechamento ? `Finalizada em ${dataBr(o.fechamento)}${haDias(o.fechamento)}` : 'Data de término não informada', o.descricao].filter(Boolean).join(' · ');
+    const alerta = r.diagnostico.sugestao !== 'conectado' ? r.diagnostico.motivo : r.diagnostico.alertas.find((a) => /RX|sessões/.test(a));
+    return `${avisosResumo()}${alerta ? `<div class="aviso">O sistema mostra um sinal de problema: ${esc(alerta)}. Pergunte com calma se está tudo funcionando.</div>` : ''}<div class="grade"><div>
+      <div class="painel"><h3>Serviço avaliado</h3>
+        ${erro ? `<p class="dica">Não consegui consultar as OS finalizadas: ${esc(erro)} <button class="mini" data-acao="pv-recarregar">Tentar de novo</button></p>` : !itens ? '<p class="dica"><span class="spin"></span> Consultando as OS finalizadas…</p>' : feitas.length ? '' : '<p class="dica">Nenhuma OS finalizada encontrada para este cliente.</p>'}
+        <div class="opcoes">${feitas.map((o) => botaoPv('pv_os', String(o.id), `OS ${o.id} · ${o.assunto}`, quando(o))).join('')}${botaoPv('pv_os', 'outro', 'Outro serviço', 'Não está na lista. Descreva em “O que o cliente contou”')}</div></div>
+      <div class="painel"><h3>Conexão agora</h3>${linhas([
+    ['Contrato', esc(`${r.contrato.id} · ${r.contrato.plano}`)],
+    ['Conexão', login ? (login.online ? 'Online' : 'Offline') : 'Sem login vinculado', login?.online ? 'bom' : 'ruim'],
+    ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra)), login?.fibra?.status || ''],
+    ['OS em andamento', r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', r.os.length ? 'atencao' : ''],
+  ])}</div></div>
+      <div><div class="painel"><h3>Avaliação do cliente</h3>
+        ${PERGUNTAS_PV.map((p) => `<p class="rotulo-opcoes" id="rot-${p.id}">${esc(p.titulo)}</p><div class="opcoes duas" role="group" aria-labelledby="rot-${p.id}">${p.opcoes.map(([v, nome]) => botaoPv(p.id, v, nome)).join('')}</div>`).join('')}</div>
+        ${camposHtml(t)}${opcoesHtml(t)}</div></div>`;
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso'].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda'].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -867,6 +939,7 @@
           <p class="dica">O Pix e a linha digitável vão para a área de transferência — cole na conversa do Opa.</p></div>${checksHtml(t)}</div>`;
       case 'cancelamento': return corpoCancelamento(t);
       case 'cobranca': return corpoCobranca(t);
+      case 'posVenda': return corpoPosVenda(t);
       case 'compromisso': return corpoCompromisso(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
@@ -931,6 +1004,10 @@
       </div>${opcoesHtml(t)}</div>`;
   }
 
+  // Digitado pelo atendente. Nada é consultado nem enviado ao Opa Suite
+  const protocoloOpa = () => String(st.campos.opa_protocolo || '').trim();
+  const protocoloValido = () => /^[\w./-]{0,40}$/.test(protocoloOpa());
+
   function textoResumo() {
     if (st.finalizado && st.textoFinal) return st.textoFinal; // congelado ao finalizar
     const agora = new Date();
@@ -940,6 +1017,7 @@
     ];
     if (st.cliente) linhasTxt.push(`Cliente: ${st.cliente.nome} (${st.cliente.documento}) · ID ${st.cliente.id}`);
     if (st.contrato) linhasTxt.push(`Contrato: ${st.contrato.id} · ${st.contrato.plano}`);
+    if (protocoloOpa()) linhasTxt.push(`Protocolo Opa Suite: ${protocoloOpa()}`);
     const d = st.resumo?.diagnostico;
     if (d) linhasTxt.push(`Leitura automática: ${d.motivo}${d.alertas.length ? ' · ' + d.alertas.join(' · ') : ''}`);
     linhasTxt.push('', 'Etapas:');
@@ -956,8 +1034,9 @@
   function corpoFinalizacao(t) {
     return `<div class="grade"><div class="painel"><h3>Resumo do atendimento <button class="mini" data-acao="copiar-resumo">${icone('copiar')} Copiar resumo</button></h3>
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
-        <p class="dica">Cole este resumo no atendimento do Opa e no IXC. O registro automático entra na etapa 2.</p>
-      </div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+        <p class="dica">Copie e cole no Opa Suite e no IXC. O resumo não é enviado sozinho.</p>
+      </div><div><div class="painel"><h3>Atendimento no Opa Suite</h3>
+        <label class="campo"><span>Protocolo do atendimento (opcional)</span><input type="text" data-acao="campo" data-id="opa_protocolo" maxlength="40" value="${esc(st.campos.opa_protocolo || '')}" placeholder="Copie do Opa Suite" autocomplete="off"></label></div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
   // ---------- menu inicial e tarefas ----------
@@ -1969,7 +2048,13 @@
   // Usado nos gráficos: o motivo é a opção marcada na tela "motivo", sem o relato do cliente
   function estatistica() {
     const id = Object.keys(FLUXO).find((k) => FLUXO[k].tipo === 'motivo');
-    return { motivo: st.registro.find((p) => p.num === FLUXO[id]?.num)?.escolha || '', produto: st.produto || '', inicio: st.inicio };
+    const passo = (num) => st.registro.find((p) => p.num === num);
+    const c = st.campos; const pv = passo(FLUXO.s41.num);
+    return {
+      motivo: passo(FLUXO[id]?.num)?.escolha || '', produto: st.produto || '', inicio: st.inicio,
+      ligacao: passo(FLUXO.s40.num)?.escolha || '', protocoloOpa: protocoloOpa(),
+      avaliacao: pv ? { os: c.pv_os, funciona: c.pv_funciona, tecnico: c.pv_tecnico, resultado: pv.escolha } : null,
+    };
   }
 
   // pre: promessa de pagamento, já preenchida pela tela de compromisso
@@ -2395,6 +2480,7 @@
         <h1>Atendimento finalizado</h1><p>Resultado: <b>${esc(st.resultado)}</b></p>
         ${avisoEnvio()}
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
+        <p class="dica">Copie o resumo e cole no Opa Suite e no IXC antes de sair. Ele não é enviado sozinho.</p>
         <div class="acoes-final"><button class="mini" data-acao="copiar-resumo">${icone('copiar')} Copiar resumo</button>
         <button class="mini" data-acao="menu">Menu</button>
         <button class="primario" data-acao="novo">Novo atendimento</button></div></div></main>`;
@@ -2571,6 +2657,11 @@
       case 'pagina': carregarLista({ pagina: Number(el.dataset.p) }); break;
       case 'cliente': selecionarCliente(Number(el.dataset.i)); break;
       case 'contrato': st.contrato = st.contratos.find((c) => c.id === el.dataset.id); st.resumo = null; render(); carregarNaTarefa(); break;
+      case 'pv-resposta':
+        st.campos[el.dataset.id] = el.dataset.v;
+        if (el.dataset.id === 'pv_os') st.campos.pv_os_texto = el.dataset.texto;
+        render(); break;
+      case 'pv-recarregar': st.osFeitas = null; render(); break;
       case 'canc-pago':
         st.campos.canc_pago = el.dataset.v;
         if (el.dataset.v === 'outro' && !st.campos.canc_pago_valor && opcoesInstalacao().sugerida === 'outro') st.campos.canc_pago_valor = String(st.resumo.contrato.taxaInstalacao).replace('.', ',');
@@ -2637,6 +2728,7 @@
       st.campos[el.dataset.id] = el.value;
       if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
       if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
+      if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); }
     }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;
     else if (acao === 'onu-filtro') { st.lista.filtro = el.value; desenharOnus(); } else if (acao === 'aut-texto') {

@@ -85,6 +85,8 @@ const rotas = [
 
   ['GET', /^\/api\/clientes\/(\d+)\/contratos$/, async (q, m) => ({ contratos: await servicos.contratosDoCliente(m[1]) })],
 
+  ['GET', /^\/api\/clientes\/(\d+)\/os-finalizadas$/, async (q, m) => servicos.osFinalizadasDoCliente(m[1])],
+
   ['GET', /^\/api\/contratos\/(\d+)\/resumo$/, async (q, m) => servicos.resumoDoContrato(m[1])],
 
   ['GET', /^\/api\/contratos\/(\d+)\/financeiro$/, async (q, m) => servicos.financeiroDoContrato(m[1], q.get('cliente'))],

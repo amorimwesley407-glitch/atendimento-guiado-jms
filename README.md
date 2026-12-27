@@ -94,7 +94,9 @@ minutos antes, com o painel aberto.
   pasta `dados/` e inclua no backup.
 - Ao finalizar, os dados do cliente saem do arquivo. Em `dados/atendimentos.jsonl`
   sobra só o que os gráficos usam: data, atendente, motivo, resultado, tentativas
-  e os códigos do contrato e do cliente. Os atendimentos sem retorno também
+  e os códigos do contrato e do cliente. Também ficam o motivo da ligação feita pela
+  JMS, a avaliação do pós-venda (número da OS, internet e técnico) e o protocolo do
+  Opa Suite que o atendente digitou. O nome e o CPF continuam só no IXC. Os atendimentos sem retorno também
   entram nesse registro ao serem finalizados.
 
 ## Cobrança
@@ -106,6 +108,13 @@ dia, ele abre na tela da fatura para conferir se o cliente pagou. Nada é gravad
 
 Multa, juros e prazos ficam em `window.REGRAS_COBRANCA`, no `public/flows.js`.
 `diasPrazoSemSupervisor: 0` quer dizer que todo prazo precisa do supervisor.
+
+## Pós-venda
+
+Em **Atendimento guiado > Atendimento ativo > Pós-venda**, para saber como ficou uma
+instalação ou reparo. O painel mostra as OS finalizadas do cliente e a conexão de agora.
+Se o problema continua, abre o suporte técnico. A avaliação fica no resumo do
+atendimento e em `dados/atendimentos.jsonl`. Nada é gravado no IXC.
 
 ## Cancelamento
 
