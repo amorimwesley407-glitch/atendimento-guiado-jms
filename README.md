@@ -197,6 +197,11 @@ São três processos, cada um com seu passo a passo:
   caixa e a porta mudam no IXC. Se for outra, desautoriza e apaga a antiga e
   autoriza no lugar novo.
 
+Se a caixa da rua não tem etiqueta, o botão "Caixa sem identificação" deixa a
+caixa e a porta em branco no IXC. Na mudança com a mesma primária, isso apaga a
+caixa antiga do cadastro. Para listar esses casos, busque "sem identificação" no
+histórico de autorizações.
+
 Se a velocidade no nome do perfil for diferente da do plano, a tela avisa, sem
 travar. Se o nome não disser a velocidade, não há aviso.
 

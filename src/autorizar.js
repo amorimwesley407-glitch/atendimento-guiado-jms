@@ -141,7 +141,10 @@ async function validar(etapa, p, u) {
   const s = situacao(u);
   if (!s.ativa) throw recusar(s.mensagem || 'A gravação não está liberada para esta ONU');
   if (!igual(p.serial, s.serial)) throw recusar(`A gravação está liberada só para a ONU ${s.serial}`);
-  for (const [campo, nome] of [['idLogin', 'Login'], ['idCaixa', 'Caixa'], ['porta', 'Porta'],
+  // Caixa da rua sem identificação: só em branco se a pessoa marcou isso na tela
+  const semCaixa = p.semCaixa === true;
+  if (semCaixa && (p.idCaixa || p.porta)) throw recusar('Informe a caixa ou marque que ela não tem identificação, não os dois');
+  for (const [campo, nome] of [['idLogin', 'Login'], ...(semCaixa ? [] : [['idCaixa', 'Caixa'], ['porta', 'Porta']]),
     ...(etapa === 'caixa' ? [] : [['idOlt', 'Transmissor'], ['idProjeto', 'Projeto'], ['idPerfil', 'Perfil'], ['vlan', 'VLAN']])]) {
     if (!/^[1-9]\d*$/.test(String(p[campo] ?? ''))) throw recusar(`${nome} inválido`);
   }
@@ -149,7 +152,7 @@ async function validar(etapa, p, u) {
   const [{ login }, perfil, { ocupadas }] = await Promise.all([
     servicos.loginPorId(p.idLogin),
     etapa === 'caixa' ? null : servicos.fonte.listar('radpop_radio_cliente_fibra_perfil', { query: p.idPerfil, oper: '=', rp: 1 }).then((r) => r.registros[0]),
-    servicos.portasOcupadas(p.idCaixa),
+    semCaixa ? { ocupadas: [] } : servicos.portasOcupadas(p.idCaixa),
   ]);
   if (!igual(login.login, s.login)) throw recusar(`A gravação está liberada só para o login ${s.login}`);
   if (!login.contrato) throw recusar('O login não está ligado a um contrato');
@@ -160,20 +163,21 @@ async function validar(etapa, p, u) {
   } else if (login.atual && ehAntiga(p, login)) throw recusar(`O cadastro antigo ${login.atual.id} ainda existe no IXC. Ele precisa ser apagado antes.`);
   else if (login.atual && serialHex(login.atual.serial) !== serialHex(p.serial)) throw recusar(`Este login já tem a ONU ${login.atual.serial}. Use o processo de troca ou de mudança.`);
   if (ocupadas.some((x) => Number(x.porta) === Number(p.porta) && x.idLogin !== login.id)) throw recusar(`A porta ${p.porta} foi ocupada por outro cliente`);
+  const daCaixa = { id_caixa_ftth: semCaixa ? '' : String(p.idCaixa), porta_ftth: semCaixa ? '' : String(p.porta) };
   if (etapa === 'caixa') {
-    const campos = { id_caixa_ftth: String(p.idCaixa), porta_ftth: String(p.porta) };
+    const campos = { ...daCaixa };
     if (/^[1-9]\d*$/.test(String(p.idProjeto ?? ''))) campos.id_projeto = String(p.idProjeto);
     return { campos, login };
   }
   const campos = {
-    id_transmissor: p.idOlt, id_projeto: p.idProjeto, id_caixa_ftth: p.idCaixa, porta_ftth: p.porta,
+    id_transmissor: p.idOlt, id_projeto: p.idProjeto, ...daCaixa,
     id_contrato: login.contrato.id, id_login: login.id, nome: login.login, id_perfil: p.idPerfil, vlan: p.vlan,
   };
   return { campos: Object.fromEntries(Object.entries(campos).map(([k, v]) => [k, String(v)])), comando: String(perfil.comando || ''), login };
 }
 
 const comparar = (campos, registro) => Object.entries(campos).map(([campo, esperado]) => ({
-  campo, esperado, gravado: String(registro?.[campo] ?? ''), ok: igual(esperado, registro?.[campo]),
+  campo, esperado, gravado: String(registro?.[campo] ?? ''), ok: esperado === '' ? vazio(registro?.[campo]) : igual(esperado, registro?.[campo]), // em branco, o IXC pode guardar 0
 }));
 
 function cadastroUnico(lista, campos) {
@@ -248,7 +252,7 @@ const ETAPAS = {
     const c = await chamar('PUT', `${FIBRA}/${id}`, { ...resto, ...campos });
     const conferencia = comparar(campos, (await lerPorId(id))[0]);
     const ok = conferencia.every((x) => x.ok) && !c.recusada;
-    return { ...c, ok, idFibra: id, conferencia, mensagem: ok ? 'Caixa e porta trocadas e conferidas no IXC.' : 'O que ficou gravado não bate com o que foi pedido.' };
+    return { ...c, ok, idFibra: id, conferencia, mensagem: ok ? (campos.id_caixa_ftth ? 'Caixa e porta trocadas e conferidas no IXC.' : 'Caixa e porta antigas apagadas do cadastro e conferidas no IXC.') : 'O que ficou gravado não bate com o que foi pedido.' };
   },
 
   async 1(p, { campos }) {

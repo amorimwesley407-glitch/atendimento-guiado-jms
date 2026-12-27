@@ -1310,7 +1310,7 @@
   // Textos e passos de cada processo ficam em window.PROCESSOS_ONU, no flows.js
   function abrirProcesso(processo, onu = null) {
     st.aut = {
-      processo, passo: 0, tentativa: crypto.randomUUID(), onu: null, mesma: null, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, verPortas: false, editar: false, projetoManual: '', copiado: '',
+      processo, passo: 0, tentativa: crypto.randomUUID(), onu: null, mesma: null, opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, semCaixa: false, verPortas: false, editar: false, projetoManual: '', copiado: '',
       textoLogin: '', login: null, logins: null, passos: [], final: null, gravando: '', confirma: '', erroLiberar: '',
     };
     if (onu) {
@@ -1366,7 +1366,7 @@
     if (onu) carregarOpcoes(onu); else render();
   }
 
-  const limparDados = () => Object.assign(st.aut, { opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, projetoManual: '', copiado: '' });
+  const limparDados = () => Object.assign(st.aut, { opcoes: null, erro: null, vlan: '', perfil: '', textoCaixa: '', caixa: null, achadas: null, porta: '', ocupadas: null, semCaixa: false, projetoManual: '', copiado: '' });
 
   async function carregarOpcoes(onu) {
     const { aut } = st;
@@ -1391,14 +1391,14 @@
     if (!aut.opcoes || !t || !comAntiga() || aut.mesma) return;
     const chave = `${t.id}|${aut.onu.serial}`;
     if (aut.copiado === chave) return;
-    if (aut.copiado) Object.assign(aut, { perfil: '', textoCaixa: '', caixa: null, porta: '', ocupadas: null }); // era de outro login
+    if (aut.copiado) Object.assign(aut, { perfil: '', textoCaixa: '', caixa: null, porta: '', ocupadas: null, semCaixa: false }); // era de outro login
     aut.copiado = chave;
     if ((aut.processo === 'troca' || t.idOlt === String(aut.onu.idOlt)) && aut.opcoes.perfis.some((x) => x.id === t.idPerfil)) aut.perfil = t.idPerfil;
     if (aut.processo !== 'troca' || !t.idCaixa) return;
     aut.porta = t.porta || '';
     let caixa = aut.opcoes.caixas.find((c) => c.id === t.idCaixa);
     if (!caixa) { try { caixa = (await api(`/api/caixas?busca=${t.idCaixa}`)).caixas.find((c) => c.id === t.idCaixa); } catch { /* fica para escolher à mão */ } }
-    if (caixa && st.aut === aut && aut.copiado === chave && !aut.caixa) escolherCaixa(caixa);
+    if (caixa && st.aut === aut && aut.copiado === chave && !aut.caixa && !aut.semCaixa) escolherCaixa(caixa);
   }
 
   const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -1500,11 +1500,18 @@
 
   async function escolherCaixa(caixa) {
     const { aut } = st;
-    Object.assign(aut, { caixa, textoCaixa: caixa.nome, achadas: null, ocupadas: null });
+    Object.assign(aut, { caixa, textoCaixa: caixa.nome, achadas: null, ocupadas: null, semCaixa: false });
     render();
     let ocupadas;
     try { ({ ocupadas } = await api(`/api/caixas/${caixa.id}/portas`)); } catch (e) { ocupadas = { erro: e.message }; }
     if (st.aut === aut && aut.caixa === caixa) { aut.ocupadas = ocupadas; render(); }
+  }
+
+  // A caixa da rua não tem identificação: caixa e porta vão em branco. Só por clique, nunca por esquecimento
+  function marcarSemCaixa(sim) {
+    clearTimeout(esperaCaixa);
+    Object.assign(st.aut, { semCaixa: sim, caixa: null, textoCaixa: '', porta: '', achadas: null, ocupadas: null, verPortas: false });
+    render();
   }
 
   const nomeVlan = (v) => { const x = VLANS.find((r) => r.vlan === String(v)); return x ? `${v} · ${x.regiao}` : String(v); };
@@ -1576,10 +1583,10 @@
 
   function faltaNosDados() {
     const a = st.aut;
-    const daCaixa = [[!a.caixa, 'caixa'], [!/^[1-9]\d{0,2}$/.test(a.porta), 'porta da caixa'], [a.porta && portaDeOutro(a.porta), 'porta livre (a digitada está ocupada)'],
+    const daCaixa = a.semCaixa ? [] : [[!a.caixa, 'caixa'], [!/^[1-9]\d{0,2}$/.test(a.porta), 'porta da caixa'], [a.porta && portaDeOutro(a.porta), 'porta livre (a digitada está ocupada)'],
       [a.caixa && !a.ocupadas, 'aguardar as portas'], [a.ocupadas?.erro, 'ver as portas da caixa (a consulta falhou)']];
     const t = a.login?.atual;
-    const outros = a.mesma ? [[a.caixa && a.caixa.id === t.idCaixa && Number(a.porta) === Number(t.porta), 'caixa ou porta diferente da atual']]
+    const outros = a.mesma ? [[a.semCaixa && !t.idCaixa && !t.porta, 'informar a caixa (sem ela, não há o que gravar)'], [a.caixa && a.caixa.id === t.idCaixa && Number(a.porta) === Number(t.porta), 'caixa ou porta diferente da atual']]
       : [[!a.perfil, 'perfil'], [!projetoAtual().id, 'projeto'], [!/^\d{1,4}$/.test(a.vlan) || +a.vlan < 1 || +a.vlan > 4094, 'VLAN (1 a 4094)']];
     return [...daCaixa, ...outros].filter(([f]) => f).map(([, n]) => n);
   }
@@ -1633,13 +1640,14 @@
 
   function linhasAutorizacao() {
     const a = st.aut; const { login: l } = a; const onu = onuDoProcesso(); const t = l.atual;
-    const caixaNova = `${a.caixa.id} · ${a.caixa.nome}`;
+    const caixaNova = a.semCaixa ? 'Sem identificação (fica em branco)' : `${a.caixa.id} · ${a.caixa.nome}`;
+    const portaNova = a.semCaixa ? 'Em branco' : a.porta;
     const cliente = [['Processo', PROCESSOS_ONU[a.processo].nome], ['Cliente', l.cliente || '—'], ['Login', `${l.id} · ${l.login}`], ['Contrato', `${l.contrato.id} · ${l.contrato.plano}`]];
-    if (a.mesma) return [...cliente, ['ONU (continua a mesma)', onu.serial], ['Caixa e porta de hoje', `${nomeDaCaixa(t.idCaixa)} / ${t.porta || '—'}`], ['Caixa FTTH nova', caixaNova], ['Porta FTTH nova', a.porta]];
+    if (a.mesma) return [...cliente, ['ONU (continua a mesma)', onu.serial], ['Caixa e porta de hoje', `${nomeDaCaixa(t.idCaixa)} / ${t.porta || '—'}`], ['Caixa FTTH nova', caixaNova], ['Porta FTTH nova', portaNova]];
     return [...cliente,
       ...(comAntiga() ? [['ONU antiga (será apagada)', `${t.serial} · ${nomeDaCaixa(t.idCaixa)} / ${t.porta || '—'}`]] : []),
       ['MAC/Serial', onu.serial], ['Transmissor', onu.olt], ['Pon ID', onu.pon], ['Projeto FTTH', nomeProjeto(projetoAtual().id)],
-      ['Caixa FTTH', caixaNova], ['Porta FTTH', a.porta], ['Perfil', `${a.perfil} · ${nomeDoPerfil(a.perfil)}`], ['VLAN Uplink', nomeVlan(a.vlan)]];
+      ['Caixa FTTH', caixaNova], ['Porta FTTH', portaNova], ['Perfil', `${a.perfil} · ${nomeDoPerfil(a.perfil)}`], ['VLAN Uplink', nomeVlan(a.vlan)]];
   }
 
   // ---------- telas de cada passo ----------
@@ -1798,10 +1806,13 @@
     ].filter(Boolean);
     const editar = a.editar || !pj.id || !a.vlan;
     const copiada = a.processo === 'troca' && a.copiado;
-    const faltouCopiar = copiada && [!cx && !a.textoCaixa && 'a caixa', !a.porta && 'a porta', !a.perfil && 'o perfil'].filter(Boolean);
+    const faltouCopiar = copiada && !a.semCaixa && [!cx && !a.textoCaixa && 'a caixa', !a.porta && 'a porta', !a.perfil && 'o perfil'].filter(Boolean);
     return `${o.avisos.length ? `<div class="aviso">${o.avisos.map(esc).join('<br>')}</div>` : ''}
       <div class="painel"><h3>${a.mesma ? 'Caixa e porta novas' : copiada ? 'Copiado da ONU antiga' : 'Preencha'}</h3>
       ${faltouCopiar?.length ? `<div class="aviso">O cadastro antigo não trouxe ${esc(faltouCopiar.join(', '))}. Preencha à mão.</div>` : ''}
+      ${a.semCaixa ? `<div class="aviso" id="sem-caixa"><b>Caixa sem identificação.</b> ${a.mesma && (a.login.atual.idCaixa || a.login.atual.porta)
+    ? `A caixa e a porta de hoje (${esc(nomeDaCaixa(a.login.atual.idCaixa))} / ${esc(a.login.atual.porta || '—')}) vão ser apagadas do cadastro no IXC.` : a.mesma ? 'O IXC já está sem caixa e porta para este cliente. Não precisa gravar nada: pode encerrar aqui.' : 'A caixa e a porta ficam em branco no IXC.'}
+        <button class="mini" type="button" data-acao="aut-com-caixa">Informar a caixa</button></div>` : `
       <div class="campo com-sugestoes"><span>Caixa FTTH</span><form class="busca" data-acao="buscar-caixa">
         <input type="text" data-acao="aut-texto" data-id="caixa" value="${esc(a.textoCaixa)}" placeholder="Comece a digitar, ex.: CB01-SP01" aria-label="Caixa FTTH" autocomplete="off">
         <button class="secundario" type="submit">Buscar</button></form>
@@ -1813,6 +1824,7 @@
         <button class="secundario" type="button" data-acao="aut-listar">Listar portas</button></div></div>
       ${a.porta && portaDeOutro(a.porta) ? `<div class="erro">A porta ${esc(a.porta)} já está ocupada. Escolha outra.</div>` : ''}
       ${porta}
+      ${copiada && cx && cx.id === a.login.atual.idCaixa ? '' : '<p class="dica sob">A caixa da rua não tem etiqueta? <button class="mini" type="button" data-acao="aut-sem-caixa">Caixa sem identificação</button></p>'}`}
       ${a.mesma ? '' : `<label class="campo"><span>Perfil</span><select data-acao="aut-campo" data-id="perfil">${listaPerfis()}</select></label>${avisoDoPerfil()}`}</div>
       ${a.mesma ? `<div class="painel"><h3>Hoje no IXC</h3>${linhasDaAntiga(a.login.atual)}</div>` : `
       <div class="painel"><h3>Preenchido automaticamente ${editar && !a.editar ? '' : `<button class="mini" data-acao="aut-editar">${a.editar ? 'Concluir' : 'Alterar projeto ou VLAN'}</button>`}</h3>
@@ -1909,6 +1921,7 @@
     if (a.gravando || etapas[a.passos.length] !== n || a.passos.some((x) => !x.ok)) return;
     const quem = a.login.cliente || a.login.login;
     const pergunta = { desautorizar: `Desautorizar e apagar a ONU antiga ${a.login.atual?.serial} de ${quem}?\n\nO cliente fica sem internet até a nova ONU conectar. Não dá para desfazer por aqui.`,
+      caixa: a.semCaixa && `Apagar a caixa e a porta do cadastro de ${quem}?\n\nHoje: ${nomeDaCaixa(a.login.atual?.idCaixa)} / porta ${a.login.atual?.porta || '—'}. Vai ficar sem identificação.`,
       3: `Autorizar a ONU ${onu.serial} na ${onu.olt}, PON ${onu.pon}?\n\nIsso altera a configuração da OLT.` }[n];
     if (pergunta && !confirm(pergunta)) return;
     a.gravando = n;
@@ -1916,9 +1929,9 @@
     let r;
     try {
       r = await apiGravar(`/api/onus/autorizar/${n}`, {
-        ...dadosDoProcesso(), ...extra, idCaixa: a.caixa.id, porta: a.porta,
+        ...dadosDoProcesso(), ...extra, ...(a.semCaixa ? { semCaixa: true } : { idCaixa: a.caixa.id, porta: a.porta }),
         ...(a.mesma ? {} : { idOlt: onu.idOlt, idProjeto: projetoAtual().id, idPerfil: a.perfil, vlan: a.vlan }),
-        nomes: { cliente: a.login.cliente, olt: onu.olt, pon: onu.pon, caixa: a.caixa.nome, perfil: a.mesma ? '' : nomeDoPerfil(a.perfil) },
+        nomes: { cliente: a.login.cliente, olt: onu.olt, pon: onu.pon, caixa: a.semCaixa ? 'Sem identificação' : a.caixa.nome, perfil: a.mesma ? '' : nomeDoPerfil(a.perfil) },
       });
     } catch (e) { r = { ok: false, mensagem: e.message }; }
     a.gravando = '';
@@ -2053,7 +2066,7 @@
       ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${esc(x.atendente || '—')}</td><td>${esc(PROCESSOS_ONU[x.processo]?.nome || x.processo)}</td>
         <td><b>${esc(x.cliente || x.login)}</b>${x.cliente ? `<br><small>${esc(x.login)}</small>` : ''}</td>
         <td>${esc(x.serial)}<br><small>${esc([x.olt, x.pon && `PON ${x.pon}`, x.idFibra && `cadastro ${x.idFibra}`].filter(Boolean).join(' · '))}</small></td>
-        <td>${esc(x.caixa || `cód. ${x.idCaixa}`)} / ${esc(x.porta)}</td>
+        <td>${esc(x.caixa || `cód. ${x.idCaixa}`)} / ${esc(x.porta || '—')}</td>
         <td><span class="situacao ${selo[x.resultado][0]}">${selo[x.resultado][1]}</span>${x.resultado === 'autorizada' ? '' : `<br><small>${esc(x.mensagem || '')}</small>`}</td>
         <td class="${x.rx != null ? x.status : ''}">${x.rx != null ? esc(textoSinal(x)) : '—'}${x.online === false ? '<br><small>não conectou na hora</small>' : ''}</td></tr>`).join('')}
     </tbody></table></div>${h.dados.total > h.dados.itens.length ? `<p class="dica">Mostrando as ${h.dados.itens.length} mais recentes de ${h.dados.total}.</p>` : ''}`;
@@ -2865,6 +2878,8 @@
       case 'aut-caixa': escolherCaixa(st.aut.achadas.find((c) => c.id === el.dataset.id)); break;
       case 'aut-editar': st.aut.editar = !st.aut.editar; render(); break;
       case 'aut-listar': listarPortas(); break;
+      case 'aut-sem-caixa': marcarSemCaixa(true); break;
+      case 'aut-com-caixa': marcarSemCaixa(false); break;
       case 'aut-porta': Object.assign(st.aut, { porta: el.dataset.p, verPortas: false }); render(); break;
       case 'aut-fechar-portas': st.aut.verPortas = false; render(); break;
       case 'copiar-autorizacao': copiar(linhasAutorizacao().map(([k, v]) => `${k}: ${v}`).join('\n'), el); break;
