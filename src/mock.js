@@ -106,11 +106,20 @@ const areceber = [
 ];
 
 const os = [
-  { id: '7001', id_cliente: '1501', id_login: '3002', id_assunto: '12', status: 'AG', mensagem: 'Sem conexão — verificar fibra', data_abertura: dataHora(0, '08:10:00'), data_agenda: dataHora(1, '09:00:00') },
+  { id: '7001', id_cliente: '1501', id_login: '3002', id_assunto: '12', status: 'AG', id_tecnico: '20', mensagem: 'Sem conexão — verificar fibra', data_abertura: dataHora(0, '08:10:00'), data_agenda: dataHora(1, '09:00:00') },
   { id: '7002', id_cliente: '1501', id_login: '3001', id_assunto: '20', status: 'A', mensagem: 'Cliente pediu ponto adicional de Wi-Fi', data_abertura: dataHora(-9, '14:00:00'), data_agenda: '0000-00-00 00:00:00' },
   { id: '6901', id_cliente: '1501', id_login: '3001', id_assunto: '20', status: 'F', mensagem: 'Troca de roteador e ajuste do Wi-Fi', data_abertura: dataHora(-4, '09:00:00'), data_fechamento: dataHora(-2, '15:30:00') },
   { id: '6902', id_cliente: '1502', id_login: '3003', id_assunto: '12', status: 'F', mensagem: 'Conector refeito', data_abertura: dataHora(-10, '09:00:00'), data_fechamento: dataHora(-8, '11:00:00') },
 ];
+
+// Agenda dos técnicos: visitas de hoje, de amanhã e de depois. Uma sem técnico e uma de quem não está na lista
+[['20', 0, '09:00', 'F'], ['20', 0, '13:20', 'AG'], ['23', 0, '13:30', 'EX'], ['23', 0, '14:30', 'AG'], ['31', 1, '08:30', 'AG'], ['31', 1, '10:00', 'AG'],
+  ['31', 1, '11:30', 'AG'], ['20', 1, '14:00', 'AG'], ['99', 1, '15:00', 'AG'], ['0', 1, '16:00', 'AG'], ['22', 2, '09:30', 'AG']]
+  .forEach(([idTecnico, d, hora, status], i) => os.push({ id: String(6800 + i), id_cliente: '0', id_assunto: i % 2 ? '20' : '12', status, id_tecnico: idTecnico, data_abertura: dataHora(-1, '10:00:00'), data_agenda: dataHora(d, `${hora}:00`), data_agenda_final: dataHora(d, `${hora.slice(0, 3)}${hora.endsWith('30') ? '59' : '30'}:00`), bairro: ['Centro', 'Jardim', ''][i % 3] }));
+const funcionarios = ['1- ALEX PEREIRA', '1.2-FÁBIO LIMA', '1.3-MATEUS DA COSTA', '1.4-ANDRE MARTINS', '1.6-DIONES', '1.8-TIAGO DIAS', '1.9- UALISSON',
+  '2.0 WEVERTON MOURA PIAUI', '2.1 MARCELO MARTINS SILVA', '2.2 JENIVAL SOARES SANTOS', '2.3 JOSÉ ROBERTO DE MOURA LUIZ']
+  .map((funcionario, i) => ({ id: String([18, 19, 20, 21, 23, 25, 26, 27, 28, 29, 31][i]), funcionario }));
+funcionarios.push({ id: '22', funcionario: '1.5-TÉCNICO DE APOIO' }, { id: '99', funcionario: 'TÉCNICO TERCEIRIZADO' });
 
 const tickets = [
   { id: '8101', protocolo: '202612230001', id_cliente: '1501', id_assunto: '12', titulo: 'Sem conexão', su_status: 'N', menssagem: 'Cliente relata internet caindo à noite', data_criacao: dataHora(0, '09:20:00') },
@@ -144,6 +153,7 @@ const tabelas = {
   radpop_radio_cliente_fibra: fibra,
   radacct,
   fn_areceber: areceber,
+  funcionarios,
   su_oss_chamado: os,
   su_ticket: tickets,
 };

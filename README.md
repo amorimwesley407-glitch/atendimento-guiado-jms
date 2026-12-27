@@ -50,7 +50,8 @@ queda na tabela de fibra, a regra de "0 dBm = sem leitura", a validade da leitur
 | `radacct` | Sessões e causas de desconexão (30 dias) |
 | `radpop_radio_cliente_fibra` | Potência RX/TX da ONU |
 | `fn_areceber` | Boletos em aberto e pagos |
-| `su_oss_chamado` | OS em andamento |
+| `su_oss_chamado` | OS em andamento e agenda dos técnicos |
+| `funcionarios` | Nome dos técnicos na agenda e na visita marcada |
 | `su_ticket` | Atendimentos em aberto |
 | `get_pix` / `get_boleto` | Pix copia e cola e PDF do boleto |
 
@@ -182,7 +183,7 @@ no resumo do atendimento e no histórico de autorizações.
 ## Menu inicial
 
 O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
-segunda via / Pix, OS em aberto e autorizar ONU. Textos e ordem ficam em
+agenda dos técnicos, segunda via / Pix, OS em aberto e autorizar ONU. Textos e ordem ficam em
 `window.MENU`, no `public/flows.js`. Todas são somente leitura, exceto autorizar ONU, que precisa ser liberada na tela.
 
 ### Autorizar ONU

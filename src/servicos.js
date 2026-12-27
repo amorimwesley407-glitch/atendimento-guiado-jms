@@ -382,6 +382,50 @@ function nomeAssunto(idAssunto) {
   return cacheAssuntos.get(idAssunto);
 }
 
+// Nomes dos funcionários, lidos de uma vez e guardados por 10 minutos (1 minuto se a consulta falhar)
+let funcionarios = { ate: 0, nomes: null };
+function nomesDosFuncionarios() {
+  if (Date.now() > funcionarios.ate) {
+    const minha = funcionarios = { ate: Date.now() + 600000 };
+    minha.nomes = fonte.listar('funcionarios', { query: '1', oper: '>=', rp: 1000 })
+      .then((r) => new Map(r.registros.map((x) => [String(x.id), String(x.funcionario || '').trim()])))
+      .catch(() => { minha.ate = Date.now() + 60000; return null; });
+  }
+  return funcionarios.nomes;
+}
+const nomeTecnico = async (id) => (id && String(id) !== '0' ? (await nomesDosFuncionarios())?.get(String(id)) || `Técnico #${id}` : null);
+
+// Visitas marcadas em um dia, por técnico. Da visita vão o assunto e o bairro; nome do cliente e rua, não
+async function agendaDoDia(dia) {
+  const campo = 'su_oss_chamado.data_agenda';
+  const [r, nomes] = await Promise.all([
+    fonte.listar('su_oss_chamado', {
+      qtype: 'su_oss_chamado.id', query: '1', oper: '>=', rp: 500,
+      grid: [{ TB: campo, OP: '>=', P: `${dia} 00:00:00` }, { TB: campo, OP: '<=', P: `${dia} 23:59:59` }],
+    }),
+    nomesDosFuncionarios(),
+  ]);
+  if (r.formato) throw new Error('O IXC respondeu a agenda em um formato inesperado');
+  const tecnicos = new Map();
+  const horaDe = (v) => { const h = /^\d{4}-\d\d-\d\d (\d\d:\d\d)/.exec(v || '')?.[1]; return !h || h === '00:00' ? '' : h; };
+  const doDia = r.registros.filter((o) => String(o.data_agenda).startsWith(dia));
+  const assuntos = await Promise.all(doDia.map((o) => nomeAssunto(o.id_assunto)));
+  for (const [i, o] of doDia.entries()) {
+    const nome = (await nomeTecnico(o.id_tecnico)) || '';
+    if (!tecnicos.has(nome)) tecnicos.set(nome, []);
+    tecnicos.get(nome).push({
+      id: String(o.id), hora: horaDe(o.data_agenda), fim: horaDe(o.data_agenda_final), status: o.status, statusTexto: STATUS_OS[o.status] || o.status,
+      assunto: assuntos[i] || 'Sem assunto', bairro: String(o.bairro || '').trim(),
+    });
+  }
+  return {
+    dia,
+    tecnicos: [...tecnicos].map(([nome, visitas]) => ({ nome, visitas: visitas.sort((a, b) => a.hora.localeCompare(b.hora)) })),
+    cadastrados: nomes && [...nomes.values()].filter((n) => /^\d/.test(n)), // para avisar se um nome da lista mudou no IXC
+    incompleta: r.total > r.registros.length,
+  };
+}
+
 function diasDesde(data) {
   const t = interpretarData(data);
   if (!t) return null;
@@ -410,6 +454,7 @@ async function mapOs(o) {
     abertura,
     diasAberta: diasDesde(abertura),
     agenda,
+    tecnico: agenda ? await nomeTecnico(o.id_tecnico) : null,
     idLogin: o.id_login || null,
   };
 }
@@ -852,6 +897,6 @@ async function pdfDoBoleto(idAreceber) {
 
 module.exports = {
   buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
-  pixDoBoleto, pdfDoBoleto, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
+  pixDoBoleto, pdfDoBoleto, agendaDoDia, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
   conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, loginPorId, fonte,
 };

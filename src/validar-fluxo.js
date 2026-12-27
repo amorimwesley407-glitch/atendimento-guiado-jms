@@ -12,7 +12,7 @@ const PASSOS_ONU = {
   troca: ['login', 'onu', 'dados', 'conferir', 'gravar', 'final'],
   mudanca: ['login', 'primaria', 'onu', 'dados', 'conferir', 'gravar', 'final'],
 };
-const TAREFAS = ['atendimento', 'consulta', 'boletos', 'onus', 'os', 'atendimentos', 'andamento'];
+const TAREFAS = ['atendimento', 'consulta', 'boletos', 'onus', 'os', 'atendimentos', 'andamento', 'agenda'];
 
 function carregar(arquivo) {
   const contexto = { window: {} };

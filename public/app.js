@@ -7,6 +7,7 @@
   const PROCESSOS_ONU = window.PROCESSOS_ONU;
   const MENU = window.MENU || [];
   const VLANS = window.VLANS || [];
+  const TECNICOS = window.TECNICOS || [];
   const MENU_USUARIOS = { tarefa: 'usuarios', label: 'Usuários', desc: 'Equipe, perfis, senhas e pausa da gravação de ONU' }; // só para o administrador, na lista que abre no nome
   const app = document.getElementById('app');
   if (!FLUXO || !ETAPAS || !PROCESSOS_ONU) {
@@ -36,10 +37,11 @@
     mais: '<path d="M12 5v14M5 12h14"/>',
     pessoa: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
     baixo: '<path d="m6 9 6 6 6-6"/>',
+    agenda: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01"/>',
     relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   };
   const icone = (nome, classe = '') => `<svg class="ico ${classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] || ''}</svg>`;
-  const ICONE_TAREFA = { atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', atendimentos: 'fala', andamento: 'relogio', onus: 'onus', usuarios: 'usuarios' };
+  const ICONE_TAREFA = { agenda: 'agenda', atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', atendimentos: 'fala', andamento: 'relogio', onus: 'onus', usuarios: 'usuarios' };
 
   // ---------- utilidades ----------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -61,7 +63,7 @@
     if (f.rxUltimo == null && f.txUltimo == null) return 'Sem leitura registrada no IXC';
     return `${f.rxUltimo ?? '—'} / ${f.txUltimo ?? '—'} dBm · leitura antiga (${dataHoraBr(f.dataLeitura)})`;
   };
-  const textoOS = (o) => `<b>${esc(o.id)} · ${esc(o.assunto)}</b><br><small>${esc(o.statusTexto)} · aberta em ${esc(dataBr(o.abertura))}${o.diasAberta == null ? '' : o.diasAberta === 0 ? ' (hoje)' : ` (há ${o.diasAberta} dia${o.diasAberta === 1 ? '' : 's'})`}${o.agenda ? ` · agenda ${esc(dataBr(o.agenda))}` : ''}</small>`;
+  const textoOS = (o) => `<b>${esc(o.id)} · ${esc(o.assunto)}</b><br><small>${esc(o.statusTexto)} · aberta em ${esc(dataBr(o.abertura))}${o.diasAberta == null ? '' : o.diasAberta === 0 ? ' (hoje)' : ` (há ${o.diasAberta} dia${o.diasAberta === 1 ? '' : 's'})`}${o.agenda ? `<br>Visita marcada: ${esc(/ 00:00/.test(o.agenda) ? dataBr(o.agenda) : dataHoraBr(o.agenda))}${o.tecnico ? ` · técnico ${esc(o.tecnico)}` : ' · sem técnico'}` : ''}</small>`;
   const textoPagos = (fin) => fin.ultimosPagos.length
     ? fin.ultimosPagos.map((b) => `Venc. ${esc(dataBr(b.vencimento))}${b.dataPagamento ? ` · pago em ${esc(dataBr(b.dataPagamento))}` : ''}`).join('<br>')
     : 'Nenhum pagamento encontrado neste contrato';
@@ -118,7 +120,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, agenda: null, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -151,7 +153,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, opa, anteriores, clientes, lista, aut, carregando, erro, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, anteriores, agenda, clientes, lista, aut, carregando, erro, ...dados } = st;
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
         salvoEm: Date.now(), modo: modo.modo, usuario: eu?.usuario, versaoFluxo, tinhaResumo: !!resumo, dados,
@@ -956,6 +958,109 @@
         ${camposHtml(t)}${opcoesHtml(t)}</div></div>`;
   }
 
+  // ---------- agenda dos técnicos (só leitura: a visita é marcada no IXC) ----------
+
+  async function carregarAgenda(dia) {
+    const pedido = st;
+    const minha = st.agenda = { dia, dados: null, erro: '', as: '', aberta: '' };
+    mostrarAgenda();
+    try { minha.dados = await api(`/api/agenda?dia=${dia}`); } catch (e) { minha.erro = e.message; }
+    minha.as = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (st === pedido && st.agenda === minha) mostrarAgenda();
+  }
+  function mostrarAgenda() {
+    const caixa = app.querySelector('#agenda-tecnicos');
+    if (!caixa) return;
+    const foco = caixa.contains(document.activeElement) && document.activeElement.dataset;
+    caixa.innerHTML = agendaHtml();
+    if (foco?.acao) caixa.querySelector(`[data-acao="${foco.acao}"]${foco.n ? `[data-n="${foco.n}"]` : ''}`)?.focus();
+  }
+
+  // "1.3-MATEUS DA COSTA" → "Mateus da Costa"
+  const nomeLegivel = (nome) => nome.replace(/^[\d.\s-]+/, '').toLowerCase().replace(/(^|\s)(?!(?:da|de|do|das|dos|e)\s)(\S)/g, (m, s, l) => s + l.toUpperCase()) || nome;
+  // Primeiro nome, ou os dois quando é composto. Se dois técnicos ficarem iguais, vai o nome inteiro
+  function nomesCurtos(nomes) {
+    const curto = (n) => { const p = nomeLegivel(n).split(/\s+/); return p.slice(0, /^(jos[eé]|jo[aã]o|maria|ana|lu[ií][sz])$/i.test(p[0]) && !/^d[aeo]s?$/.test(p[1] || '') ? 2 : 1).join(' '); };
+    const vezes = {};
+    nomes.forEach((n) => { vezes[curto(n)] = (vezes[curto(n)] || 0) + 1; });
+    return new Map(nomes.map((n) => [n, vezes[curto(n)] > 1 ? nomeLegivel(n) : curto(n)]));
+  }
+
+  // Os técnicos da lista (flows.js) aparecem sempre; os outros, só com visita no dia
+  function separarAgenda(dados) {
+    const visitasDe = new Map(dados.tecnicos.map((t) => [compacto(t.nome), t]));
+    const noIxc = dados.cadastrados && new Set(dados.cadastrados.map(compacto));
+    const fixos = TECNICOS.map((nome) => {
+      const t = visitasDe.get(compacto(nome));
+      visitasDe.delete(compacto(nome));
+      return { nome, visitas: t?.visitas || [] };
+    });
+    const todos = [...fixos, ...visitasDe.values()];
+    const curtos = nomesCurtos(TECNICOS);
+    // Quem não é da lista vai com o nome inteiro, para a equipe saber quem é
+    const linha = (t) => ({ ...t, curto: t.nome ? curtos.get(t.nome) || nomeLegivel(t.nome) : 'Sem técnico definido' });
+    return {
+      // Quem tem mais visitas primeiro; a visita sem técnico, por último
+      com: todos.filter((t) => t.visitas.length).map(linha).sort((x, y) => (x.nome ? 0 : 1) - (y.nome ? 0 : 1) || y.visitas.length - x.visitas.length),
+      sem: todos.filter((t) => !t.visitas.length).map(linha),
+      sumidos: noIxc ? TECNICOS.filter((n) => !noIxc.has(compacto(n))) : [],
+    };
+  }
+
+  // Cor e símbolo da etiqueta: a situação nunca depende só da cor
+  const SITUACAO_VISITA = { F: ['feita', '✓'], EX: ['agora', '●'], DS: ['agora', '●'] };
+  const horaBr = (h) => (h || 'sem hora').replace(':', 'h');
+
+  function agendaHtml() {
+    const { dia, dados, erro, as, aberta } = st.agenda;
+    const hoje = dataLocal(new Date());
+    const amanha = dataLocal(somarDias(diaLocal(hoje), 1));
+    const minimo = st.tarefa === 'agenda' ? '2020-01-01' : hoje; // ao marcar visita, só de hoje em diante
+    const atalho = (n, d, nome) => `<button class="mini atalho ${dia === d ? 'sel' : ''}" data-acao="agenda-ir" data-n="${n}" aria-pressed="${dia === d}">${nome}</button>`;
+    const barra = `<div class="agenda-dia">${atalho(0, hoje, 'Hoje')}${atalho(1, amanha, 'Amanhã')}
+      <span class="agenda-outro"><button class="mini" data-acao="agenda-dia" data-n="-1" aria-label="Dia anterior" ${dia <= minimo ? 'disabled' : ''}>‹</button>
+      <input type="date" data-acao="agenda-data" value="${dia}" min="${minimo}" aria-label="Escolher outro dia">
+      <button class="mini" data-acao="agenda-dia" data-n="1" aria-label="Próximo dia">›</button></span></div>`;
+    const data = diaLocal(dia).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+    const titulo = (total) => `<p class="agenda-titulo"><b>${esc(data[0].toUpperCase() + data.slice(1))}</b>${total == null ? '' : ` · ${total ? `${total} visita${total === 1 ? '' : 's'}` : 'nenhuma visita marcada'}`}</p>`;
+    if (erro) return `${barra}${titulo()}<p class="dica">Não consegui abrir a agenda: ${esc(erro)} <button class="mini" data-acao="agenda-dia" data-n="0">Tentar de novo</button></p>`;
+    if (!dados) return `${barra}${titulo()}<p class="dica"><span class="spin"></span> Consultando a agenda no IXC…</p>`;
+    const { com, sem, sumidos } = separarAgenda(dados);
+    const etiqueta = (v) => {
+      const [classe, simbolo] = SITUACAO_VISITA[v.status] || ['', ''];
+      return `<button class="hora ${classe}" data-acao="agenda-visita" data-n="${esc(v.id)}" aria-expanded="${aberta === v.id}" aria-label="${esc(`${horaBr(v.hora)}, ${v.statusTexto}. Ver a visita`)}">${simbolo ? `<span aria-hidden="true">${simbolo}</span> ` : ''}${esc(horaBr(v.hora))}</button>`;
+    };
+    const periodo = (l) => (l.length ? `<div class="horas">${l.map(etiqueta).join('')}</div>` : '<span class="agenda-vazia" aria-label="nenhuma">–</span>');
+    const detalhe = (v) => `<tr class="visita"><td colspan="3"><div><b>${esc(v.assunto)}</b><br>
+        ${esc(v.fim ? `${horaBr(v.hora)} às ${horaBr(v.fim)}` : horaBr(v.hora))} · ${esc(v.statusTexto)} · ${v.bairro ? `bairro ${esc(v.bairro)}` : 'bairro não informado na OS'} · OS ${esc(v.id)}
+        <button class="mini" data-acao="copiar-texto" data-texto="${esc(v.id)}">${icone('copiar')} Copiar nº</button></div></td></tr>`;
+    const manha = (v) => v.hora && v.hora < '12:00';
+    const linhasT = com.map((t) => {
+      const v = t.visitas.find((x) => x.id === aberta);
+      return `<tr><th scope="row" title="${esc(t.nome)}">${esc(t.curto)}</th><td>${periodo(t.visitas.filter(manha))}</td><td>${periodo(t.visitas.filter((x) => !manha(x)))}</td></tr>${v ? detalhe(v) : ''}`;
+    }).join('');
+    return `${barra}${titulo(com.reduce((n, t) => n + t.visitas.length, 0))}
+      ${dados.incompleta ? '<div class="aviso">O IXC não mandou todas as visitas deste dia. Confira por lá.</div>' : ''}
+      ${sumidos.length ? `<div class="aviso">Não achei no IXC: ${esc(sumidos.join(', '))}. O nome pode ter mudado.</div>` : ''}
+      ${com.length ? `<table class="tabela agenda"><thead><tr><th>Técnico</th><th>Manhã</th><th>Tarde</th></tr></thead><tbody>${linhasT}</tbody></table>
+      <p class="agenda-legenda"><span class="hora">Agendada</span><span class="hora agora">● Em execução ou a caminho</span><span class="hora feita">✓ Feita</span> Clique na hora para ver a visita.</p>` : ''}
+      ${sem.length ? `<div class="agenda-sem"><b>Sem visita marcada</b><p>${sem.map((t) => `<span title="${esc(t.nome)}">${esc(t.curto)}</span>`).join(' · ')}</p>
+      <small>Não quer dizer livre: folga, almoço e deslocamento não aparecem aqui.</small></div>` : ''}
+      <p class="dica">Combine o período com o cliente, não a hora exata. Consultado às ${esc(as)}. <button class="mini" data-acao="agenda-dia" data-n="0">Atualizar</button></p>`;
+  }
+
+  // Tela do menu, sem atendimento aberto
+  function corpoAgenda() {
+    if (!st.agenda) carregarAgenda(dataLocal(new Date()));
+    return `<div class="painel painel-agenda"><div id="agenda-tecnicos">${agendaHtml()}</div></div>`;
+  }
+
+  function corpoVisita(t) {
+    if (!st.agenda) carregarAgenda(dataLocal(new Date()));
+    return `${avisoHtml(t)}<div class="grade"><div class="painel painel-agenda"><h3>Agenda dos técnicos</h3><div id="agenda-tecnicos">${agendaHtml()}</div></div>
+      <div>${infoHtml(t)}${camposHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
     const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda'].includes(t.tipo);
@@ -978,6 +1083,7 @@
       case 'cobranca': return corpoCobranca(t);
       case 'posVenda': return corpoPosVenda(t);
       case 'compromisso': return corpoCompromisso(t);
+      case 'visita': return corpoVisita(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
         const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
@@ -1984,7 +2090,7 @@
 
   function telaTarefa() {
     const m = [...MENU, MENU_USUARIOS].find((x) => x.tarefa === st.tarefa);
-    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, atendimentos: corpoAtendimentos, andamento: corpoAndamento, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
+    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, atendimentos: corpoAtendimentos, andamento: corpoAndamento, agenda: corpoAgenda, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
     // Dentro de um processo, o título é o nome dele e a seta volta um nível. Para o menu, só o botão do topo
     const dentro = st.aut ? [PROCESSOS_ONU[st.aut.processo].nome, 'fechar-autorizar'] : st.hist ? ['Histórico de autorizações', 'fechar-historico'] : null;
     return `<main class="conteudo">${avisosGerais()}
@@ -2735,6 +2841,9 @@
       case 'pv-recarregar': st.osFeitas = null; render(); break;
       case 'hist-recarregar': carregarAnteriores(); mostrarHistorico(); break;
       case 'hist-todos': st.anteriores.todos = true; mostrarHistorico(); break;
+      case 'agenda-ir': carregarAgenda(dataLocal(somarDias(diaLocal(dataLocal(new Date())), Number(el.dataset.n)))); break;
+      case 'agenda-visita': st.agenda.aberta = st.agenda.aberta === el.dataset.n ? '' : el.dataset.n; mostrarAgenda(); break;
+      case 'agenda-dia': carregarAgenda(dataLocal(somarDias(diaLocal(st.agenda.dia), Number(el.dataset.n)))); break;
       case 'opa-conferir': conferirOpa(); break;
       case 'canc-pago':
         st.campos.canc_pago = el.dataset.v;
@@ -2762,7 +2871,9 @@
   app.addEventListener('change', (ev) => {
     const el = ev.target;
     const acao = el.dataset.acao;
-    if (acao === 'check') {
+    if (acao === 'agenda-data') {
+      if (el.value && el.value >= el.min) carregarAgenda(el.value); else mostrarAgenda();
+    } else if (acao === 'check') {
       const arr = st.checks[st.tela] || [];
       arr[Number(el.dataset.i)] = el.checked;
       st.checks[st.tela] = arr;

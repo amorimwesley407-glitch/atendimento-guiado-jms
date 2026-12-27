@@ -99,6 +99,12 @@ const rotas = [
     status: q.get('status') || '', ordem: q.get('ordem') || 'asc', pagina: Number(q.get('pagina')) || 1,
   })],
 
+  ['GET', /^\/api\/agenda$/, async (q) => {
+    const dia = q.get('dia') || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || Number.isNaN(Date.parse(dia))) throw erro('Dia inválido');
+    return servicos.agendaDoDia(dia);
+  }],
+
   ['GET', /^\/api\/atendimentos$/, async (q) => servicos.atendimentosEmAberto({
     status: q.get('status') || '', ordem: q.get('ordem') || 'asc', pagina: Number(q.get('pagina')) || 1,
   })],

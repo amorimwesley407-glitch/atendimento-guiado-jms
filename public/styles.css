@@ -223,6 +223,31 @@ textarea { resize: vertical; line-height: 1.5; }
 .campo.sob { margin-top: 14px; }
 .campo[hidden] { display: none; }
 #cob-situacao { margin-bottom: 14px; }
+.painel-agenda { min-width: 0; }
+.agenda-dia, .agenda-outro, .horas, .agenda-legenda { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agenda-dia input { width: auto; padding: 6px 10px; border: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--linha-forte); font: inherit; font-size: 14px; color: inherit; background: var(--superficie); }
+.agenda-dia .mini { min-height: 34px; }
+.agenda-outro .mini { min-width: 36px; justify-content: center; font-size: 16px; }
+.agenda-dia .atalho { padding: 0 14px; }
+.agenda-dia .atalho.sel { background: var(--tinta); color: #fff; }
+.agenda-titulo { margin: 18px 0 0; font-size: 17px; }
+.agenda-vazia { color: var(--sutil); }
+.tabela.agenda { table-layout: fixed; }
+.tabela.agenda th:first-child { width: 28%; }
+.tabela.agenda tbody th { padding: 14px 12px 14px 4px; font-size: 15px; font-weight: 600; color: var(--tinta); white-space: normal; box-shadow: inset 0 -1px 0 var(--linha); }
+.tabela.agenda tbody tr:last-child th { box-shadow: none; }
+.hora { padding: 5px 10px; border: 0; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--azul-fundo); color: var(--azul); white-space: nowrap; }
+button.hora { cursor: pointer; }
+.hora.agora { background: var(--ambar-fundo); color: var(--ambar); }
+.hora.feita { background: var(--verde-fundo); color: var(--verde); }
+button.hora[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--tinta); }
+.tabela tr.visita td > div { padding: 12px 14px; border-radius: 10px; background: var(--superficie-2); line-height: 1.6; }
+.agenda-legenda { margin: 12px 0 0; font-size: 13px; color: var(--suave); }
+.agenda-legenda .hora { padding: 2px 8px; font-size: 12px; }
+.agenda-sem { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--linha); font-size: 14px; }
+.agenda-sem p { margin: 6px 0; line-height: 1.7; }
+.agenda-sem small { color: var(--suave); }
+@media (max-width: 700px) { .tabela.agenda { width: 100%; min-width: 0; } .tabela.agenda th:first-child { width: 30%; } .agenda-legenda { gap: 6px; } }
 #opa-resultado p { margin: 10px 0 0; font-size: 14px; }
 .painel-historico { margin-top: 16px; }
 .hist { list-style: none; margin: 0 0 12px; padding: 0; }

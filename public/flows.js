@@ -6,12 +6,13 @@
 
 window.ETAPAS = ['Início', 'Identificação', 'Contrato', 'Motivo', 'Procedimento', 'Finalização'];
 
-// Tela inicial. "tarefa" precisa ser uma destas: atendimento, consulta, boletos, onus, os, atendimentos, andamento.
+// Tela inicial. "tarefa" precisa ser uma destas: atendimento, consulta, boletos, onus, os, atendimentos, andamento, agenda.
 // Pode mudar textos e ordem, ou remover itens.
 window.MENU = [
   { tarefa: 'atendimento', label: 'Atendimento guiado', desc: 'Roteiro guiado, com falas e procedimentos', destaque: true },
   { tarefa: 'consulta', label: 'Iniciar atendimento', desc: 'Contrato, conexão, sinal da ONU e OS, sem o roteiro' },
   { tarefa: 'andamento', label: 'Em andamento', desc: 'Retornos combinados com o cliente, até finalizar' },
+  { tarefa: 'agenda', label: 'Agenda dos técnicos', desc: 'Visitas marcadas de cada técnico, por dia' },
   { tarefa: 'boletos', label: 'Segunda via / Pix', desc: 'Boletos em aberto, Pix, linha digitável e PDF' },
   { tarefa: 'atendimentos', label: 'Atendimentos em aberto', desc: 'Atendimentos abertos no IXC, com assunto, status e dias' },
   { tarefa: 'os', label: 'OS em aberto', desc: 'Assunto, status e há quantos dias está aberta' },
@@ -86,6 +87,22 @@ window.VLANS = [
   { vlan: '104', regiao: 'Barueri', olt: 2 },
   { vlan: '105', regiao: 'Veloso', olt: 5 },
   { vlan: '106', regiao: 'Pirituba', olt: 6 },
+];
+
+// Técnicos que aparecem sempre na agenda, na ordem da tela. O nome é igual ao do IXC.
+// Quem não está aqui só aparece no dia em que tiver visita marcada.
+window.TECNICOS = [
+  '1- ALEX PEREIRA',
+  '1.2-FÁBIO LIMA',
+  '1.3-MATEUS DA COSTA',
+  '1.4-ANDRE MARTINS',
+  '1.6-DIONES',
+  '1.8-TIAGO DIAS',
+  '1.9- UALISSON',
+  '2.0 WEVERTON MOURA PIAUI',
+  '2.1 MARCELO MARTINS SILVA',
+  '2.2 JENIVAL SOARES SANTOS',
+  '2.3 JOSÉ ROBERTO DE MOURA LUIZ',
 ];
 
 window.FLUXO = {
@@ -326,7 +343,7 @@ window.FLUXO = {
   },
 
   s17: {
-    num: '17', etapa: 4, area: 'Suporte técnico', titulo: 'Agendar visita técnica',
+    num: '17', etapa: 4, area: 'Suporte técnico', titulo: 'Agendar visita técnica', tipo: 'visita',
     fala: 'Ainda não conseguimos resolver à distância. Vou agendar uma visita para nossa equipe investigar e solucionar o problema. Qual período fica melhor para você?',
     aviso: 'Nesta versão, crie a OS no IXC e informe o número abaixo. A criação automática da OS entra na etapa 2.',
     info: (st) => [
