@@ -26,6 +26,8 @@ window.REGRAS_COBRANCA = {
   diasSuspensao: 15,
   diasEncerramento: 60,
   diasPrazoSemSupervisor: 0, // 0 = todo prazo precisa do supervisor. A confirmar com a JMS
+  descontoSemSupervisorPorcento: 0, // 0 = todo desconto precisa do supervisor. A confirmar com a JMS
+  diasDesbloqueio: 3, // desbloqueio de confiança: liberou dia 28, vale até o dia 31
 };
 
 // Regras do cancelamento, do regulamento das ofertas em jmstelecom.net.br (itens 1.4, 1.6 e 1.8, março/2026).
@@ -379,7 +381,8 @@ window.FLUXO = {
     opcoes: [
       { label: 'Segunda via / Pix', desc: 'Selecionar boleto e enviar', next: 's30' },
       { label: 'Pagamento já realizado', desc: 'Conferir comprovante e baixa', next: 's31' },
-      { label: 'Negociação de valores', desc: 'Analisar histórico e opções', next: 's32' },
+      { label: 'Negociação de valores', desc: 'Montar um acordo', next: 's32' },
+      { label: 'Pediu desbloqueio', desc: 'Conferir se pode usar o desbloqueio de confiança', next: 's47' },
       { label: 'Desconto por indisponibilidade', desc: 'Conferir ocorrência e calcular crédito', next: 's33' },
       { label: 'Dificuldade para acessar fatura', desc: 'Orientar central do cliente', next: 's28' },
     ],
@@ -407,16 +410,34 @@ window.FLUXO = {
   },
 
   s32: {
-    num: '32', etapa: 4, area: 'Financeiro', titulo: 'Analisar e negociar débitos', tipo: 'financeiroInfo',
-    fala: 'Quero entender sua situação e verificar uma alternativa que ajude você a regularizar os valores. Vou conferir o histórico antes de apresentar uma proposta.',
-    aviso: 'Prazo, parcelamento e retirada de multa ou juros precisam da autorização do supervisor.',
-    campos: [{ id: 'proposta', label: 'Valor e prazo negociado', placeholder: 'Condição autorizada' }],
-    opcoesTitulo: 'Cliente concorda?',
+    num: '32', etapa: 4, area: 'Financeiro', titulo: 'Renegociar as faturas', tipo: 'acordo',
+    fala: 'Quero entender sua situação e verificar uma alternativa que ajude você a regularizar os valores. Que valor e que data ficam possíveis para você?',
+    aviso: 'Prazo, desconto, parcelamento e retirada de multa ou juros precisam da autorização do supervisor. O painel não grava o acordo: faça no IXC.',
+    opcoesTitulo: 'O cliente aceitou?',
     opcoes: [
-      { label: 'Sim', desc: 'Registrar aceite e enviar cobrança atualizada', next: 's46' },
-      { label: 'Não / fora da autonomia', desc: 'Encaminhar para aprovação do responsável', next: 's45' },
+      { label: 'Aceitou', desc: 'Gerar no IXC, enviar e agendar a conferência', agendar: true, next: 's46',
+        checks: ['Acordo gerado no IXC, com o mesmo valor e a mesma data', 'Pix ou boleto do acordo enviado', 'Cliente confirmou que recebeu'] },
+      { label: 'Precisa do supervisor', desc: 'Encaminhar para análise, sem prometer valor nem prazo', next: 's45' },
+      { label: 'Não aceitou', desc: 'Registrar e finalizar', next: 's46' },
     ],
     botao: 'Registrar negociação',
+  },
+
+  s47: {
+    num: '47', etapa: 4, area: 'Financeiro', titulo: 'Desbloqueio de confiança', tipo: 'desbloqueio',
+    fala: 'Entendi. Vou verificar se o desbloqueio de confiança está disponível para o seu contrato. Só um momento.',
+    aviso: 'Não prometa o desbloqueio antes de conferir. Ele é só para emergência e não pode ser usado em dois meses seguidos.',
+    opcoesTitulo: 'Resultado',
+    // liberado: só aparece para quem pode usar. usado: só para quem não pode
+    opcoes: [
+      { label: 'Desbloqueio liberado', desc: 'Agendar a conferência do pagamento', quando: 'liberado', agendar: true, next: 's46',
+        checks: ['Desbloqueio feito no IXC', 'Aviso com a data enviado ao cliente'] },
+      { label: 'O IXC não deixou liberar', desc: 'Encaminhar ao supervisor', quando: 'liberado', next: 's45' },
+      { label: 'Vai enviar o comprovante', desc: 'Conferir o pagamento para liberar', quando: 'usado', next: 's31' },
+      { label: 'Quer renegociar', desc: 'Montar um acordo', next: 's32' },
+      { label: 'Vai pagar depois ou não aceitou', desc: 'Registrar e finalizar', quando: 'usado', next: 's46' },
+    ],
+    botao: 'Registrar resultado',
   },
 
   s33: {
@@ -519,7 +540,8 @@ window.FLUXO = {
       { label: 'Pode pagar agora', desc: 'Enviar Pix ou segunda via', next: 's30' },
       { label: 'Precisa de prazo', desc: 'Combinar uma data', next: 's35' },
       { label: 'Já pagou', desc: 'Conferir comprovante e baixa', next: 's31' },
-      { label: 'Tem dificuldade para pagar', desc: 'Negociar ou passar para o supervisor', next: 's32' },
+      { label: 'Tem dificuldade para pagar', desc: 'Montar um acordo', next: 's32' },
+      { label: 'Pediu desbloqueio', desc: 'Conferir se pode usar o desbloqueio de confiança', next: 's47' },
       { label: 'Não quis conversar ou a ligação caiu', desc: 'Registrar a tentativa, sem insistir', next: 's46', resultado: 'Encaminhado / agendado' },
     ],
     botao: 'Registrar resposta',

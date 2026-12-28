@@ -267,6 +267,9 @@ button.hora[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--tinta); }
 .opa-ok { color: var(--verde); }
 .opa-ruim { color: var(--vermelho); }
 .rotulo-opcoes { margin: 14px 0 6px; font-size: 13px; }
+.check.fatura > span { flex: 1; }
+.check.fatura small { margin-left: 6px; }
+.check.fatura b { font-variant-numeric: tabular-nums; }
 .titulo-mensagem { margin-top: 18px !important; }
 .campo select { width: 100%; }
 

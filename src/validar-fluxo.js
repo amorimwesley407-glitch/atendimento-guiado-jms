@@ -59,7 +59,7 @@ function validarFluxo(arquivo = ARQUIVO) {
     if (!(Number.isFinite(cancelamento?.[k]) && cancelamento[k] > 0)) erros.push(`Regras do cancelamento: "${k}" precisa ser um número maior que zero`);
   }
 
-  for (const k of ['multaPorcento', 'jurosMesPorcento', 'diasSuspensao', 'diasEncerramento', 'diasPrazoSemSupervisor']) {
+  for (const k of ['multaPorcento', 'jurosMesPorcento', 'diasSuspensao', 'diasEncerramento', 'diasPrazoSemSupervisor', 'descontoSemSupervisorPorcento', 'diasDesbloqueio']) {
     if (!(Number.isFinite(cobranca?.[k]) && cobranca[k] >= 0)) erros.push(`Regras da cobrança: "${k}" precisa ser um número, zero ou maior`);
   }
 

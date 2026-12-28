@@ -103,6 +103,7 @@ const areceber = [
   { id: '9003', id_contrato: '1234', id_cliente: '1501', data_vencimento: dia(8), valor: '119.90', valor_aberto: '119.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 1 00000000011990' },
   { id: '9101', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-35), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 2 00000000009990' },
   { id: '9102', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-5), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 3 00000000009990' },
+  { id: '9103', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(25), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 4 00000000009990' },
 ];
 
 const os = [

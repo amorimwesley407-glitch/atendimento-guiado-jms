@@ -208,7 +208,9 @@
   };
 
   // ---------- regras de avanço ----------
-  function checksObrigatorios(t) { return t.checks && !t.checksOpcionais ? t.checks : []; }
+  // As verificações podem ser da tela ou só da opção marcada
+  const checksDe = (t) => t.checks || t.opcoes?.[st.selecao[st.tela]]?.checks;
+  function checksObrigatorios(t) { return t.checksOpcionais ? [] : checksDe(t) || []; }
 
   function podeAvancar() {
     const t = tela();
@@ -229,10 +231,15 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
-    if (['cobranca', 'compromisso', 'posVenda'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
     if (t.tipo === 'finalizacao' && !protocoloValido()) return [false, 'Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.'];
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
+    if (t.tipo === 'desbloqueio' && !usoDesbloqueio()) return [false, 'Informe quando o desbloqueio foi usado.'];
     if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
+    if (t.tipo === 'acordo' && t.opcoes[st.selecao[st.tela]].agendar) {
+      const { falta } = lerAcordo();
+      if (falta) return [false, falta];
+    }
     if (t.tipo === 'posVenda') {
       const falta = faltaPosVenda(t.opcoes[st.selecao[st.tela]].valor);
       if (falta) return [false, falta];
@@ -265,7 +272,7 @@
     const passo = { num: t.num, titulo: t.titulo, escolha: null, campos: [], checks: [] };
     if (t.opcoes && st.selecao[st.tela] != null) passo.escolha = t.opcoes[st.selecao[st.tela]].label;
     (t.campos || []).forEach((c) => { const v = st.campos[c.id]; if (v) passo.campos.push(`${c.label}: ${v}`); });
-    (t.checks || []).forEach((c, i) => { if ((st.checks[st.tela] || [])[i]) passo.checks.push(c); });
+    (checksDe(t) || []).forEach((c, i) => { if ((st.checks[st.tela] || [])[i]) passo.checks.push(c); });
     if (t.tipo === 'motivo') passo.campos.push(`Produto: ${st.produto}`, `Relato: ${st.relato}`);
     if (t.tipo === 'cancelamento') {
       const x = contaCancelamento();
@@ -289,6 +296,12 @@
       if (combinado && precisa) passo.campos.push(`Autorizado por: ${c.cob_autorizou.trim()}`);
       if (c.cob_motivo?.trim()) passo.campos.push(`Motivo do atraso: ${c.cob_motivo.trim()}`);
     }
+    if (t.tipo === 'acordo') passo.campos.push(...registroAcordo());
+    if (t.tipo === 'desbloqueio') {
+      const uso = usoDesbloqueio();
+      passo.campos.push(uso === 'nao' ? 'Pode usar: não usou neste mês nem no mês passado' : `Não pode usar: já usou em ${mesAno(uso === 'mes' ? 0 : -1)}`);
+      if (t.opcoes[st.selecao[st.tela]].agendar) passo.campos.push(`Liberado até: ${diaBr(fimDesbloqueio())}`);
+    }
     if (t.tipo === 'segundaVia' && st.boletoId) passo.campos.push(`Boleto: ${st.boletoId}`);
     st.registro = st.registro.filter((p) => p.num !== t.num);
     st.registro.push(passo);
@@ -298,7 +311,7 @@
     const [ok] = podeAvancar();
     if (!ok) return;
     const t = tela();
-    if (t.tipo === 'compromisso' && t.opcoes[st.selecao[st.tela]].agendar) return agendarCompromisso();
+    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio }[t.tipo]();
     registrarPasso();
     direcao = 1;
     const next = proximaTela();
@@ -473,7 +486,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda'].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio'].includes(t.tipo)) carregarResumo(false);
   }
 
   async function buscarCliente() {
@@ -523,19 +536,20 @@
   function opcoesHtml(t, chave = st.tela, sugerida = null) {
     if (!t.opcoes) return '';
     return `<div class="painel"><h3>${esc(t.opcoesTitulo || 'Opções')}</h3><div class="opcoes ${t.opcoes.length > 6 ? 'duas' : ''}">
-      ${t.opcoes.map((o, i) => `
+      ${t.opcoes.map((o, i) => (o.quando && o.quando !== situacaoDesbloqueio() ? '' : `
         <button class="opcao ${st.selecao[chave] === i ? 'sel' : ''}" data-acao="opcao" data-i="${i}">
           <span class="radio"></span>
           <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(o.desc || '')}</small></span>
-        </button>`).join('')}
+        </button>`)).join('')}
     </div></div>`;
   }
 
   function checksHtml(t) {
-    if (!t.checks) return '';
+    const lista = checksDe(t);
+    if (!lista) return '';
     const m = st.checks[st.tela] || [];
     return `<div class="painel"><h3>${t.checksOpcionais ? 'Verificar e ajustar se necessário' : 'Verificações'}</h3>
-      ${t.checks.map((c, i) => `<label class="check"><input type="checkbox" data-acao="check" data-i="${i}" ${m[i] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}
+      ${lista.map((c, i) => `<label class="check"><input type="checkbox" data-acao="check" data-i="${i}" ${m[i] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}
     </div>`;
   }
 
@@ -940,6 +954,179 @@
     });
   }
 
+  // ---------- renegociação ----------
+  // Só calcula, orienta e registra: o acordo é feito no IXC
+  const emReais = (v) => Math.round(v * 100) / 100;
+  // Trocou de contrato: o acordo do anterior não vale. Começa com todas as vencidas marcadas
+  function prepararAcordo() {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    if (c.neg_contrato === id) return;
+    Object.keys(c).filter((k) => k.startsWith('neg_')).forEach((k) => delete c[k]);
+    Object.assign(c, { neg_contrato: id, neg_ids: contaCobranca().itens.map((b) => String(b.id)) });
+  }
+
+  // As vencidas e só a próxima a vencer: o contrato pode ter o ano inteiro lançado
+  function faturasDoAcordo() {
+    const vencidas = contaCobranca().itens; const ids = new Set(vencidas.map((b) => b.id));
+    const proxima = st.resumo.financeiro.abertos.filter((b) => !ids.has(b.id) && diaLocal(b.vencimento) >= hojeLocal())
+      .sort((a, b) => a.vencimento.localeCompare(b.vencimento))[0];
+    return [...vencidas, ...(proxima ? [{ ...proxima, dias: 0, estimado: proxima.valorAberto }] : [])].sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+  }
+
+  function lerAcordo() {
+    prepararAcordo();
+    const c = st.campos; const R = window.REGRAS_COBRANCA; const todas = faturasDoAcordo();
+    const dentro = todas.filter((b) => c.neg_ids.includes(String(b.id))); const fora = todas.filter((b) => !dentro.includes(b));
+    const soma = (l, k) => emReais(l.reduce((s, b) => s + b[k], 0));
+    const valor = lerReais(c.neg_valor); const data = diaLocal(c.neg_data); const dias = data ? diasEntre(hojeLocal(), data) : null;
+    const x = { dentro, fora, original: soma(dentro, 'valorAberto'), estimado: soma(dentro, 'estimado'), valor, data, dias };
+    if (semFinanceiro()) return { ...x, falta: 'Não consegui consultar os boletos. Atualize antes de fechar o acordo.' };
+    if (!dentro.length) return { ...x, falta: 'Marque as faturas que entram no acordo.' };
+    if (!valor) return { ...x, falta: 'Digite o valor combinado. Ex.: 90,00' };
+    // A multa e os juros são estimados: aceita uma pequena diferença do IXC
+    if (valor > x.estimado + 1) return { ...x, falta: `O valor combinado passa do total com multa e juros, ${brl(x.estimado)}. Confira.` };
+    if (!data) return { ...x, falta: 'Informe até quando o cliente vai pagar.' };
+    if (dias < 0) return { ...x, falta: 'A data do pagamento já passou.' };
+    if (dias > DIAS_COMPROMISSO) return { ...x, falta: `Escolha uma data dentro de ${DIAS_COMPROMISSO} dias.` };
+    const abatido = Math.max(0, emReais(x.estimado - valor));
+    const precisa = dias > R.diasPrazoSemSupervisor || abatido > emReais(x.estimado * R.descontoSemSupervisorPorcento / 100);
+    return { ...x, completo: true, precisa, falta: precisa && !c.neg_autorizou?.trim() ? 'Informe o supervisor que autorizou ou escolha “Precisa do supervisor”.' : '' };
+  }
+
+  const lista = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : l[0]);
+  const datasDe = (l) => lista(l.map((b) => dataBr(b.vencimento)));
+  const textoDesconto = (x) => {
+    if (x.valor < x.original) return `${brl(x.original - x.valor)} (${Math.round((1 - x.valor / x.original) * 100)}% das faturas), sem multa e juros`;
+    return x.estimado - x.valor > 0.005 ? `${brl(x.estimado - x.valor)} da multa e dos juros` : 'Nenhum';
+  };
+  const bloqueado = () => st.resumo.contrato.statusInternet !== 'A';
+
+  function mensagemAcordo(x) {
+    return [
+      `O acordo fica em ${brl(x.valor)}, para pagar até ${diaBr(x.data)}.`,
+      `${x.dentro.length > 1 ? 'Ele inclui as faturas de' : 'Ele inclui a fatura de'} ${datasDe(x.dentro)}.`,
+      x.fora.length && `${x.fora.length > 1 ? 'Não estão incluídas as faturas de' : 'Não está incluída a fatura de'} ${lista(x.fora.map((b) => `${dataBr(b.vencimento)} (${brl(b.valorAberto)})`))}.`,
+      bloqueado() && 'A internet continua bloqueada até o pagamento. Depois de pagar, envie o comprovante por aqui.',
+      'Se passar da data, o acordo perde a validade.',
+      'Posso confirmar?',
+    ].filter(Boolean).join('\n');
+  }
+
+  function contaAcordo() {
+    const x = lerAcordo();
+    return linhas([['Total das faturas', brl(x.original)], ['Com multa e juros, hoje', `${brl(x.estimado)} (estimado)`],
+      ...(x.valor && x.dentro.length && x.valor <= x.estimado + 1 ? [['Desconto', textoDesconto(x), x.estimado - x.valor > 0.005 ? 'atencao' : '']] : [])]);
+  }
+  function textoAcordo() {
+    const x = lerAcordo();
+    return x.completo ? `<h3>Leia para o cliente <button class="mini" data-acao="copiar-mensagem">${icone('copiar')} Copiar</button></h3><pre class="resumo-txt" id="mensagem-cliente">${esc(mensagemAcordo(x))}</pre>`
+      : `<h3>Leia para o cliente</h3><p class="dica">${esc(x.falta)}</p>`;
+  }
+
+  function corpoAcordo(t) {
+    const x = lerAcordo(); const c = st.campos;
+    const aviso = semFinanceiro() ? 'Não consegui consultar os boletos. Não feche acordo antes de conferir no IXC.'
+      : contaCobranca().itens.length ? '' : 'Nenhum boleto vencido neste contrato agora. Confira o contrato antes de fazer um acordo.';
+    const faturas = [...x.dentro, ...x.fora].sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+    return `${avisosResumo()}${aviso ? `<div class="aviso">${aviso}</div>` : ''}${avisoHtml(t)}<div class="grade"><div>
+      <div class="painel"><h3>O que entra no acordo <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>
+        ${faturas.map((b) => `<label class="check fatura"><input type="checkbox" data-acao="neg-fatura" data-id="${esc(b.id)}" ${x.dentro.includes(b) ? 'checked' : ''}><span>${esc(dataBr(b.vencimento))} <small class="${b.dias ? 'ruim' : ''}">${b.dias ? `${emDias(b.dias)} de atraso` : 'ainda não venceu'}</small></span><b>${brl(b.valorAberto)}</b></label>`).join('') || '<p class="dica">Nenhuma fatura em aberto.</p>'}
+        <div id="neg-conta">${contaAcordo()}</div></div>
+      <div class="painel"><h3>Acordo</h3><div class="form-linha">
+        <label class="campo"><span>Valor combinado (R$)</span><input type="text" inputmode="decimal" data-acao="campo" data-id="neg_valor" maxlength="12" value="${esc(c.neg_valor || '')}" placeholder="Ex.: 90,00" autocomplete="off"></label>
+        <label class="campo"><span>Pagar até</span><input type="date" data-acao="campo" data-id="neg_data" min="${dataLocal(new Date())}" max="${dataLocal(somarDias(new Date(), DIAS_COMPROMISSO))}" value="${esc(c.neg_data || '')}"></label></div>
+        <label class="campo" id="neg-autorizou" ${x.precisa ? '' : 'hidden'}><span>Supervisor que autorizou este valor e esta data</span><input type="text" data-acao="campo" data-id="neg_autorizou" maxlength="60" value="${esc(c.neg_autorizou || '')}" placeholder="Nome do supervisor" autocomplete="off"></label>
+        <p class="dica" id="neg-refazer" role="status" ${c.neg_refazer ? '' : 'hidden'}>O acordo mudou. Peça a autorização do supervisor de novo.</p></div></div>
+      <div><div class="painel" id="neg-texto">${textoAcordo()}</div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  // A autorização vale para aquele valor, aquela data e aquelas faturas
+  function mudouAcordo() {
+    const c = st.campos;
+    if (c.neg_autorizou?.trim()) c.neg_refazer = true;
+    delete c.neg_autorizou;
+    delete st.checks[st.tela];
+    app.querySelectorAll('[data-acao="check"]').forEach((e) => { e.checked = false; });
+  }
+  function atualizarAcordo(campo) {
+    const c = st.campos;
+    if (campo === 'neg_autorizou') delete c.neg_refazer; else mudouAcordo();
+    const x = lerAcordo(); const autorizou = app.querySelector('#neg-autorizou');
+    autorizou.hidden = !x.precisa;
+    if (campo !== 'neg_autorizou') autorizou.querySelector('input').value = '';
+    app.querySelector('#neg-refazer').hidden = !(c.neg_refazer && x.precisa);
+    app.querySelector('#neg-conta').innerHTML = contaAcordo();
+    app.querySelector('#neg-texto').innerHTML = textoAcordo();
+    atualizarRodape();
+  }
+
+  function registroAcordo() {
+    const x = lerAcordo(); const op = tela().opcoes[st.selecao[st.tela]]; const c = st.campos;
+    return [
+      x.dentro.length && `Faturas: ${datasDe(x.dentro)} · ${brl(x.original)}`,
+      x.completo && `${op.agendar ? 'Acordo' : 'Proposta, sem acordo'}: ${brl(x.valor)} até ${diaBr(x.data)}`,
+      x.completo && `Desconto: ${textoDesconto(x)}`,
+      x.completo && x.precisa && c.neg_autorizou?.trim() && `Autorizado por: ${c.neg_autorizou.trim()}`,
+    ].filter(Boolean);
+  }
+
+  const horaDaConferencia = (dia) => (new Date(`${dia}T16:00`) > new Date() ? '16:00' : '');
+  function agendarAcordo() {
+    const x = lerAcordo(); const dia = dataLocal(x.data); const c = st.campos;
+    abrirAgendar({ dia, hora: horaDaConferencia(dia), motivo: 'Promessa de pagamento',
+      observacao: [`Acordo de ${brl(x.valor)} para pagar até ${diaBr(x.data)}.`, `Faturas: ${x.dentro.length > 6 ? `${x.dentro.length} faturas` : datasDe(x.dentro)}.`, x.precisa && `Autorizado por ${c.neg_autorizou.trim()}.`, 'Se não pagou, o acordo perdeu a validade.'].filter(Boolean).join(' ') });
+  }
+
+  // ---------- desbloqueio de confiança ----------
+  // Regra da JMS: vale 3 dias e não pode em dois meses seguidos. Quem libera é o atendente, no IXC
+  const usoDesbloqueio = () => (st.campos.des_contrato === String(st.contrato?.id || '') ? st.campos.des_uso : '');
+  const situacaoDesbloqueio = () => ({ nao: 'liberado', mes: 'usado', passado: 'usado' }[usoDesbloqueio()] || '');
+  const fimDesbloqueio = () => somarDias(hojeLocal(), window.REGRAS_COBRANCA.diasDesbloqueio);
+  const mesAno = (n) => { const h = new Date(); return new Date(h.getFullYear(), h.getMonth() + n, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); };
+
+  function mensagemDesbloqueio(uso) {
+    if (uso === 'nao') {
+      const fim = fimDesbloqueio();
+      return `📢 AVISO – DESBLOQUEIO DE CONFIANÇA
+
+O desbloqueio de confiança tem o prazo de ${emDias(window.REGRAS_COBRANCA.diasDesbloqueio)}.
+
+Sua conexão será liberada até o dia ${doisDigitos(fim.getDate())}/${doisDigitos(fim.getMonth() + 1)}
+
+⚠️ Atenção: Caso o pagamento não seja realizado dentro desse prazo, o sistema bloqueará novamente sua conexão. Nesse caso, o desbloqueio será realizado somente mediante o envio do comprovante de pagamento.
+
+🛜 Importante: O desbloqueio de confiança é um benefício oferecido exclusivamente para situações de emergência e não poderá ser utilizado em dois meses consecutivos.
+
+Agradecemos a compreensão! 💙`;
+    }
+    const mes = uso === 'mes' ? 0 : -1;
+    return `${primeiroNome(st.cliente?.nome) || 'Olá'}, verifiquei que o desbloqueio de confiança já foi usado em ${mesAno(mes)}. Ele não pode ser usado em dois meses consecutivos, então só poderá ser pedido de novo a partir de ${mesAno(mes + 2)}.
+
+Se você já pagou, envie o comprovante por aqui para liberarmos a conexão.
+
+Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar as faturas. Como prefere?`;
+  }
+
+  function corpoDesbloqueio(t) {
+    const uso = usoDesbloqueio(); const x = contaCobranca();
+    const ops = [['nao', 'Não usou', 'Nem neste mês, nem no mês passado'], ['mes', 'Usou neste mês', mesAno(0)], ['passado', 'Usou no mês passado', mesAno(-1)]];
+    return `${avisosResumo()}${avisoHtml(t)}${bloqueado() ? '' : '<div class="aviso">No IXC, a internet deste contrato não aparece bloqueada. Confira se escolheu o contrato certo ou se o problema é outro.</div>'}<div class="grade"><div>
+      <div class="painel"><h3>Situação <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${linhas([
+    ['Contrato', esc(`${st.resumo.contrato.id} · ${st.resumo.contrato.plano}`)], ['Serviço hoje', esc(st.resumo.contrato.statusInternetTexto), bloqueado() ? 'ruim' : 'bom'],
+    ['Faturas vencidas', semFinanceiro() ? 'Não foi possível consultar' : x.itens.length ? `${x.itens.length} · ${brl(x.total)} (estimado hoje)` : 'Nenhuma']])}</div>
+      <div class="painel"><h3>O desbloqueio de confiança já foi usado?</h3><p class="dica sob">Confira no contrato, no IXC. O painel não consulta isso.</p>
+        <div class="opcoes" role="group" aria-label="Quando o desbloqueio foi usado">${ops.map(([v, nome, desc]) => `<button type="button" class="opcao ${uso === v ? 'sel' : ''}" aria-pressed="${uso === v}" data-acao="des-uso" data-v="${v}"><span class="radio"></span><span><b>${nome}</b><small>${esc(desc)}</small></span></button>`).join('')}</div></div></div>
+      <div>${uso ? `<div class="painel"><h3>${uso === 'nao' ? `Pode liberar até ${diaBr(fimDesbloqueio())}` : 'Não pode liberar agora'} <button class="mini" data-acao="copiar-mensagem">${icone('copiar')} Copiar</button></h3>
+        <pre class="resumo-txt" id="mensagem-cliente">${esc(mensagemDesbloqueio(uso))}</pre>
+        ${uso === 'nao' ? '<p class="dica">Libere primeiro no IXC. Envie a mensagem só depois que ele aceitar.</p>' : ''}</div>${opcoesHtml(t)}${checksHtml(t)}` : ''}</div></div>`;
+  }
+
+  function agendarDesbloqueio() {
+    const fim = fimDesbloqueio(); const dia = dataLocal(fim);
+    abrirAgendar({ dia, hora: horaDaConferencia(dia), motivo: 'Promessa de pagamento',
+      observacao: `Desbloqueio de confiança liberado até ${diaBr(fim)}. Confira se pagou. Sem pagamento, o sistema bloqueia de novo e só libera com o comprovante.` });
+  }
+
   // ---------- pós-venda ----------
   const PERGUNTAS_PV = [
     { id: 'pv_funciona', titulo: 'A internet está funcionando bem?', opcoes: [['sim', 'Sim'], ['nao', 'Não']] },
@@ -1108,7 +1295,7 @@
 
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda'].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio'].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -1128,6 +1315,8 @@
       case 'cobranca': return corpoCobranca(t);
       case 'posVenda': return corpoPosVenda(t);
       case 'compromisso': return corpoCompromisso(t);
+      case 'acordo': return corpoAcordo(t);
+      case 'desbloqueio': return corpoDesbloqueio(t);
       case 'visita': return corpoVisita(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
@@ -2325,11 +2514,17 @@
   async function salvarRetorno(d, compromisso) {
     const pedido = st;
     if (compromisso) registrarPasso();
-    let { tela: t, historico, selecao } = st;
+    let { tela: t, historico, selecao, checks, campos } = st;
     // Promessa: volta na tela da fatura, para conferir se pagou. Nova ligação: volta sem resposta marcada
-    if (compromisso) { t = 's34'; historico = historico.slice(0, historico.lastIndexOf('s34')); }
-    if (compromisso || t === 's40') { const { s34, s35, s40, ...resto } = selecao; selecao = compromisso ? { ...resto, s40 } : resto; }
-    const { idAtendimento, checks, campos, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, registro, resultado, inicio } = st;
+    // O cliente que ligou não passou pela tela da fatura: o histórico fica inteiro
+    if (compromisso) {
+      t = 's34'; if (historico.includes('s34')) historico = historico.slice(0, historico.lastIndexOf('s34'));
+      // Acordo e desbloqueio de hoje já estão no registro. Um novo começa em branco
+      const { s32, s47, ...outros } = checks; checks = outros;
+      campos = Object.fromEntries(Object.entries(campos).filter(([k]) => !/^(neg|des)_/.test(k)));
+    }
+    if (compromisso || t === 's40') { const { s32, s34, s35, s40, s47, ...resto } = selecao; selecao = compromisso ? { ...resto, s40 } : resto; }
+    const { idAtendimento, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, registro, resultado, inicio } = st;
     // Sem identidade validada, o cadastro consultado não fica guardado: a busca é feita de novo
     const docliente = identidadeValidada ? { busca, cliente, contratos, contrato, identidadeValidada } : {};
     const quando = lerQuando(d);
@@ -2880,7 +3075,17 @@
     const acao = el.dataset.acao;
     const t = tela();
     switch (acao) {
-      case 'opcao': st.selecao[st.tela] = Number(el.dataset.i); render(); break;
+      case 'opcao': {
+        const antes = checksDe(t);
+        st.selecao[st.tela] = Number(el.dataset.i);
+        if (checksDe(t) !== antes) delete st.checks[st.tela]; // as verificações são da outra opção
+        render(); break;
+      }
+      case 'des-uso':
+        Object.assign(st.campos, { des_contrato: String(st.contrato.id), des_uso: el.dataset.v });
+        delete st.selecao[st.tela]; delete st.checks[st.tela];
+        render(); break;
+      case 'copiar-mensagem': copiar(app.querySelector('#mensagem-cliente').textContent, el); break;
       case 'avancar': recuperado = false; avancar(); break;
       case 'voltar': voltar(); break;
       case 'agendar-retorno': abrirAgendar(); break;
@@ -2997,6 +3202,9 @@
       passarRetorno(el.dataset.id, el.value);
     } else if (acao === 'ret-meus') {
       retornos.meus = el.checked; desenharRetornos();
+    } else if (acao === 'neg-fatura') {
+      const ids = new Set(st.campos.neg_ids); ids[el.checked ? 'add' : 'delete'](el.dataset.id);
+      st.campos.neg_ids = [...ids]; atualizarAcordo('neg_ids');
     } else if (acao === 'boleto') {
       st.boletoId = el.dataset.id; render();
     } else if (acao === 'usr-perfil') {
@@ -3012,6 +3220,7 @@
       st.campos[el.dataset.id] = el.value;
       if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
       if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
+      if (el.dataset.id.startsWith('neg_')) atualizarAcordo(el.dataset.id);
       if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }
     }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;

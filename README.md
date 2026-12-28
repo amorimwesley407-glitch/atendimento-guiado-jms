@@ -111,7 +111,15 @@ de atraso e o valor estimado. A data prometida vira um retorno em **Em andamento
 dia, ele abre na tela da fatura para conferir se o cliente pagou. Nada é gravado no IXC.
 
 Multa, juros e prazos ficam em `window.REGRAS_COBRANCA`, no `public/flows.js`.
-`diasPrazoSemSupervisor: 0` quer dizer que todo prazo precisa do supervisor.
+`diasPrazoSemSupervisor: 0` quer dizer que todo prazo precisa do supervisor, e
+`descontoSemSupervisorPorcento: 0`, que todo desconto precisa.
+
+**Renegociar as faturas** (tela 32) monta o acordo: faturas, valor, data e quem autorizou, com o
+texto para o cliente. Se o valor, a data ou as faturas mudarem, a autorização é pedida de novo.
+
+**Desbloqueio de confiança** (tela 47): o atendente confere no IXC se o cliente já usou. Vale
+`diasDesbloqueio` dias e não pode em dois meses seguidos. O painel não libera a internet nem
+grava o acordo: isso é feito no IXC. Os dois criam um retorno para conferir o pagamento.
 
 ## Atendimentos anteriores
 
