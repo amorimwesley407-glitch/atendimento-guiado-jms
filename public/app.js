@@ -143,7 +143,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, agenda: null, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, venda: null, credito: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, agenda: null, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -231,8 +231,13 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
-    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
     if (t.tipo === 'finalizacao' && !protocoloValido()) return [false, 'Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.'];
+    if (TELAS_VENDA.includes(t.tipo)) {
+      prepararVenda(t);
+      const falta = faltaVenda(t);
+      if (falta) return [false, falta];
+    }
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.tipo === 'desbloqueio' && !usoDesbloqueio()) return [false, 'Informe quando o desbloqueio foi usado.'];
     if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
@@ -261,7 +266,7 @@
       const op = t.opcoes[st.selecao[st.tela]];
       next = op.next;
       if (t.salvarComo) st[t.salvarComo] = op.valor;
-      if (op.resultado) st.resultado = op.resultado;
+      if (op.resultado != null) st.resultado = op.resultado || null; // '' apaga o que uma escolha desfeita deixou
     }
     if (t.resultadoSugerido && !st.resultado) st.resultado = t.resultadoSugerido;
     return typeof next === 'function' ? next(st) : next;
@@ -301,6 +306,11 @@
       const uso = usoDesbloqueio();
       passo.campos.push(uso === 'nao' ? 'Pode usar: não usou neste mês nem no mês passado' : `Não pode usar: já usou em ${mesAno(uso === 'mes' ? 0 : -1)}`);
       if (t.opcoes[st.selecao[st.tela]].agendar) passo.campos.push(`Liberado até: ${diaBr(fimDesbloqueio())}`);
+    }
+    if (TELAS_VENDA.includes(t.tipo)) passo.campos.push(...registroVenda(t));
+    if (t.tipo === 'credito') { // o resumo vai para o Opa: leva a condição, não o resultado da análise
+      passo.titulo = 'Condições da instalação';
+      if (['aprovado', 'reprovado'].includes(t.opcoes[st.selecao[st.tela]].valor)) passo.escolha = t.opcoes[st.selecao[st.tela]].valor === 'aprovado' ? 'Instalação grátis' : `Taxa de ${brl(window.REGRAS_CANCELAMENTO.taxaComDesconto)}`;
     }
     if (t.tipo === 'segundaVia' && st.boletoId) passo.campos.push(`Boleto: ${st.boletoId}`);
     st.registro = st.registro.filter((p) => p.num !== t.num);
@@ -387,7 +397,7 @@
   // Um retorno já aberto sempre pode ser reagendado
   function podeAgendar() {
     if (!st.historico.length) return false;
-    const querContratar = FLUXO.s01.opcoes[st.selecao.s01]?.next === 'pendente_comercial';
+    const querContratar = FLUXO.s01.opcoes[st.selecao.s01]?.next === 's19';
     // Ligação sem contato: dá para agendar outra tentativa antes de identificar
     const semContato = st.tela === 's40' && FLUXO.s40.opcoes[st.selecao.s40]?.valor === 'semcontato';
     return Boolean(st.retorno || querContratar || semContato || (st.cliente && st.identidadeValidada && st.contrato));
@@ -486,7 +496,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio'].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo)) carregarResumo(false);
   }
 
   async function buscarCliente() {
@@ -1293,9 +1303,205 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       <div>${infoHtml(t)}${camposHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
+  // ---------- comercial (nada é gravado: cadastro, contrato e OS são feitos no IXC) ----------
+  const TELAS_VENDA = ['cobertura', 'uso', 'planos', 'credito', 'condicoes', 'instalacao'];
+  const campoVenda = (id, rotulo, extra = '', nota = '') => `<label class="campo"><span>${esc(rotulo)}</span><input type="text" data-acao="campo" data-id="${id}" value="${esc(st.campos[id] || '')}" autocomplete="off" ${extra}>${nota}</label>`;
+  const valorCampo = (id) => String(st.campos[id] || '').trim();
+  const taxaInstalacao = () => (st.credito === 'reprovado' ? window.REGRAS_CANCELAMENTO.taxaComDesconto : 0);
+  const PERIODOS = { manha: 'de manhã', tarde: 'à tarde' };
+
+  const USO = [
+    { id: 'vd_local', titulo: 'Onde vai usar?', opcoes: ['Casa', 'Empresa'] },
+    { id: 'vd_pessoas', titulo: 'Quantas pessoas usam?', opcoes: ['1 ou 2', '3 ou 4', '5 ou mais'] },
+    { id: 'vd_aparelhos', titulo: 'Quantos aparelhos, contando TVs e câmeras?', opcoes: ['Até 5', '6 a 10', 'Mais de 10'] },
+    { id: 'vd_tamanho', titulo: 'Qual é o tamanho do lugar?', opcoes: ['Até 4 cômodos', '5 ou mais cômodos', 'Mais de um andar'] },
+    { id: 'vd_usos', titulo: 'O que mais fazem? (pode marcar mais de um)', varias: true, opcoes: ['Vídeos e TV', 'Trabalho ou estudo', 'Jogos', 'Câmeras'] },
+  ];
+  const textoUso = () => USO.map((u) => [u.id, u.varias ? (st.campos[u.id] || []).join(', ') : st.campos[u.id]]).filter(([, v]) => v);
+  const linhasUso = () => { const x = Object.fromEntries(textoUso()); return [['Local', 'vd_local'], ['Pessoas', 'vd_pessoas'], ['Aparelhos', 'vd_aparelhos'], ['Tamanho', 'vd_tamanho'], ['Uso', 'vd_usos']].filter(([, id]) => x[id]).map(([k, id]) => [k, x[id]]); };
+
+  // Dígitos verificadores do CPF e do CNPJ (o CNPJ pode ter letras desde julho de 2026)
+  function documentoValido(texto) {
+    const d = String(texto || '').toUpperCase().replace(/[.\-/\s]/g, '');
+    const cpf = /^\d{11}$/.test(d);
+    if ((!cpf && !/^[A-Z\d]{12}\d{2}$/.test(d)) || /^(.)\1+$/.test(d)) return false;
+    const digito = (n) => {
+      let soma = 0;
+      for (let i = 0; i < n; i++) soma += (d.charCodeAt(i) - 48) * (cpf ? n + 1 - i : ((n - 1 - i) % 8) + 2);
+      const r = soma % 11;
+      return r < 2 ? 0 : 11 - r;
+    };
+    const n = d.length - 2;
+    return digito(n) === Number(d[n]) && digito(n + 1) === Number(d[n + 1]);
+  }
+
+  // O plano marcado na lista, ou o digitado em "Outro plano"
+  function lerPlano() {
+    const id = st.campos.vd_plano;
+    const daLista = window.COMERCIAL.planos.find((p) => p.nome === id);
+    if (daLista) return { plano: { nome: daLista.nome, preco: daLista.preco, emDia: daLista.emDia ?? null } };
+    if (id !== 'outro') return { falta: 'Marque o plano que o cliente escolheu.' };
+    const nome = valorCampo('vd_outro_nome'); const preco = lerReais(valorCampo('vd_outro_preco'));
+    const semDesconto = !valorCampo('vd_outro_emdia'); const emDia = semDesconto ? null : lerReais(valorCampo('vd_outro_emdia'));
+    if (!nome) return { falta: 'Informe o nome do plano.' };
+    if (!preco) return { falta: 'Informe o valor do plano. Ex.: 119,99' };
+    if (!semDesconto && !(emDia > 0 && emDia <= preco)) return { falta: 'O valor pagando em dia precisa ser menor que o valor normal.' };
+    return { plano: { nome, preco, emDia } };
+  }
+  const precoPlano = (p) => `${brl(p.preco)} por mês${p.emDia && p.emDia < p.preco ? `, ou ${brl(p.emDia)} pagando até o vencimento` : ''}`;
+  const diaVencimento = () => { const n = Number(valorCampo('vd_vencimento')); return window.COMERCIAL.vencimentos.includes(n) ? n : null; };
+  function lerInstalacao() {
+    const d = diaLocal(st.campos.vd_dia); const dias = d ? diasEntre(hojeLocal(), d) : null;
+    if (!d) return { falta: 'Informe o dia da instalação.' };
+    if (dias < 0) return { falta: 'O dia da instalação já passou.' };
+    if (dias > DIAS_COMPROMISSO) return { falta: `Escolha um dia dentro de ${DIAS_COMPROMISSO} dias.` };
+    if (!PERIODOS[st.campos.vd_periodo]) return { falta: 'Escolha manhã ou tarde.' };
+    return { quando: `${diaBr(d)} (${d.toLocaleDateString('pt-BR', { weekday: 'long' })}), ${PERIODOS[st.campos.vd_periodo]}` };
+  }
+
+  // Já é cliente e quer internet em outro endereço: nome, telefone e documento vêm do cadastro
+  function prepararVenda(t) {
+    const c = st.campos;
+    if (st.cliente && st.identidadeValidada && c.vd_cliente !== String(st.cliente.id)) {
+      Object.assign(c, { vd_cliente: String(st.cliente.id), vd_nome: st.cliente.nome || '', vd_telefone: st.cliente.telefone || '', vd_documento: st.cliente.documento || '' });
+    }
+    // O cliente aceitou aquelas condições: se algo mudou, confirma de novo
+    if (!['condicoes', 'instalacao'].includes(t.tipo)) return;
+    const { plano } = lerPlano();
+    const agora = JSON.stringify([plano, taxaInstalacao(), diaVencimento(), enderecoVenda(), valorCampo('vd_nome'), valorCampo('vd_documento'), ...(t.tipo === 'instalacao' ? [c.vd_dia, c.vd_periodo, valorCampo('vd_responsavel')] : [])]);
+    const chave = `vd_aceite_${t.tipo}`;
+    if (c[chave] !== agora) { c[chave] = agora; delete st.checks[st.tela]; }
+  }
+  const enderecoVenda = () => ['vd_endereco', 'vd_bairro', 'vd_complemento'].map(valorCampo).filter(Boolean).join(' · ');
+
+  function faltaVenda(t) {
+    const op = t.opcoes?.[st.selecao[st.tela]];
+    for (const x of t.campos || []) {
+      if (x.obrigatorio && !valorCampo(x.id)) return `Preencha: ${x.label.toLowerCase()}.`;
+      if (x.minDigitos && valorCampo(x.id).replace(/\D/g, '').length < x.minDigitos) return 'Informe o telefone com DDD.';
+    }
+    if (t.tipo === 'planos' && op?.valor === 'escolheu') return lerPlano().falta || '';
+    if (t.tipo === 'credito' && op && op.valor !== 'desistiu' && !documentoValido(st.campos.vd_documento)) return 'Confira o CPF ou CNPJ do titular.';
+    if (t.tipo === 'condicoes' || t.tipo === 'instalacao') {
+      const { falta } = lerPlano();
+      if (falta) return `Volte à tela dos planos. ${falta}`;
+      if (!diaVencimento()) return 'Escolha o dia do vencimento.';
+    }
+    return t.tipo === 'instalacao' ? lerInstalacao().falta || '' : '';
+  }
+
+  const condicoesVenda = () => {
+    const { plano } = lerPlano(); const taxa = taxaInstalacao();
+    return [
+      `Plano: ${plano.nome}`,
+      `Valor: ${brl(plano.preco)} por mês`,
+      plano.emDia && plano.emDia < plano.preco && `Pagando até o vencimento: ${brl(plano.emDia)} por mês`,
+      `Vencimento: todo dia ${diaVencimento()}`,
+      `Instalação: ${taxa ? `taxa de ${brl(taxa)}` : 'grátis'}`,
+      `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses. ${window.COMERCIAL.textoMulta}`,
+    ].filter(Boolean);
+  };
+  function mensagemVenda(t) {
+    const nome = primeiroNome(valorCampo('vd_nome'));
+    if (t.tipo === 'condicoes') return [`${nome}, confira as condições da contratação:`, '', ...condicoesVenda(), '', `Endereço da instalação: ${enderecoVenda()}`, '', 'Está tudo certo? Posso seguir com o contrato?'].join('\n');
+    const responsavel = valorCampo('vd_responsavel');
+    return [`${nome}, este é o resumo da sua contratação:`, '', `Instalação marcada: ${lerInstalacao().quando}`, `Endereço: ${enderecoVenda()}`, responsavel && `Quem vai receber o técnico: ${responsavel}`, '', ...condicoesVenda(), '', 'Precisa ter um adulto no local para receber o técnico. Se não puder nesse dia, avise por aqui para remarcarmos.', '', 'Pode confirmar?'].filter((x) => x === '' || x).join('\n');
+  }
+  function textoVenda(t) {
+    const falta = faltaVenda(t);
+    return falta ? `<h3>Mensagem para o cliente</h3><p class="dica">${esc(falta)}</p>`
+      : `<h3>Mensagem para o cliente <button class="mini" data-acao="copiar-mensagem">${icone('copiar')} Copiar</button></h3><pre class="resumo-txt" id="mensagem-cliente">${esc(mensagemVenda(t))}</pre>`;
+  }
+  // A cada tecla só a mensagem e o rodapé mudam: o campo não perde o foco
+  function atualizarVenda() {
+    const t = tela();
+    atualizarRodape();
+    const caixa = app.querySelector('#venda-texto');
+    if (!caixa) return;
+    caixa.innerHTML = textoVenda(t);
+    const m = st.checks[st.tela] || [];
+    app.querySelectorAll('[data-acao="check"]').forEach((e) => { e.checked = Boolean(m[Number(e.dataset.i)]); });
+  }
+
+  const botaoVenda = (id, v, nome, { desc = '', varias = false } = {}) => {
+    const sel = varias ? (st.campos[id] || []).includes(v) : st.campos[id] === v;
+    return `<button type="button" class="opcao ${varias ? 'varias' : ''} ${sel ? 'sel' : ''}" aria-pressed="${sel}" data-acao="venda" data-id="${id}" data-v="${esc(v)}" ${varias ? 'data-varias="1"' : ''}><span class="radio"></span><span><b>${esc(nome)}</b>${desc ? `<small>${esc(desc)}</small>` : ''}</span></button>`;
+  };
+
+  function corpoUso() {
+    const grupo = (u) => `<p class="rotulo-opcoes" id="rot-${u.id}">${esc(u.titulo)}</p><div class="opcoes duas" role="group" aria-labelledby="rot-${u.id}">${u.opcoes.map((o) => botaoVenda(u.id, o, o, { varias: u.varias })).join('')}</div>`;
+    return `<div class="grade"><div class="painel"><h3>O lugar e as pessoas</h3>${USO.slice(0, 3).map(grupo).join('')}</div>
+      <div class="painel"><h3>O uso</h3>${USO.slice(3).map(grupo).join('')}<p class="dica">Se o cliente não souber responder, pode seguir sem marcar.</p></div></div>`;
+  }
+
+  function corpoPlanos(t) {
+    const uso = linhasUso(); const { planos } = window.COMERCIAL; const outro = st.campos.vd_plano === 'outro';
+    const mensagem = planos.map((p) => `${p.nome}${p.detalhe ? ` (${p.detalhe})` : ''}: ${precoPlano(p)}`).join('\n');
+    const troca = st.venda === 'upgrade';
+    return `${troca ? '<div class="aviso">Troca de plano de quem já é cliente: antes de fechar, confira com o supervisor se muda a fidelidade e a partir de quando vale o novo valor.</div>' : ''}<div class="grade"><div>
+      <div class="painel"><h3>Planos <button class="mini" data-acao="copiar-texto" data-texto="${esc(mensagem)}">${icone('copiar')} Copiar lista</button></h3>
+        <div class="opcoes" role="group" aria-label="Planos">${planos.map((p) => botaoVenda('vd_plano', p.nome, p.nome, { desc: [precoPlano(p), p.detalhe].filter(Boolean).join(' · ') })).join('')}${botaoVenda('vd_plano', 'outro', 'Outro plano', { desc: 'Não está na lista' })}</div>
+        ${outro ? `<div class="venda-outro">${campoVenda('vd_outro_nome', 'Nome do plano', 'maxlength="80" placeholder="Ex.: Internet 600 Mega"')}${campoVenda('vd_outro_preco', 'Valor por mês (R$)', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 119,99"')}${campoVenda('vd_outro_emdia', 'Valor pagando até o vencimento (R$, se tiver)', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 100,00"')}</div>` : ''}</div></div>
+      <div>${troca && st.contrato ? `<div class="painel"><h3>Hoje</h3>${linhas([['Contrato', esc(st.contrato.id)], ['Plano atual', esc(st.contrato.plano)]])}</div>` : uso.length ? `<div class="painel"><h3>O que o cliente contou</h3>${linhas(uso.map(([k, v]) => [k, esc(v)]))}</div>` : ''}${opcoesHtml(t)}</div></div>`;
+  }
+
+  function corpoCredito(t) {
+    const { plano } = lerPlano(); const taxa = brl(window.REGRAS_CANCELAMENTO.taxaComDesconto);
+    return `${avisoHtml(t)}<div class="grade"><div>
+      <div class="painel"><h3>Titular do contrato</h3>${campoVenda('vd_nome', 'Nome', 'maxlength="100"')}${campoVenda('vd_documento', 'CPF ou CNPJ', 'maxlength="18" placeholder="Confirme com o cliente"')}
+        <p class="dica">O CPF não entra na mensagem para o cliente.</p></div>
+      <div class="painel"><h3>Instalação</h3>${linhas([['Plano escolhido', plano ? `${esc(plano.nome)}<br><small>${esc(precoPlano(plano))}</small>` : '—'], ['Aprovado', 'Instalação grátis'], ['Reprovado', `Taxa de ${taxa}`]])}
+        <p class="dica">Ao cliente, informe só o valor da instalação. Não comente o resultado da análise.</p></div></div>${opcoesHtml(t)}</div>`;
+  }
+
+  function corpoCondicoes(t) {
+    const v = valorCampo('vd_vencimento'); const doc = valorCampo('vd_documento');
+    const campoVenc = `<label class="campo"><span>Dia do vencimento</span><select data-acao="campo" data-id="vd_vencimento"><option value="">Escolha…</option>${window.COMERCIAL.vencimentos.map((d) => `<option value="${d}" ${v === String(d) ? 'selected' : ''}>Dia ${d}</option>`).join('')}</select></label>`;
+    return `<div class="grade"><div>
+      <div class="painel"><h3>Cadastro <button class="mini" data-acao="copiar-cadastro">${icone('copiar')} Copiar para o IXC</button></h3>
+        ${linhas([['CPF ou CNPJ', esc(doc || '—')], ['Telefone', esc(valorCampo('vd_telefone') || '—')], ['Endereço', esc(enderecoVenda() || '—')]])}
+        ${campoVenda('vd_nascimento', 'Data de nascimento, se for pessoa física', 'maxlength="10" placeholder="Ex.: 20/05/1990"')}${campoVenda('vd_email', 'E-mail', 'maxlength="120" placeholder="Para enviar o contrato e os boletos"')}${campoVenc}</div>${checksHtml(t)}</div>
+      <div class="painel" id="venda-texto">${textoVenda(t)}</div></div>`;
+  }
+  const textoCadastro = () => [['Nome', 'vd_nome'], ['CPF/CNPJ', 'vd_documento'], ['Nascimento', 'vd_nascimento'], ['Telefone', 'vd_telefone'], ['E-mail', 'vd_email'], ['Endereço', 'vd_endereco'], ['Bairro e cidade', 'vd_bairro'], ['CEP/complemento', 'vd_complemento'], ['Vencimento', 'vd_vencimento']]
+    .filter(([, id]) => valorCampo(id)).map(([k, id]) => `${k}: ${valorCampo(id)}`).concat(`Plano: ${lerPlano().plano?.nome || '—'}`).join('\n');
+
+  function corpoInstalacao(t) {
+    if (!st.agenda) carregarAgenda(dataLocal(new Date()));
+    return `<div class="grade"><div>
+      <div class="painel painel-agenda"><h3>Agenda dos técnicos</h3><div id="agenda-tecnicos">${agendaHtml()}</div></div></div>
+      <div><div class="painel"><h3>Instalação combinada</h3>
+        <label class="campo"><span>Dia</span><input type="date" data-acao="campo" data-id="vd_dia" min="${dataLocal(new Date())}" max="${dataLocal(somarDias(new Date(), DIAS_COMPROMISSO))}" value="${esc(st.campos.vd_dia || '')}"></label>
+        <p class="rotulo-opcoes" id="rot-periodo">Período</p><div class="opcoes duas" role="group" aria-labelledby="rot-periodo">${botaoVenda('vd_periodo', 'manha', 'Manhã')}${botaoVenda('vd_periodo', 'tarde', 'Tarde')}</div>
+        <div class="campo sob">${campoVenda('vd_responsavel', 'Quem vai receber o técnico (opcional)', 'maxlength="80" placeholder="Nome e telefone, se não for o titular"')}${campoVenda('vd_os', 'Número da OS criada no IXC (opcional)', 'maxlength="15" inputmode="numeric" placeholder="Ex.: 123456"')}</div></div>
+        <div class="painel" id="venda-texto">${textoVenda(t)}</div>${checksHtml(t)}</div></div>`;
+  }
+
+  function corpoMelhoria(t) {
+    const r = st.resumo; const login = r.conexao[0]; const d = r.diagnostico;
+    const problema = d.sugestao !== 'conectado' ? d.motivo : d.alertas.join(' · ');
+    return `${avisosResumo()}${problema ? `<div class="aviso"><b>Resolva isto antes de oferecer plano:</b> ${esc(problema)}</div>` : ''}<div class="grade"><div>
+      <div class="painel"><h3>Serviço atual <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${linhas([
+    ['Contrato', esc(r.contrato.id)], ['Plano atual', esc(r.contrato.plano)],
+    ['Conexão', login ? (login.online ? 'Online' : 'Offline') : 'Sem login vinculado', login?.online ? 'bom' : 'ruim'],
+    ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra)), login?.fibra?.status || ''],
+    ['Conexões nos últimos 30 dias', textoSessoes(login)],
+  ])}</div>${camposHtml(t)}</div>${opcoesHtml(t)}</div>`;
+  }
+
+  function registroVenda(t) {
+    const op = t.opcoes?.[st.selecao[st.tela]]; const { plano } = lerPlano();
+    if (t.tipo === 'uso') return linhasUso().map(([k, v]) => `${k}: ${v}`);
+    if (t.tipo === 'planos') return op.valor === 'escolheu' ? [`Plano: ${plano.nome} · ${precoPlano(plano)}`] : [];
+    if (t.tipo === 'credito') return op.valor === 'desistiu' ? [] : [`Titular: ${valorCampo('vd_nome')} · CPF/CNPJ ${mascararDoc(valorCampo('vd_documento'))}`];
+    if (t.tipo === 'condicoes') return [`Vencimento: dia ${diaVencimento()}`, `Instalação: ${taxaInstalacao() ? `taxa de ${brl(taxaInstalacao())}` : 'grátis'}`, `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses`];
+    if (t.tipo === 'instalacao') return [`Instalação: ${lerInstalacao().quando}`, valorCampo('vd_responsavel') && `Recebe o técnico: ${valorCampo('vd_responsavel')}`, valorCampo('vd_os') && `OS: ${valorCampo('vd_os')}`].filter(Boolean);
+    return [];
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio'].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -1318,6 +1524,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'acordo': return corpoAcordo(t);
       case 'desbloqueio': return corpoDesbloqueio(t);
       case 'visita': return corpoVisita(t);
+      case 'uso': return corpoUso();
+      case 'planos': return corpoPlanos(t);
+      case 'credito': return corpoCredito(t);
+      case 'condicoes': return corpoCondicoes(t);
+      case 'instalacao': return corpoInstalacao(t);
+      case 'melhoria': return corpoMelhoria(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
         const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
@@ -2493,7 +2705,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const passo = (num) => st.registro.find((p) => p.num === num);
     const c = st.campos; const pv = passo(FLUXO.s41.num);
     return {
-      motivo: passo(FLUXO[id]?.num)?.escolha || '', produto: st.produto || '', inicio: st.inicio,
+      motivo: passo(FLUXO[id]?.num)?.escolha || (st.venda === 'novo' ? 'Contratação' : ''), produto: st.produto || '', inicio: st.inicio,
       ligacao: passo(FLUXO.s40.num)?.escolha || '', protocoloOpa: protocoloOpa(),
       avaliacao: pv ? { os: c.pv_os, funciona: c.pv_funciona, tecnico: c.pv_tecnico, resultado: pv.escolha } : null,
     };
@@ -2504,8 +2716,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (!retornos.motivos.length) { carregarRetornos(); return alert('Ainda estou carregando a lista de retornos. Tente de novo em alguns segundos.'); }
     const r = st.retorno; const val = st.identidadeValidada; const c = val ? st.cliente : null;
     abrirJanela(pre ? 'Agendar a conferência do pagamento' : r ? 'Agendar outro retorno' : 'Agendar retorno', `<p class="dica sob">${pre ? 'Fica em “Em andamento”. No dia, abra o retorno e confira se o cliente pagou.' : 'O atendimento fica em “Em andamento”, neste passo, até alguém finalizar.'}</p>
-      <label class="campo"><span>Cliente</span><input name="nome" required maxlength="100" value="${esc(c?.nome || r?.nome || '')}"></label>
-      <label class="campo"><span>Telefone para contato</span><input name="telefone" type="tel" required maxlength="30" value="${esc(r?.telefone || c?.telefone || '')}" placeholder="(11) 90000-0000"></label>
+      <label class="campo"><span>Cliente</span><input name="nome" required maxlength="100" value="${esc(c?.nome || r?.nome || st.campos.vd_nome || '')}"></label>
+      <label class="campo"><span>Telefone para contato</span><input name="telefone" type="tel" required maxlength="30" value="${esc(r?.telefone || c?.telefone || st.campos.vd_telefone || '')}" placeholder="(11) 90000-0000"></label>
       ${camposQuando(pre)}
       <label class="campo"><span>Motivo</span><select name="motivo" required>${opcoesDe(retornos.motivos, pre?.motivo || r?.motivo)}</select></label>
       <label class="campo"><span>Observação (opcional)</span><textarea name="observacao" rows="3" maxlength="500" placeholder="Ex.: falta testar pelo cabo. Falar com a esposa.">${esc(pre?.observacao || r?.observacao || '')}</textarea></label>`, 'Salvar retorno', (d) => salvarRetorno(d, Boolean(pre)));
@@ -2524,7 +2736,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       campos = Object.fromEntries(Object.entries(campos).filter(([k]) => !/^(neg|des)_/.test(k)));
     }
     if (compromisso || t === 's40') { const { s32, s34, s35, s40, s47, ...resto } = selecao; selecao = compromisso ? { ...resto, s40 } : resto; }
-    const { idAtendimento, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, registro, resultado, inicio } = st;
+    const { idAtendimento, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, registro, resultado, inicio } = st;
     // Sem identidade validada, o cadastro consultado não fica guardado: a busca é feita de novo
     const docliente = identidadeValidada ? { busca, cliente, contratos, contrato, identidadeValidada } : {};
     const quando = lerQuando(d);
@@ -2532,7 +2744,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       await apiGravar('/api/andamento', {
         id: st.retorno?.id, nome: d.nome, telefone: d.telefone, motivo: d.motivo, observacao: d.observacao, quando,
         contrato: identidadeValidada ? contrato?.id : null, idCliente: identidadeValidada ? cliente?.id : null, passo: FLUXO[t].titulo, versaoFluxo, estatistica: estatistica(),
-        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, motivoCancelamento, ativo, registro, resultado, inicio, ...docliente },
+        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, registro, resultado, inicio, ...docliente },
       });
     } catch (e) {
       if (e.status !== 404 || !st.retorno) throw e;
@@ -2558,7 +2770,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     st = { ...estadoInicial(), ...dados, tarefa: 'atendimento', retorno: { id: item.id, nome: item.nome, telefone: item.telefone, quando: item.quando, motivo: item.motivo, observacao: item.observacao, tentativas: item.tentativas.length } };
     // O roteiro mudou desde então: as opções são guardadas pela posição. Volta ao começo da análise, com o cliente já escolhido
     if (item.versaoFluxo !== versaoFluxo || !FLUXO[st.tela]) {
-      const ini = st.contrato ? Object.keys(FLUXO).find((k) => FLUXO[k].tipo === 'resumo') : 's02';
+      const vendaNova = st.tela === 'pendente_comercial' || st.venda === 'novo'; // quem quer contratar não tem cadastro para localizar
+      const ini = vendaNova ? 's19' : st.contrato ? Object.keys(FLUXO).find((k) => FLUXO[k].tipo === 'resumo') : 's02';
       Object.assign(st, { tela: ini, historico: ['s01'], selecao: {}, checks: {}, resultado: null });
       st.retorno.roteiroMudou = true;
     }
@@ -3085,6 +3298,13 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         Object.assign(st.campos, { des_contrato: String(st.contrato.id), des_uso: el.dataset.v });
         delete st.selecao[st.tela]; delete st.checks[st.tela];
         render(); break;
+      case 'venda': {
+        const { id, v, varias } = el.dataset; const c = st.campos;
+        if (varias) { const m = c[id] || []; c[id] = m.includes(v) ? m.filter((x) => x !== v) : [...m, v]; } else c[id] = USO.some((u) => u.id === id) && c[id] === v ? '' : v; // clicar de novo no uso desmarca
+        if (id === 'vd_plano') { const i = t.opcoes.findIndex((o) => o.valor === 'escolheu'); if (i >= 0) st.selecao[st.tela] = i; }
+        render(); app.querySelector(`[data-acao="venda"][data-id="${id}"][data-v="${CSS.escape(v)}"]`)?.focus({ preventScroll: true }); break;
+      }
+      case 'copiar-cadastro': copiar(textoCadastro(), el); break;
       case 'copiar-mensagem': copiar(app.querySelector('#mensagem-cliente').textContent, el); break;
       case 'avancar': recuperado = false; avancar(); break;
       case 'voltar': voltar(); break;
@@ -3221,6 +3441,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
       if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
       if (el.dataset.id.startsWith('neg_')) atualizarAcordo(el.dataset.id);
+      if (el.dataset.id.startsWith('vd_')) atualizarVenda();
       if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }
     }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;

@@ -41,6 +41,23 @@ window.REGRAS_CANCELAMENTO = {
   multaEquipamento: 500, // não devolvido ou danificado, em reais
 };
 
+// Venda (telas 19 a 25 e 27). A taxa de quem é reprovado no crédito e os meses de fidelidade vêm de REGRAS_CANCELAMENTO.
+// Planos e preços de jmstelecom.net.br em 28/12/2026. Se o site mudar, altere aqui também: o painel não lê o site.
+window.COMERCIAL = {
+  // preco: valor cheio. emDia: valor pagando até o vencimento (null = o preço é sempre o mesmo). detalhe: o que explicar
+  planos: [
+    { nome: 'Internet 100 Mega', preco: 60, emDia: null, detalhe: 'Até 2 aparelhos' },
+    { nome: 'Internet 200 Mega', preco: 99.99, emDia: 80, detalhe: 'Até 4 aparelhos' },
+    { nome: 'Internet 600 Mega', preco: 119.99, emDia: 99.99, detalhe: 'Até 10 aparelhos' },
+    { nome: 'Internet 800 Mega', preco: 149.99, emDia: 129.99, detalhe: 'Até 16 aparelhos' },
+    { nome: 'Combo 200 Mega + chip 8 GB', preco: 125, emDia: null, detalhe: 'Wi-Fi 6, ligações e WhatsApp ilimitados' },
+    { nome: 'Combo 400 Mega + chip 22 GB', preco: 140, emDia: null, detalhe: 'Wi-Fi 6, ligações e WhatsApp ilimitados' },
+    { nome: 'Combo 700 Mega + chip 40 GB', preco: 200, emDia: null, detalhe: 'Wi-Fi 6, ligações e WhatsApp ilimitados' },
+  ],
+  vencimentos: [1, 5, 10, 15], // dias que o cliente pode escolher
+  textoMulta: 'O cancelamento antes desse prazo tem multa contratual de R$ 500,00.',
+};
+
 // Processos de "Autorizar ONU". Pode editar à vontade os textos: nome, desc, curto (barra de
 // passos), titulo, instrucao e problema (o que fazer se der errado). Não mude os "tipo" nem a ordem.
 window.PROCESSOS_ONU = {
@@ -115,7 +132,7 @@ window.FLUXO = {
     salvarComo: 'ativo', // só a ligação feita pela JMS muda o caminho (tela 40)
     opcoes: [
       { valor: 'nao', label: 'Já sou cliente', desc: 'Localizar cadastro existente', next: 's02' },
-      { valor: 'nao', label: 'Quero contratar', desc: 'Iniciar atendimento comercial', next: 'pendente_comercial' },
+      { valor: 'nao', label: 'Quero contratar', desc: 'Iniciar atendimento comercial', next: 's19' },
       { valor: 'sim', label: 'Atendimento ativo', desc: 'Cobrança, pós-venda ou retorno programado', next: 's40' },
       { valor: 'nao', label: 'Não consegui identificar', desc: 'Acolher e encaminhar sem expor dados', next: 's45' },
     ],
@@ -149,7 +166,7 @@ window.FLUXO = {
       { label: 'Financeiro', desc: 'Boleto, cobrança, pagamento', next: 's29' },
       { label: 'Alteração / mudança', desc: 'Plano, endereço, suspensão', next: 'pendente_contratos' },
       { label: 'Cancelamento', desc: 'Encerrar contrato', next: 's42' },
-      { label: 'Contratação', desc: 'Novos serviços', next: 'pendente_comercial' },
+      { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: 's25' },
       { label: 'Informações / reclamação', desc: 'Central ou encaminhamento', next: 's45' },
     ],
     botao: 'Iniciar procedimento',
@@ -495,13 +512,6 @@ window.FLUXO = {
   },
 
   // ---------------- FLUXOS DAS PRÓXIMAS ETAPAS ----------------
-  pendente_comercial: {
-    num: '19', etapa: 4, area: 'Comercial', titulo: 'Atendimento comercial',
-    fala: 'Que bom que entrou em contato! Pode me informar seu nome e endereço completo? Vou verificar se temos cobertura para atender você.',
-    aviso: 'O fluxo comercial guiado (viabilidade, planos, cadastro e agendamento) entra na etapa 3. Por enquanto, siga o procedimento atual e registre abaixo.',
-    campos: [{ id: 'comercial', label: 'Resumo do atendimento comercial', placeholder: 'Endereço, interesse, resultado' }],
-    botao: 'Continuar', next: 's46',
-  },
   pendente_contratos: {
     num: '26', etapa: 4, area: 'Contratos', titulo: 'Solicitação contratual',
     fala: 'Vou verificar as condições do seu contrato e orientar você sobre as opções disponíveis, sem realizar alteração sem sua confirmação.',
@@ -509,6 +519,105 @@ window.FLUXO = {
     campos: [{ id: 'contratual', label: 'O que o cliente deseja', placeholder: 'Ex.: mudança para Rua X, 50 em janeiro' }],
     botao: 'Encaminhar', next: 's45',
   },
+
+  // ---------------- COMERCIAL (o painel não grava: prospecção, cadastro, contrato e OS são feitos no IXC) ----------------
+  s19: {
+    num: '19', etapa: 4, area: 'Comercial', titulo: 'Consultar a cobertura', tipo: 'cobertura',
+    fala: 'Que bom que entrou em contato! Pode me informar seu nome e o endereço completo? Vou verificar se temos cobertura para atender você.',
+    aviso: 'O painel não consulta a cobertura. Confira do jeito que a JMS já faz hoje e marque o resultado.',
+    campos: [
+      { id: 'vd_nome', label: 'Nome', placeholder: 'Nome completo', obrigatorio: true },
+      { id: 'vd_telefone', label: 'Telefone com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, minDigitos: 10 },
+      { id: 'vd_endereco', label: 'Rua e número', placeholder: 'Ex.: Rua das Flores, 120', obrigatorio: true },
+      { id: 'vd_bairro', label: 'Bairro e cidade', placeholder: 'Ex.: Centro, Osasco', obrigatorio: true },
+      { id: 'vd_complemento', label: 'CEP, complemento ou referência (opcional)', placeholder: 'Ex.: 06000-000, casa 2, perto do mercado' },
+    ],
+    opcoesTitulo: 'Resultado da cobertura',
+    salvarComo: 'venda',
+    opcoes: [
+      { valor: 'novo', label: 'Tem cobertura', desc: 'Entender o uso e apresentar os planos', next: 's21', resultado: '' },
+      { valor: 'novo', label: 'Não tem cobertura', desc: 'Registrar o interesse', next: 's20', resultado: '' },
+      { valor: 'novo', label: 'Precisa de análise', desc: 'Encaminhar para a equipe de rede, sem prometer', next: 's45', resultado: '' },
+    ],
+    botao: 'Registrar cobertura',
+  },
+
+  s20: {
+    num: '20', etapa: 4, area: 'Comercial', titulo: 'Endereço sem cobertura',
+    fala: 'Neste momento ainda não temos disponibilidade nesse endereço. Posso registrar seu interesse para que nossa equipe avise se a cobertura chegar à sua região?',
+    aviso: 'Não prometa data nem expansão da rede.',
+    opcoesTitulo: 'O cliente aceita ser avisado?',
+    opcoes: [
+      { label: 'Sim, quer ser avisado', desc: 'Registrar o interesse no IXC', next: 's46', resultado: 'Pedido concluído',
+        checks: ['Interesse registrado na prospecção do IXC, com nome, telefone e endereço'] },
+      { label: 'Não', desc: 'Agradecer e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar resposta',
+  },
+
+  s21: {
+    num: '21', etapa: 4, area: 'Comercial', titulo: 'Entender o uso da internet', tipo: 'uso',
+    fala: 'O serviço será para sua casa ou empresa? Quantas pessoas e aparelhos costumam usar a internet, e o que vocês mais fazem online?',
+    botao: 'Ver planos', next: 's22',
+  },
+
+  s22: {
+    num: '22', etapa: 4, area: 'Comercial', titulo: 'Apresentar os planos', tipo: 'planos',
+    fala: 'Com base no que me contou, vou mostrar as opções que atendem você. Posso explicar o que está incluso e comparar os valores.',
+    opcoesTitulo: 'Resposta do cliente',
+    opcoes: [
+      { valor: 'escolheu', label: 'Escolheu um plano', desc: 'Seguir com o plano marcado', next: (st) => (st.venda === 'upgrade' ? 's45' : 's23'), resultado: '' },
+      { label: 'Vai pensar', desc: 'Registrar. Para ligar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
+      { label: 'Não quer', desc: 'Agradecer e finalizar, sem insistir', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar escolha',
+  },
+
+  s23: {
+    num: '23', etapa: 4, area: 'Comercial', titulo: 'Consultar a análise de crédito', tipo: 'credito',
+    fala: 'Para seguir com a contratação, preciso do CPF ou CNPJ do titular. Vou consultar as condições da instalação e já informo tudo antes de você decidir.',
+    aviso: 'O painel não faz a consulta de crédito. Consulte do jeito que a JMS já faz e marque o resultado.',
+    opcoesTitulo: 'Resultado da consulta',
+    salvarComo: 'credito',
+    opcoes: [
+      { valor: 'aprovado', label: 'Aprovado', desc: 'Instalação grátis', next: 's24', resultado: '' },
+      { valor: 'reprovado', label: 'Reprovado', desc: 'Pode contratar pagando a taxa de instalação', next: 's24', resultado: '' },
+      { valor: 'revisao', label: 'Precisa de revisão', desc: 'Encaminhar ao responsável, sem julgar o cliente', next: 's45', resultado: '' },
+      { valor: 'desistiu', label: 'O cliente não quer seguir', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar resultado',
+  },
+
+  s24: {
+    num: '24', etapa: 4, area: 'Comercial', titulo: 'Confirmar os dados e as condições', tipo: 'condicoes',
+    fala: 'Antes de concluir, vou confirmar seu cadastro, os valores e as condições do contrato, para que fique tudo claro para você.',
+    checks: ['Dados e endereço conferidos com o cliente', 'Cliente recebeu as condições e aceitou', 'Cadastro feito no IXC e contrato enviado para assinatura'],
+    botao: 'Agendar a instalação', next: 's27',
+  },
+
+  s27: {
+    num: '27', etapa: 4, area: 'Comercial', titulo: 'Agendar a instalação', tipo: 'instalacao',
+    fala: 'Seu cadastro está pronto. Vamos escolher o dia da instalação e confirmar juntos o que foi contratado.',
+    checks: ['Contrato assinado pelo cliente', 'OS de instalação criada no IXC, com o mesmo dia e período', 'Resumo enviado e confirmado pelo cliente'],
+    botao: 'Concluir venda', next: 's46', resultadoSugerido: 'Pedido concluído',
+  },
+
+  s25: {
+    num: '25', etapa: 4, area: 'Comercial', titulo: 'Plano maior ou mais cobertura', tipo: 'melhoria',
+    fala: 'Pelo seu uso, pode existir uma opção mais adequada. Primeiro vou confirmar que não há falha no serviço atual e depois explico as alternativas, sem compromisso.',
+    campos: [{ id: 'vd_necessidade', label: 'O que o cliente precisa (opcional)', placeholder: 'Ex.: mais velocidade para trabalhar, Wi-Fi no quarto' }],
+    opcoesTitulo: 'O que atende o cliente?',
+    salvarComo: 'venda',
+    opcoes: [
+      { valor: 'upgrade', label: 'Há uma falha para resolver', desc: 'Ir para o suporte antes de oferecer plano', next: 's05', resultado: '' },
+      { valor: 'upgrade', label: 'Plano maior', desc: 'Mostrar os planos', next: 's22', resultado: '' },
+      { valor: 'upgrade', label: 'Wi-Fi não chega em todo lugar', desc: 'Encaminhar um ponto adicional, informando o custo antes', next: 's45', resultado: '' },
+      { valor: 'novo', label: 'Internet em outro endereço', desc: 'Nova contratação: começa pela cobertura', next: 's19', resultado: '' },
+      { valor: 'upgrade', label: 'Prefere manter como está', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Continuar',
+  },
+
   // ---------------- ATENDIMENTO ATIVO E COBRANÇA (a JMS liga para o cliente) ----------------
   s40: {
     num: '40', etapa: 0, area: 'Atendimento ativo', titulo: 'Ligação da JMS para o cliente',

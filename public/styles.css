@@ -273,6 +273,9 @@ button.hora[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--tinta); }
 .titulo-mensagem { margin-top: 18px !important; }
 .campo select { width: 100%; }
 
+.opcao.varias .radio, .opcao.varias .radio::after { border-radius: 4px; }
+.venda-outro { margin-top: 16px; }
+
 /* ---------- mensagens ---------- */
 .aviso, .erro {
   border-radius: 10px; padding: 11px 14px 11px 40px; position: relative; font-size: 14.5px;

@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
-const TELAS_FIXAS = ['s01', 's04', 's06', 's34', 's40', 's41', 's46']; // usadas diretamente pelo app.js
+const TELAS_FIXAS = ['s01', 's04', 's06', 's19', 's34', 's40', 's41', 's46']; // usadas diretamente pelo app.js
 // O programa depende destes passos: só os textos são livres
 const PASSOS_ONU = {
   instalacao: ['onu', 'login', 'dados', 'conferir', 'gravar', 'final'],
@@ -29,8 +29,9 @@ function validarFluxo(arquivo = ARQUIVO) {
   let processos;
   let cancelamento;
   let cobranca;
+  let comercial;
   try {
-    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento, REGRAS_COBRANCA: cobranca } = carregar(arquivo));
+    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento, REGRAS_COBRANCA: cobranca, COMERCIAL: comercial } = carregar(arquivo));
   } catch (e) {
     const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
     return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
@@ -62,6 +63,19 @@ function validarFluxo(arquivo = ARQUIVO) {
   for (const k of ['multaPorcento', 'jurosMesPorcento', 'diasSuspensao', 'diasEncerramento', 'diasPrazoSemSupervisor', 'descontoSemSupervisorPorcento', 'diasDesbloqueio']) {
     if (!(Number.isFinite(cobranca?.[k]) && cobranca[k] >= 0)) erros.push(`Regras da cobrança: "${k}" precisa ser um número, zero ou maior`);
   }
+
+  if (!Array.isArray(comercial?.planos) || !comercial.planos.length) erros.push('Comercial: falta a lista de planos (window.COMERCIAL)');
+  else {
+    comercial.planos.forEach((p, i) => {
+      const onde = `Comercial, plano "${p.nome || i + 1}"`;
+      if (!p.nome) erros.push(`${onde}: sem nome`);
+      if (comercial.planos.findIndex((x) => x.nome === p.nome) !== i) erros.push(`${onde}: nome repetido`);
+      if (!(Number.isFinite(p.preco) && p.preco > 0)) erros.push(`${onde}: "preco" precisa ser um número, com ponto nos centavos (119.99)`);
+      if (p.emDia != null && !(Number.isFinite(p.emDia) && p.emDia > 0 && p.emDia <= p.preco)) erros.push(`${onde}: "emDia" precisa ser null ou um número até o valor de "preco"`);
+    });
+  }
+  if (!Array.isArray(comercial?.vencimentos) || !comercial.vencimentos.length || comercial.vencimentos.some((d) => !(Number.isInteger(d) && d >= 1 && d <= 31))) erros.push('Comercial: "vencimentos" precisa ser uma lista de dias, de 1 a 31');
+  if (!comercial?.textoMulta) erros.push('Comercial: falta o "textoMulta"');
 
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);
 

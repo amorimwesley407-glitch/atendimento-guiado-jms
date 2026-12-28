@@ -121,6 +121,17 @@ texto para o cliente. Se o valor, a data ou as faturas mudarem, a autorização 
 `diasDesbloqueio` dias e não pode em dois meses seguidos. O painel não libera a internet nem
 grava o acordo: isso é feito no IXC. Os dois criam um retorno para conferir o pagamento.
 
+## Comercial
+
+Em **Atendimento guiado > Quero contratar**: cobertura, uso, planos, análise de crédito, condições
+e instalação, com as mensagens prontas para o cliente. Quem já é cliente entra por **Contratação**.
+O painel não consulta cobertura nem crédito e não grava nada: prospecção, cadastro, contrato e OS
+são feitos no IXC.
+
+Planos, preços e vencimentos ficam em `window.COMERCIAL`, no `public/flows.js`. Os
+preços são os do site da JMS em 28/12/2026: se o site mudar, altere aqui também. O CPF digitado fica só no rascunho da aba ou,
+se houver retorno agendado, em `dados/andamento.json`. No resumo ele vai mascarado.
+
 ## Atendimentos anteriores
 
 Depois de confirmar a identidade, **Iniciar atendimento** e a análise do contrato mostram os
@@ -277,11 +288,12 @@ public/styles.css  visual
   histórico de quedas e último evento vindos do IXC
 - Financeiro: boletos em aberto, Pix copia e cola, linha digitável e PDF (telas 28 a 33)
 - Encaminhamento (45) e finalização (46) com resumo pronto para colar no Opa/IXC
-- Comercial, contratos, cancelamento e ativo: telas provisórias com registro manual
+- Comercial (telas 19 a 25 e 27), cobrança, pós-venda e cancelamento
+- Contratos: tela provisória com registro manual
 
 ## Próximas etapas
 
 - **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), abrir/agendar OS,
   reboot da ONU, desbloqueio de confiança, ocorrência na região, viabilidade.
-- **Etapa 3:** fluxos comercial, contratos, cancelamento e ativo completos.
+- **Etapa 3:** fluxo de contratos completo.
 - **Etapa 4:** integração com o Opa Suite (enviar mensagens direto no chat).
