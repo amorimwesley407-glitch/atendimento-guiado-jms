@@ -49,7 +49,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   servidor = spawn(process.execPath, ['server.js'], { cwd: pasta, env: { ...process.env, MODO: 'mock', PORTA: String(porta), GRAVACAO_ONU: 'desligada' }, stdio: 'ignore', windowsHide: true });
   await aguardar(async () => { try { return (await fetch(base + '/api/eu')).ok; } catch { return false; } }, 'servidor');
   const perfil = path.join(pasta, 'chrome');
-  navegador = spawn(chrome, ['--headless=new', '--disable-gpu', '--disable-background-networking', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${perfil}`, base], { stdio: 'ignore', windowsHide: true });
+  navegador = spawn(chrome, ['--headless=new', '--lang=en-US', '--accept-lang=en-US', '--disable-gpu', '--disable-background-networking', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${perfil}`, base], { stdio: 'ignore', windowsHide: true });
   const arquivoPorta = path.join(perfil, 'DevToolsActivePort');
   const portaChrome = await aguardar(() => fs.existsSync(arquivoPorta) && fs.readFileSync(arquivoPorta, 'utf8').split('\n')[0], 'Chrome DevTools', 15000);
   const alvo = await aguardar(async () => { try { return (await (await fetch(`http://127.0.0.1:${portaChrome}/json/list`)).json()).find(x => x.type === 'page' && x.url.startsWith(base)); } catch { return false; } }, 'aba do painel');
@@ -92,6 +92,14 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   const avancar = async (texto) => { await clicar('[data-acao="avancar"]'); await titulo(texto); };
   const marcar = async quantidade => { for (let i = 0; i < quantidade; i++) await clicar(`[data-acao="check"][data-i="${i}"]:not(:checked)`); };
   const vd = (idCampo, valor) => campo(`[data-id="${idCampo}"]`, valor);
+  // Digita de verdade, tecla por tecla, no campo que a pessoa vê
+  const digitarBr = async (seletor, teclas, sair = true) => {
+    const texto = `${q(seletor)}.closest('.campo-br').querySelector('.campo-br-texto')`;
+    await avaliar(`${texto}.focus(); ${texto}.select(); true`);
+    for (const t of teclas) await enviar('Input.insertText', { text: t });
+    if (sair) await avaliar(`${texto}.blur(); true`);
+    return avaliar(`(()=>{const e=${texto};const c=e.closest('.campo-br');return {texto:e.value,valor:c.querySelector('[data-br]').value,aviso:c.querySelector('.campo-br-aviso').textContent}})()`);
+  };
   const cobertura = async (id, local, esperado) => {
     await vd(id, local); await clicar('form[data-acao="cobertura"] button');
     await aguardar(async () => esperado.test(await avaliar('document.querySelector("#cobertura-resultado")?.textContent || ""')), String(esperado));
@@ -234,7 +242,24 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await coberturaCep('me_cep', '06030-000', /caixa está cheia[\s\S]*CTO 902/); assert.equal(await travado(), false);
   await cobertura('me_mapa', '-23.5600, -46.8200', /caixa está cheia/);
   await avancar('Explicar as condições'); assert.match(await texto('main'), /confirmada pelo técnico/); await opcao(0); await marcar(2); await avancar('Combinar a visita');
-  await vd('me_dia', amanha); await vd('me_hora', '10:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000');
+  // Dia e hora no padrão brasileiro, com o navegador em inglês
+  const br = d => d.split('-').reverse().join('/'); const [ano, mes, dd] = amanha.split('-');
+  assert.equal(await avaliar('navigator.language'), 'en-US');
+  assert.equal(await avaliar(`${q('[data-id="me_dia"]')}.closest('.campo-br').querySelector('.campo-br-texto').placeholder`), 'dd/mm/aaaa');
+  assert.deepEqual(await digitarBr('[data-id="me_dia"]', `${dd}${mes}${ano}`), { texto: br(amanha), valor: amanha, aviso: '' });
+  assert.deepEqual(await digitarBr('[data-id="me_dia"]', '5/1/2020'), { texto: '05/01/2020', valor: '2020-01-05', aviso: `Escolha a partir de ${br(await avaliar(`${q('[data-id="me_dia"]')}.min`))}.` });
+  assert.deepEqual(await digitarBr('[data-id="me_dia"]', '31022027'), { texto: '31/02/2027', valor: '', aviso: 'Essa data não existe.' });
+  assert.deepEqual(await digitarBr('[data-id="me_dia"]', '3112', false), { texto: '31/12/', valor: '', aviso: '' }, 'não reclama no meio da digitação');
+  assert.match((await digitarBr('[data-id="me_dia"]', '3112')).aviso, /dia, mês e ano/);
+  assert.deepEqual(await digitarBr('[data-id="me_dia"]', `${dd}/${mes}/${ano.slice(2)}`), { texto: br(amanha), valor: amanha, aviso: '' });
+  assert.deepEqual(await digitarBr('[data-id="me_hora"]', '2560'), { texto: '25:60', valor: '', aviso: 'Esse horário não existe.' });
+  assert.deepEqual(await digitarBr('[data-id="me_hora"]', '930'), { texto: '09:30', valor: '09:30', aviso: '' });
+  assert.deepEqual(await digitarBr('[data-id="me_hora"]', '10'), { texto: '10:00', valor: '10:00', aviso: '' });
+  // Agenda: apagar no meio não perde o que foi digitado, e a data completa abre o dia
+  assert.equal((await digitarBr('[data-acao="agenda-data"]', `${dd}${mes}`, false)).texto, `${dd}/${mes}/`);
+  await enviar('Input.insertText', { text: ano });
+  await aguardar(() => avaliar(`document.querySelector('[data-acao="agenda-ir"][data-n="1"]').getAttribute('aria-pressed') === 'true'`), 'agenda no dia digitado');
+  await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000');
   assert.match(await texto('#mudanca-cliente'), /foi marcada[\s\S]*a partir das 10:00[\s\S]*Rua Nova, 50[\s\S]*não tem custo/);
   assert.equal(await avaliar("Boolean(document.querySelector('#mudanca-os'))"), false, 'a OS abre pelo painel');
   await clicar('[data-acao="os-preparar"]');
@@ -253,6 +278,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await clicar('dialog button[type="submit"]');
     await aguardar(() => avaliar("!document.querySelector('dialog')"), 'gravação da OS');
   };
+  assert.equal((await digitarBr('dialog [name="horaFim"]', '9999')).aviso, 'Esse horário não existe.');
+  assert.equal(await avaliar("document.querySelector('dialog form').checkValidity()"), false, 'hora errada não envia');
   await preencher('11:00', '11:30');
   await aguardar(async () => /a partir das 11:00/.test(await texto('#mudanca-cliente')), 'mensagem com o horário da OS');
   assert.equal(await avaliar("document.querySelector('[data-id=\"me_hora\"]').disabled"), true);

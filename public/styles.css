@@ -218,6 +218,21 @@ button.quem[aria-expanded="true"] .ico { transform: rotate(180deg); }
 .campo input[readonly] { background: var(--superficie-2); color: var(--suave); }
 textarea { resize: vertical; line-height: 1.5; }
 .busca { display: flex; gap: 8px; margin-bottom: 12px; }
+/* dia e hora no padrão brasileiro (campos-br.js) */
+.campo-br, .campo > span.campo-br { position: relative; display: block; margin: 0; color: inherit; font-size: inherit; font-weight: inherit; }
+.campo-br-texto { font-variant-numeric: tabular-nums; }
+.campo-br:has(.campo-br-botao) .campo-br-texto { padding-right: 40px; }
+.campo-br-texto[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--vermelho); }
+.campo-br-texto:disabled { background: var(--superficie-2); color: var(--suave); }
+.campo-br-botao { position: absolute; top: 0; right: 0; width: 38px; height: 38px; display: grid; place-items: center; border: 0; background: none; color: var(--suave); cursor: pointer; border-radius: 8px; }
+.campo-br-botao svg { width: 17px; height: 17px; }
+.campo-br-botao:hover:not(:disabled) { color: var(--tinta); }
+.campo-br-botao:focus-visible { outline: 2px solid var(--azul); outline-offset: -3px; }
+.campo-br-botao:disabled { opacity: .4; cursor: default; }
+.campo-br input[data-br] { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; padding: 0; margin: 0; opacity: 0; pointer-events: none; box-shadow: none; }
+.campo-br-aviso { display: block; margin-top: 5px; color: #7f1d15; font-size: 13px; }
+.campo-br-aviso[hidden] { display: none; }
+.agenda-dia .campo-br-texto { width: 146px; }
 .form-linha { display: grid; grid-template-columns: 2fr 1.5fr 1fr; gap: 12px; }
 @media (max-width: 760px) { .form-linha { grid-template-columns: 1fr; } }
 
