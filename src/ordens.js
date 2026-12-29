@@ -267,6 +267,8 @@ async function abrirOs(contrato, corpo, usuario, token) {
     const tecnico = dados.tecnicos.find((t) => t.id === id(corpo.tecnico));
     const relato = texto(corpo.relato, 3500);
     const periodo = agendamento?.periodo || texto(corpo.periodo, 120);
+    const opa = texto(corpo.protocoloOpa, 60);
+    if (!/^[\w./-]{0,40}$/.test(opa)) throw erro('Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.');
     if (!login || !assunto || !tecnico || !relato || !periodo) throw erro('Confira login, assunto, responsável, período e relato.');
     if (config.usarIxc && !dados.filial) throw erro('Filial do contrato não configurada. Confira no IXC.');
     const atual = buscarRegistro(atendimento, contrato);
@@ -287,7 +289,7 @@ async function abrirOs(contrato, corpo, usuario, token) {
     const registro = { atendimento, contrato, login: login.id, assunto: assunto.id, tecnico: tecnico.id, idCliente: dados.idCliente, usuario: usuario.usuario, quando: agora(), periodo, agendamento, estado: 'pendente' };
     const marcador = `[JMS:${atendimento}:${contrato}]`;
     const local = await enderecoDaOs(await dadosDoContrato(contrato, token));
-    const mensagem = `${marcador}\n${relato}\nPeríodo combinado: ${periodo}`;
+    const mensagem = `${marcador}\n${relato}\nPeríodo combinado: ${periodo}${opa ? `\nProtocolo Opa: ${opa}` : ''}`;
     const payload = { ...local, id_cliente: dados.idCliente, id_contrato_kit: contrato, id_login: login.id, id_assunto: assunto.id, id_tecnico: tecnico.id, status: 'A', mensagem, data_abertura: agendaOs.dataIxc(), ...(agendamento ? agendaOs.campos(agendamento, tecnico.id) : {}) };
     usuarios.exigirConsulta(token, 'contrato', contrato, dados.idCliente);
     const registroConcorrente = buscarRegistro(atendimento, contrato);

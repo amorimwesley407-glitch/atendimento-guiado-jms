@@ -281,6 +281,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   };
   assert.equal((await digitarBr('dialog [name="horaFim"]', '9999')).aviso, 'Esse horário não existe.');
   assert.equal(await avaliar("document.querySelector('dialog form').checkValidity()"), false, 'hora errada não envia');
+  await campo('dialog [name="protocoloOpa"]', 'OPA20261234567');
   await preencher('11:00', '11:30');
   await aguardar(async () => /a partir das 11:00/.test(await texto('#mudanca-cliente')), 'mensagem com o horário da OS');
   assert.match(await texto('.os-atendimento'), /Ligada ao atendimento #\d+ · Protocolo SIM-\d+/);
@@ -310,8 +311,37 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await preencher('14:00', '14:30');
   await aguardar(async () => /14:00/.test(await texto('#mudanca-cliente')), 'mensagem remarcada'); assert.match(await texto('#mudanca-cliente'), /foi remarcada[\s\S]*14:00/);
   await opcao(1); await clicar('[data-acao="check"][data-i="1"]:not(:checked)'); await avancar('Encerrar o atendimento');
+  assert.equal(await avaliar("document.querySelector('[data-id=\"opa_protocolo\"]').value"), 'OPA20261234567', 'protocolo digitado na OS já vem na finalização');
   await marcar(1); await avancar('Atendimento finalizado');
+  assert.match(await texto('.resumo-txt'), /Protocolo Opa Suite: OPA20261234567/);
   assert.match(await texto('.resumo-txt'), new RegExp(`Visita: .*14:00[\\s\\S]*${numeroOs}`));
+
+  // Visita técnica: o que veio da OS aberta pelo painel fica travado, e o horário muda só remarcando
+  await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+  await opcao(0); await avancar('Identificação');
+  await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
+  await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
+  await avancar('Análise automática'); await avancar('Identifique a necessidade');
+  await campo('[data-acao="relato"]', 'Trocar a senha'); await clicar('[data-acao="produto"][data-v="Internet"]');
+  await opcao(0); await avancar('Qual é o problema?'); await opcao(6); await avancar('Alterar nome ou senha');
+  await marcar(1); await opcao(1); await avancar('Agendar visita');
+  const campoOs = (id) => avaliar(`(()=>{const e=document.querySelector('[data-id="${id}"]');return [e.readOnly,e.value]})()`);
+  assert.deepEqual([await campoOs('os_numero'), await campoOs('os_janela')], [[false, ''], [false, '']], 'antes da OS dá para digitar o que foi aberto no IXC');
+  assert.equal(await existe('[data-acao="os-remarcar"]'), false);
+  await clicar('[data-acao="os-preparar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'OS da visita');
+  await avaliar("(()=>{for(const n of ['login','assunto']){const s=document.querySelector(`dialog [name=${n}]`);s.value=[...s.options].find(o=>o.value).value}})()");
+  await avaliar(`(()=>{const d=document.querySelector('dialog [name=dia]');d.value='${amanha}';d.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await preencher('16:00', '16:30');
+  const [numeroTravado, numeroVisita] = await campoOs('os_numero');
+  assert.deepEqual([numeroTravado, (await campoOs('os_janela'))[0]], [true, true]);
+  assert.match(await texto('main'), /Preenchido pelo painel\. Para mudar o horário, use “Remarcar visita”/);
+  await clicar('[data-acao="os-remarcar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'remarcar a visita');
+  assert.match(await texto('dialog'), /Remarcar OS[\s\S]*16:00 às 16:30/);
+  assert.equal(await avaliar("document.querySelector('dialog [name=dia]').value"), amanha);
+  await preencher('17:00', '17:30');
+  const janelaNova = await campoOs('os_janela');
+  assert.equal(janelaNova[0], true); assert.match(janelaNova[1], /17:00 às 17:30/);
+  assert.equal((await campoOs('os_numero'))[1], numeroVisita, 'remarcar não abre outra OS');
 
   // A mesma interface, com a disponibilidade que o servidor informa em modo IXC.
   // As consultas continuam no servidor simulado durante o teste.

@@ -103,6 +103,7 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   assert.equal(falhas.listar().length, 7, 'OS que deu certo não gera falha');
   assert.equal(atendimentos, 0, 'desligado: não abre atendimento');
   const doEndereco = (p) => ['origem_endereco', 'endereco', 'bairro', 'id_cidade', 'complemento', 'referencia', 'latitude'].map((k) => p[k]);
+  assert.doesNotMatch(enviado.mensagem, /Opa/);
   assert.deepEqual(doEndereco(enviado), ['C', 'SP Osasco 06010-000 Centro - Rua das Flores, 120', 'Centro', '3653', 'Casa 2', undefined, '-23.5'], 'a OS leva o endereço do cadastro, como na tela do IXC');
 
   // Remarcar: só com o horário que a pessoa viu, e conferindo o que ficou gravado
@@ -151,9 +152,11 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   // OS recusada depois do atendimento: a nova tentativa usa o mesmo
   aoAbrirAtendimento = abrirAt;
   aoGravar = contar(() => [200, { type: 'error', message: 'Recusada' }]);
-  assert.equal((await abrir('t4')).estado, 'recusada');
+  assert.equal((await ordens.abrirOs('10', { ...corpo('t4'), protocoloOpa: 'OPA20261234567' }, usuario, token)).estado, 'recusada');
   aoGravar = contar((p) => { os_.push({ ...p, id: '911' }); return [200, { type: 'success', id: '911' }]; });
-  const ligada = await abrir('t4');
+  await assert.rejects(ordens.abrirOs('10', { ...corpo('t4'), protocoloOpa: 'OPA 1;x' }, usuario, token), /Confira o protocolo do Opa/);
+  const ligada = await ordens.abrirOs('10', { ...corpo('t4'), protocoloOpa: ' OPA20261234567 ' }, usuario, token);
+  assert.match(enviado.mensagem, /Período combinado: Amanhã de manhã\nProtocolo Opa: OPA20261234567$/);
   assert.deepEqual([ligada.estado, ligada.atendimentoIxc, enviado.id_ticket, atendimentos], ['confirmada', { id: '500', protocolo: '20261229000000000500' }, '500', 1]);
   assert.deepEqual([pedidoAt.id_assunto, pedidoAt.titulo, pedidoAt.id_ticket_setor, pedidoAt.id_usuarios, pedidoAt.id_login, pedidoAt.id_contrato], ['5', 'Reparo', '4', '1', '30', '10'], 'no nome de quem abre');
   assert.equal(pedidoAt.menssagem, enviado.mensagem);

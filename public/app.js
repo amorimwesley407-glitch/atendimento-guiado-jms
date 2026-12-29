@@ -728,9 +728,12 @@
   function camposHtml(t) {
     const campos = camposVisiveis(t);
     if (!campos.length) return '';
+    // OS confirmada pelo painel: mudar aqui não mudaria a OS no IXC. À mão, só quando ela foi aberta por lá
+    const c = st.campos; const daOs = c.os_numero && c.os_confirmado === c.os_numero && c.os_estado;
+    const doPainel = { os_numero: daOs, os_janela: daOs && c.os_agendada };
     return `<div class="painel"><h3>${esc(t.camposTitulo || 'Registro')}</h3>
       ${campos.map((c) => `<label class="campo"><span>${esc(c.label)}</span>
-        <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}" ${st.tela === 's49' ? 'readonly' : ''}></label>${c.id === 'me_cidade' ? `<p class="erro" id="erro-cidade" role="alert" ${erroCidade() ? '' : 'hidden'}>${esc(erroCidade())}</p>` : ''}`).join('')}
+        <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}" ${st.tela === 's49' || doPainel[c.id] ? 'readonly' : ''}></label>${doPainel[c.id] ? `<p class="dica">Preenchido pelo painel.${c.id === 'os_janela' && st.tela === 's17' ? ' Para mudar o horário, use “Remarcar visita”.' : ''}</p>` : ''}${c.id === 'me_cidade' ? `<p class="erro" id="erro-cidade" role="alert" ${erroCidade() ? '' : 'hidden'}>${esc(erroCidade())}</p>` : ''}`).join('')}
     </div>`;
   }
 
@@ -1469,7 +1472,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return `<div class="painel painel-abrir-os"><h3>Ordem de serviço e agendamento</h3>
       ${resultado ? `<div class="os-confirmada"><span>${icone('check')} ${agendada ? 'Visita agendada' : resultado === 'existente' ? 'OS já existente' : situ.simulada ? 'OS simulada criada' : 'OS criada no IXC'}</span><strong>#${esc(numero)}</strong><button class="mini" data-acao="copiar-texto" data-texto="${esc(numero)}">${icone('copiar')} Copiar número</button></div>${st.campos.os_atendimento ? `<p class="dica os-atendimento">Ligada ao atendimento <b>#${esc(st.campos.os_atendimento.id)}</b>${st.campos.os_atendimento.protocolo ? ` · Protocolo ${esc(st.campos.os_atendimento.protocolo)}` : ''}</p>` : ''}${agendada ? `<div class="os-horario-confirmado"><b>${esc(st.campos.os_janela)}</b>${st.campos.responsavel ? `<small>${esc(st.campos.responsavel)}</small>` : ''}</div>` : '<p class="dica">A OS está registrada. Confirme a data e o horário da visita.</p>'}` : `<p class="dica">Prepare a OS e selecione um horário disponível na agenda.</p>${situ.habilitada === false ? `<p class="aviso">${esc(situ.mensagem)}</p>` : `<button class="primario" data-acao="os-preparar" ${st.osCarregando ? 'disabled' : ''}>${icone('mais')} ${st.osCarregando ? 'Consultando dados…' : 'Preparar abertura de OS'}</button>`}`}
       ${podeAgendarExistente ? `<button class="${resultado ? 'primario' : 'secundario'}" data-acao="os-agendar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Agendar OS #${esc(numero)}</button>` : ''}
-      ${st.tela === 's52' && agendada && situ.agendaHabilitada ? `<button class="secundario" data-acao="os-remarcar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Remarcar visita</button>` : ''}
+      ${['s17', 's52'].includes(st.tela) && agendada && situ.agendaHabilitada ? `<button class="secundario" data-acao="os-remarcar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Remarcar visita</button>` : ''}
       ${st.osErro ? `<p class="aviso" role="alert">${esc(st.osErro)}</p>` : ''}</div>`;
   }
 
@@ -1559,7 +1562,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (ordem.agendamento && !remarcar) return aplicarOs({ estado: 'existente', osId: numero, agendada: true, agendamento: ordem.agendamento, periodo: ordem.agendamento.periodo }, '', dados.tecnicos.find((t) => t.id === ordem.idTecnico)?.nome);
       const opcoes = dados.tecnicos.map((t) => `<option value="${esc(t.id)}" ${t.id === ordem.idTecnico ? 'selected' : ''}>${esc(t.nome)}</option>`).join('');
       render();
-      const dialog = abrirJanela(`${antes ? 'Remarcar' : 'Agendar'} OS #${numero}`, `<p class="dica">${esc(ordem.assunto)} · contrato ${esc(contrato)}${antes ? `<br>Hoje está em ${esc(antes.periodo)}` : ''}</p><label class="campo"><span>Técnico responsável</span><select name="tecnico" required><option value="">Selecione…</option>${opcoes}</select></label>${daMudanca ? camposAgendaOs(true, antes?.dia || st.campos.me_dia || dataLocal(new Date()), antes ? '' : valorCampo('me_hora')) : camposAgendaOs(true, st.agenda?.dia || dataLocal(new Date()))}<label class="check sob"><input type="checkbox" name="confirmado" required> Conferi o horário e confirmei a visita com o cliente.</label>`, antes ? 'Remarcar visita' : 'Confirmar agendamento', async (d) => {
+      const dialog = abrirJanela(`${antes ? 'Remarcar' : 'Agendar'} OS #${numero}`, `<p class="dica">${esc(ordem.assunto)} · contrato ${esc(contrato)}${antes ? `<br>Hoje está em ${esc(antes.periodo)}` : ''}</p><label class="campo"><span>Técnico responsável</span><select name="tecnico" required><option value="">Selecione…</option>${opcoes}</select></label>${daMudanca ? camposAgendaOs(true, antes?.dia || st.campos.me_dia || dataLocal(new Date()), antes ? '' : valorCampo('me_hora')) : camposAgendaOs(true, antes?.dia || st.agenda?.dia || dataLocal(new Date()))}<label class="check sob"><input type="checkbox" name="confirmado" required> Conferi o horário e confirmei a visita com o cliente.</label>`, antes ? 'Remarcar visita' : 'Confirmar agendamento', async (d) => {
         if (st !== pedido || String(st.contrato?.id) !== contrato) throw new Error('O atendimento mudou.');
         const resultado = await apiGravar(`/api/contratos/${contrato}/os/agendar`, { ...d, osId: numero, atendimento: idDaOs(), confirmado: d.confirmado === 'on', ...(antes ? { remarcarDe: antes.dataInicio } : {}) });
         aplicarOs(resultado, '', dados.tecnicos.find((t) => t.id === (resultado.idTecnico || d.tecnico))?.nome);
@@ -1602,9 +1605,13 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         ${dados.agendaHabilitada ? camposAgendaOs(querAgendar, querAgendar ? (daMudanca && st.campos.me_dia) || st.agenda?.dia || dataLocal(new Date()) : '', daMudanca ? valorCampo('me_hora') : '') : ''}
         ${!querAgendar ? `<label class="campo"><span>${dados.agendaHabilitada ? 'Período ou prazo, se abrir sem agendamento' : 'Período combinado'}</span><input name="periodo" value="${esc(periodo)}" maxlength="120" ${dados.agendaHabilitada ? '' : 'required'} placeholder="Ex.: retorno amanhã"></label>` : ''}
         <label class="campo"><span>${daMudanca ? 'Texto da OS' : 'Relato, diagnóstico e testes'}</span><textarea name="relato" required maxlength="3500" rows="5">${esc(daMudanca ? textoOsMudanca(false) : relatoParaOs())}</textarea></label>
+        <label class="campo"><span>Protocolo do Opa (opcional)</span><input name="protocoloOpa" maxlength="40" value="${esc(protocoloOpa())}" placeholder="Ex.: OPA20261234567" autocomplete="off"></label>
         <p class="dica sob">${dados.agendaHabilitada ? 'Se houver uma OS aberta para o mesmo assunto e login, o painel reaproveitará o registro. Confira a data e o horário com o cliente.' : 'A OS será aberta com o período registrado. O agendamento precisa ser confirmado no IXC.'}${dados.ligaAtendimento ? ' O atendimento é aberto junto e fica ligado à OS.' : ''}</p>
         <label class="check"><input type="checkbox" name="confirmado" required> Conferi os dados e autorizo ${querAgendar ? 'a abertura e o agendamento' : 'a operação'} da OS.</label>`, querAgendar ? 'Abrir e agendar OS' : 'Confirmar abertura', async (d) => {
         if (st !== pedido || String(st.contrato?.id) !== contrato || st.tela !== telaInicial) throw new Error('O atendimento mudou. Abra a conferência novamente.');
+        const opa = String(d.protocoloOpa || '').trim();
+        if (!formatoOpa.test(opa)) throw new Error('Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.');
+        if (opa) st.campos.opa_protocolo = opa; // já aparece preenchido na finalização
         const resultado = await apiGravar(`/api/contratos/${contrato}/os/abrir`, { ...d, confirmado: d.confirmado === 'on', atendimento: idDaOs() });
         if (st !== pedido || String(st.contrato?.id) !== contrato) return;
         if (resultado.estado === 'recusada') throw new Error(resultado.motivo);
@@ -2242,7 +2249,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
 
   // Digitado pelo atendente. Nada é consultado nem enviado ao Opa Suite
   const protocoloOpa = () => String(st.campos.opa_protocolo || '').trim();
-  const protocoloValido = () => /^[\w./-]{0,40}$/.test(protocoloOpa());
+  const formatoOpa = /^[\w./-]{0,40}$/;
+  const protocoloValido = () => formatoOpa.test(protocoloOpa());
 
   const MENSAGEM_OPA = {
     ok: ['ok', 'Protocolo encontrado, é deste cliente.'],
