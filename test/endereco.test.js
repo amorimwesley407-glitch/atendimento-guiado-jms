@@ -62,7 +62,11 @@ test('simulado: troca no cadastro ou no contrato, corrige, avisa outros contrato
 });
 
 test('IXC: preserva o resto do cadastro, relê e pausa se algo a mais mudar', async (t) => {
-  const cliente = { id: '1', razao: 'Teste', senha: 'segredo', endereco: 'Rua Velha', numero: '1', bairro: 'Centro', cidade: '3653', uf: '4', cep: '06010-000', complemento: '', referencia: 'ao lado', bloco: '', apartamento: '', id_condominio: '0', latitude: '-23.5', longitude: '-46.7', endereco_cob: 'Cobrança', ultima_atualizacao: '1' };
+  const cliente = { id: '1', razao: 'Teste', senha: 'segredo', endereco: 'Rua Velha', numero: '1', bairro: 'Centro', cidade: '3653', uf: '4', cep: '06010-000', complemento: '', referencia: 'ao lado', bloco: '', apartamento: '', id_condominio: '0', latitude: '-23.5', longitude: '-46.7', endereco_cob: 'Cobrança', data_nascimento: '1990-05-17', crm_data_novo: '2025-03-07', data_admissao: '0000-00-00', ultima_atualizacao: '1' };
+  // Como o IXC real: lê a data pela posição dd/mm/aaaa, venha como vier
+  const lerData = (s) => { const [a, m, d] = `${s.slice(6, 10)}-${s.slice(3, 5)}-${s.slice(0, 2)}`.split('-').filter(Boolean).map(Number); return `${String(a).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
+  const comoIxc = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, /data_/.test(k) && !v.startsWith('0000') ? lerData(v) : v]));
+  assert.equal(lerData('2025-03-07'), '0003-07-05'); // o estrago visto no cadastro de teste
   const tabelas = { cliente: [cliente], cliente_contrato: [{ id: '10', id_cliente: '1', status: 'A', endereco_padrao_cliente: 'S', endereco: '' }], cidade: [{ id: '3653', nome: 'Osasco', uf: '4' }] };
   let aoGravar; const gravacoes = [];
   const ixc = http.createServer(async (req, res) => {
@@ -95,16 +99,24 @@ test('IXC: preserva o resto do cadastro, relê e pausa se algo a mais mudar', as
   assert.match(m('falhas-os').listar()[0].causa, /não guardou como pedido: endereco/);
   assert.doesNotMatch(JSON.stringify(m('falhas-os').listar()), /Rua Nova|Rua Velha/);
 
-  aoGravar = (p) => { Object.assign(cliente, p, { ultima_atualizacao: '2' }); return [200, { type: 'success' }]; };
+  aoGravar = (p) => { Object.assign(cliente, comoIxc(p), { ultima_atualizacao: '2' }); return [200, { type: 'success' }]; };
   assert.equal((await trocar()).estado, 'confirmada');
   const [metodo, url, credencial, enviado] = gravacoes.at(-1);
   assert.deepEqual([metodo, url], ['PUT', '/webservice/v1/cliente/1']);
   assert.equal(credencial, `Basic ${Buffer.from('1:y').toString('base64')}`);
   assert.deepEqual([enviado.razao, enviado.endereco_cob, enviado.referencia, enviado.latitude], ['Teste', 'Cobrança', '', '']);
+  assert.deepEqual([enviado.data_nascimento, enviado.data_admissao], ['17/05/1990', '0000-00-00']);
+  assert.deepEqual([cliente.data_nascimento, cliente.crm_data_novo, cliente.senha], ['1990-05-17', '2025-03-07', 'segredo']);
   assert.equal((await endereco.desfazer('10', { confirmado: true }, usuario, token)).estado, 'confirmada');
   assert.deepEqual([cliente.endereco, cliente.referencia, cliente.latitude], ['Rua Velha', 'ao lado', '-23.5']);
 
-  aoGravar = (p) => { Object.assign(cliente, p, { senha: 'outra' }); return [200, { type: 'success' }]; };
+  // Endereço no próprio contrato: parado no uso normal até ser testado de verdade
+  const contrato = tabelas.cliente_contrato[0]; Object.assign(contrato, { endereco_padrao_cliente: 'N', endereco: 'Rua Própria' });
+  config.endereco.modo = 'tela';
+  await assert.rejects(trocar(), /endereço próprio/);
+  config.endereco.modo = 'teste'; Object.assign(contrato, { endereco_padrao_cliente: 'S', endereco: '' });
+
+  aoGravar = (p) => { Object.assign(cliente, comoIxc(p), { senha: 'outra' }); return [200, { type: 'success' }]; };
   const r = await trocar();
   assert.equal(r.estado, 'incerta'); assert.match(r.motivo, /mudou outros dados/);
   assert.match(m('falhas-os').listar()[0].causa, /outros campos: senha/);

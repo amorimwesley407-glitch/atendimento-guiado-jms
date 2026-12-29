@@ -15,13 +15,15 @@ const normal = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/
 const digitos = (v) => String(v ?? '').replace(/\D/g, '');
 const CAMPOS = ['endereco', 'numero', 'bairro', 'cidade', 'uf', 'cep', 'complemento', 'referencia', 'bloco', 'apartamento', 'latitude', 'longitude'];
 
-function situacao(idCliente = '') {
+function situacao(idCliente = '', tabela = '') {
   if (!config.usarIxc) return { habilitada: true, simulada: true, mensagem: '' };
   const c = config.endereco;
   let mensagem = '';
   if (travada) mensagem = travada;
   else if (!['tela', 'teste'].includes(c.modo) || !c.token) mensagem = 'A troca do endereço pelo painel ainda não foi liberada pelo administrador.';
   else if (c.modo === 'teste' && idCliente && idCliente !== c.clienteTeste) mensagem = 'A troca do endereço está em teste, liberada só para um cliente.';
+  // O contrato tem muito mais datas (vencimento, bloqueio): só libera depois de testado no IXC real
+  else if (c.modo === 'tela' && tabela === 'cliente_contrato') mensagem = 'Este contrato tem endereço próprio, e a troca nele ainda não foi testada no IXC. Peça ao responsável para trocar.';
   return { habilitada: !mensagem, simulada: false, mensagem };
 }
 
@@ -107,9 +109,15 @@ async function conferir(contrato, corpo, token) {
   return {
     noContrato: ctx.tabela === 'cliente_contrato', atual: await legivel(ctx.registro), novo: await legivel({ ...novo.campos, cidade: novo.nomeCidade }),
     confere: confere(ctx.registro, novo.campos), igual: !diferentes(ctx.registro, daTabela(novo.campos, ctx.registro)).length,
-    outros: ctx.outros, podeDesfazer: Boolean(paraDesfazer(contrato, ctx)), gravacao: situacao(ctx.idCliente),
+    outros: ctx.outros, podeDesfazer: Boolean(paraDesfazer(contrato, ctx)), gravacao: situacao(ctx.idCliente, ctx.tabela),
   };
 }
+
+// O IXC devolve aaaa-mm-dd, mas só entende dd/mm/aaaa na gravação: reenviar como veio estraga a data (visto no cadastro de teste em 2026-12-28)
+const datasParaGravar = (registro) => Object.fromEntries(Object.entries(registro).map(([k, v]) => {
+  const d = !k.includes('senha') && /^(\d{4})-(\d{2})-(\d{2})( \d{2}:\d{2}:\d{2})?$/.exec(String(v ?? ''));
+  return [k, d && d[1] !== '0000' ? `${d[3]}/${d[2]}/${d[1]}${d[4] || ''}` : v];
+}));
 
 /** Grava só os campos do endereço e relê para provar que nada mais mudou */
 async function gravar(ctx, campos, anotar) {
@@ -119,7 +127,7 @@ async function gravar(ctx, campos, anotar) {
   if (!antes || diferentes(antes, Object.fromEntries(CAMPOS.filter((k) => k in ctx.registro).map((k) => [k, ctx.registro[k]]))).length) throw erro('O cadastro mudou no IXC agora há pouco. Confira o endereço e tente de novo.', 409);
   try {
     const { id: _, ...cadastro } = antes;
-    const resposta = await servicos.fonte.requisicao(`${tabela}/${chave}`, { ...cadastro, ...campos }, { metodo: 'PUT', token: config.endereco.token });
+    const resposta = await servicos.fonte.requisicao(`${tabela}/${chave}`, { ...datasParaGravar(cadastro), ...campos }, { metodo: 'PUT', token: config.endereco.token });
     if (resposta?.type === 'error') { anotar('recusada', resposta.message); return { estado: 'recusada', motivo: 'O IXC recusou a troca do endereço. Nada foi alterado. Avise o administrador.' }; }
     const depois = await um(tabela, chave);
     if (!depois) throw new Error('Não consegui reler o cadastro depois de gravar');
@@ -146,7 +154,7 @@ async function comTrava(contrato, corpo, token, fazer) {
   if (emCurso.has(chave)) throw erro('Já existe uma troca em andamento para este cadastro.', 409);
   emCurso.add(chave);
   try {
-    const s = situacao(ctx.idCliente);
+    const s = situacao(ctx.idCliente, ctx.tabela);
     if (!s.habilitada) throw erro(s.mensagem, 403);
     if (ctx.outros.length && corpo.outrosConfirmados !== true) throw erro('Confirme que os outros contratos também mudam de endereço.', 409);
     return await fazer(ctx);
