@@ -43,6 +43,11 @@ window.REGRAS_CANCELAMENTO = {
   multaEquipamento: 500, // não devolvido ou danificado, em reais
 };
 
+// Mudança de endereço (telas 50 a 54). Regra vista num atendimento de 28/12/2026: se passar a ter taxa, altere aqui.
+window.REGRAS_MUDANCA = {
+  textoCusto: 'A mudança de endereço não tem custo.',
+};
+
 // Venda (telas 19 a 25 e 27). A taxa de quem é reprovado no crédito e os meses de fidelidade vêm de REGRAS_CANCELAMENTO.
 // Planos e preços de jmstelecom.net.br em 28/12/2026. Se o site mudar, altere aqui também: o painel não lê o site.
 window.COMERCIAL = {
@@ -529,11 +534,97 @@ window.FLUXO = {
 
   // ---------------- FLUXOS DAS PRÓXIMAS ETAPAS ----------------
   pendente_contratos: {
-    num: '26', etapa: 4, area: 'Contratos', titulo: 'Solicitação contratual',
-    fala: 'Vou verificar as condições do seu contrato e orientar você sobre as opções disponíveis, sem realizar alteração sem sua confirmação.',
-    aviso: 'Mudança de endereço, alteração de plano e suspensão entram na etapa 3. Por enquanto, registre e encaminhe.',
-    campos: [{ id: 'contratual', label: 'O que o cliente deseja', placeholder: 'Ex.: mudança para Rua X, 50 em janeiro' }],
-    botao: 'Encaminhar', next: 's45',
+    num: '26', etapa: 4, area: 'Contratos', titulo: 'O que o cliente quer mudar?',
+    fala: 'Claro, posso ajudar com isso. O que você gostaria de mudar no seu contrato? Nada será alterado sem a sua confirmação.',
+    campos: [{ id: 'contratual', label: 'Detalhes do pedido (opcional)', placeholder: 'Ex.: quer suspender durante uma viagem em janeiro' }],
+    opcoesTitulo: 'Tipo de alteração',
+    opcoes: [
+      { label: 'Mudança de endereço', desc: 'Levar a internet para outro endereço', next: 's50', resultado: '' },
+      { label: 'Outra alteração', desc: 'Plano, suspensão ou titularidade: registrar e encaminhar', next: 's45', resultado: '' },
+    ],
+    botao: 'Continuar',
+  },
+
+  // ---------------- MUDANÇA DE ENDEREÇO (a OS abre pelo painel quando GRAVACAO_OS está liberada; o endereço do contrato é trocado no IXC) ----------------
+  s50: {
+    num: '50', etapa: 4, area: 'Mudança de endereço', titulo: 'Endereço novo e cobertura', tipo: 'mudancaEndereco',
+    fala: 'Vamos cuidar da sua mudança. Pode me passar o endereço novo completo, com o número da casa, o bairro e o CEP? Vou verificar se temos cobertura no local.',
+    aviso: 'O painel não consulta a cobertura. Confira do jeito que a JMS já faz hoje, antes de combinar a visita.',
+    info: (st) => [['Endereço atual', st.resumo?.contrato?.endereco || st.contrato?.endereco || '—']],
+    campos: [
+      { id: 'me_endereco', label: 'Rua e número', placeholder: 'Ex.: Rua das Flores, 120', obrigatorio: true },
+      { id: 'me_bairro', label: 'Bairro e cidade', placeholder: 'Ex.: Centro, Osasco', obrigatorio: true },
+      { id: 'me_cep', label: 'CEP', placeholder: 'Ex.: 06000-000', obrigatorio: true, digitos: [8, 8], falta: 'Confira o CEP: são 8 números.' },
+      { id: 'me_complemento', label: 'Complemento ou referência (opcional)', placeholder: 'Ex.: casa 2, perto do mercado' },
+    ],
+    opcoesTitulo: 'Resultado da cobertura',
+    opcoes: [
+      { label: 'Tem cobertura', desc: 'Explicar as condições da mudança', next: 's51', resultado: '' },
+      { label: 'Não tem cobertura', desc: 'Ver o que o cliente prefere fazer', next: 's54', resultado: '' },
+      { label: 'Precisa verificar', desc: 'Encaminhar à equipe responsável, sem prometer', next: 's45', resultado: '' },
+    ],
+    botao: 'Registrar cobertura',
+  },
+
+  s51: {
+    num: '51', etapa: 4, area: 'Mudança de endereço', titulo: 'Explicar as condições', tipo: 'mudancaCondicoes',
+    fala: () => `Boa notícia: temos cobertura no endereço novo. ${window.REGRAS_MUDANCA.textoCusto} Você só precisa levar o aparelho da internet, com a fonte de energia. O técnico faz o cabeamento no local. Podemos marcar?`,
+    aviso: 'Se o cliente também quiser trocar de plano, ou se houver dúvida sobre valores, confirme com o responsável antes de prometer.',
+    info: (st) => [['Plano atual', st.contrato?.plano || '—'], ['Endereço novo', [st.campos?.me_endereco, st.campos?.me_bairro].filter(Boolean).join(' · ') || '—']],
+    opcoesTitulo: 'Resposta do cliente',
+    opcoes: [
+      { label: 'Aceitou', desc: 'Combinar a visita', next: 's52', resultado: '',
+        checks: ['Cliente sabe do custo informado', 'Cliente sabe que precisa levar o aparelho e a fonte'] },
+      { label: 'Vai pensar', desc: 'Registrar. Para falar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
+      { label: 'Não quer mais mudar', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar resposta',
+  },
+
+  s52: {
+    num: '52', etapa: 4, area: 'Mudança de endereço', titulo: 'Combinar a visita', tipo: 'mudancaVisita',
+    fala: 'Quem vai receber o técnico, e qual é o telefone dessa pessoa? Vou combinar o dia com você. O horário é uma previsão, e o técnico entra em contato antes de chegar.',
+    campos: [
+      { id: 'me_recebe', label: 'Quem vai receber o técnico', placeholder: 'Nome da pessoa', obrigatorio: true },
+      { id: 'me_telefone', label: 'Telefone dessa pessoa, com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, digitos: [10, 13], falta: 'Informe o telefone com DDD.' },
+      { id: 'me_obs', label: 'Observação para o técnico (opcional)', placeholder: 'Ex.: só pode depois das 13h' },
+      { id: 'os_numero', label: 'Número da OS', placeholder: 'Preenchido ao abrir a OS pelo painel', obrigatorio: true, digitos: [1, 15], falta: 'Confira o número da OS: use só números.' },
+    ],
+    checks: ['OS de mudança de endereço aberta, com o mesmo dia e horário', 'Mensagem enviada e confirmada pelo cliente'],
+    opcoesTitulo: 'Depois da visita',
+    opcoes: [
+      { label: 'Criar lembrete para conferir', desc: 'Volta em "Em andamento" depois da visita, para confirmar com o cliente', next: 's53', agendar: true },
+      { label: 'Finalizar sem lembrete', desc: 'Só se outra pessoa já vai acompanhar', next: 's46', resultado: 'Encaminhado / agendado' },
+    ],
+    botao: 'Confirmar visita',
+  },
+
+  s53: {
+    num: '53', etapa: 4, area: 'Mudança de endereço', titulo: 'Conferir a mudança depois da visita', tipo: 'mudancaConferencia',
+    fala: 'Olá, {primeiroNome}! Aqui é da JMS. Quero saber se deu tudo certo com a mudança. A internet está funcionando bem no endereço novo?',
+    aviso: 'Confira a OS no IXC antes de falar com o cliente. Se o endereço do contrato ainda for o antigo, confirme com o responsável quem faz a troca.',
+    info: (st) => [['Visita combinada', st.campos?.me_combinado || '—'], ['OS', st.campos?.me_os || '—'], ['Endereço novo', [st.campos?.me_endereco, st.campos?.me_bairro].filter(Boolean).join(' · ') || '—'], ['Endereço no contrato', st.resumo?.contrato?.endereco || '—']],
+    opcoesTitulo: 'Como ficou?',
+    opcoes: [
+      { label: 'Mudança concluída', desc: 'Internet funcionando no endereço novo', next: 's46', resultado: 'Resolvido e confirmado',
+        checks: ['Cliente confirmou que a internet está funcionando', 'Endereço do contrato conferido no IXC, ou avisado ao responsável'] },
+      { label: 'Visita remarcada ou não realizada', desc: 'Combinar outro dia e avisar o cliente', next: 's52', resultado: '' },
+      { label: 'Internet com problema', desc: 'Abrir o suporte técnico', next: 's05', resultado: '' },
+    ],
+    botao: 'Registrar conferência',
+  },
+
+  s54: {
+    num: '54', etapa: 4, area: 'Mudança de endereço', titulo: 'Endereço novo sem cobertura',
+    fala: 'Neste momento não temos cobertura no endereço novo. Quero ver com você o que fica melhor para o seu contrato.',
+    aviso: 'Não prometa data de cobertura nem isenção de multa. Se o cliente perguntar sobre valores, confirme com o responsável.',
+    opcoesTitulo: 'O que o cliente prefere?',
+    opcoes: [
+      { label: 'Falar com o responsável', desc: 'Encaminhar para analisar as opções', next: 's45', resultado: '' },
+      { label: 'Manter no endereço atual', desc: 'Registrar e finalizar, sem alterar o contrato', next: 's46', resultado: 'Pedido concluído' },
+      { label: 'Cancelar o contrato', desc: 'Abrir o procedimento de cancelamento', next: 's42', resultado: '' },
+    ],
+    botao: 'Registrar escolha',
   },
 
   // ---------------- COMERCIAL (o painel não grava: prospecção, cadastro, contrato e OS são feitos no IXC) ----------------
@@ -749,7 +840,7 @@ window.FLUXO = {
     opcoesTitulo: 'Qual é a decisão do cliente?',
     opcoes: [
       { label: 'Deseja cancelar', desc: 'Seguir na hora, sem nova tentativa', next: 's44', resultado: 'Pedido concluído' },
-      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => (st.motivoCancelamento === 'tecnico' ? 's05' : 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
+      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => ({ tecnico: 's05', mudanca: 's50' }[st.motivoCancelamento] || 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
       { label: 'Aceitou a solução e quer manter', desc: 'Confirmar a condição combinada e finalizar', next: 's46', resultado: 'Resolvido e confirmado' },
     ],
     botao: 'Registrar decisão',

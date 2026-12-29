@@ -196,6 +196,21 @@ para o cliente. Nada é gravado no IXC: o atendente registra o pedido lá.
 Os valores e prazos vêm do regulamento das ofertas no site e ficam em
 `window.REGRAS_CANCELAMENTO`, no `public/flows.js`.
 
+## Mudança de endereço
+
+Em **Alteração / mudança > Mudança de endereço** (telas 50 a 54): endereço novo e cobertura, condições,
+quem recebe o técnico, dia e previsão de horário. **Preparar abertura de OS** abre e agenda a OS, e
+**Remarcar visita** muda o horário dela. A mensagem para o cliente sai com o horário da OS.
+
+Sem `GRAVACAO_OS` liberada (o padrão no IXC real), o painel mostra o texto pronto: o atendente abre a OS no IXC
+e digita o número. O endereço do contrato é trocado no IXC.
+
+O lembrete aparece em **Em andamento** depois da visita, para confirmar com o cliente. Se a visita for
+remarcada, a mensagem muda para "remarcada" e o painel pede a confirmação de novo.
+
+O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. Plano, suspensão e
+titularidade ainda são registrados e encaminhados.
+
 ## Endereço do contrato
 
 Cada contrato mostra o próprio endereço. Quando, no IXC, ele está marcado para usar o
@@ -357,11 +372,11 @@ public/styles.css  visual
 - Financeiro: boletos em aberto, Pix copia e cola, linha digitável e PDF (telas 28 a 33)
 - Encaminhamento (45) e finalização (46) com resumo pronto para colar no Opa/IXC
 - Comercial (telas 19 a 25 e 27), cobrança, pós-venda e cancelamento
-- Contratos: tela provisória com registro manual
+- Contratos: mudança de endereço. Plano, suspensão e titularidade com registro manual
 
 ## Próximas etapas
 
 - **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), validar a abertura e o agendamento reais de OS,
   reboot da ONU, desbloqueio de confiança, ocorrência na região, viabilidade.
-- **Etapa 3:** fluxo de contratos completo.
+- **Etapa 3:** roteiros de plano, suspensão e troca de titularidade.
 - **Etapa 4:** integração com o Opa Suite (enviar mensagens direto no chat).

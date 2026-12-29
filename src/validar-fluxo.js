@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
-const TELAS_FIXAS = ['s01', 's04', 's06', 's19', 's34', 's40', 's41', 's46']; // usadas diretamente pelo app.js
+const TELAS_FIXAS = ['s01', 's04', 's06', 's19', 's34', 's40', 's41', 's46', 's52', 's53']; // usadas diretamente pelo app.js
 // O programa depende destes passos: só os textos são livres
 const PASSOS_ONU = {
   instalacao: ['onu', 'login', 'dados', 'conferir', 'gravar', 'final'],
@@ -30,8 +30,9 @@ function validarFluxo(arquivo = ARQUIVO) {
   let cancelamento;
   let cobranca;
   let comercial;
+  let mudanca;
   try {
-    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento, REGRAS_COBRANCA: cobranca, COMERCIAL: comercial } = carregar(arquivo));
+    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento, REGRAS_COBRANCA: cobranca, COMERCIAL: comercial, REGRAS_MUDANCA: mudanca } = carregar(arquivo));
   } catch (e) {
     const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
     return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
@@ -76,6 +77,8 @@ function validarFluxo(arquivo = ARQUIVO) {
   }
   if (!Array.isArray(comercial?.vencimentos) || !comercial.vencimentos.length || comercial.vencimentos.some((d) => !(Number.isInteger(d) && d >= 1 && d <= 31))) erros.push('Comercial: "vencimentos" precisa ser uma lista de dias, de 1 a 31');
   if (!comercial?.textoMulta) erros.push('Comercial: falta o "textoMulta"');
+
+  if (!mudanca?.textoCusto) erros.push('Mudança de endereço: falta o "textoCusto" (window.REGRAS_MUDANCA)');
 
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);
 

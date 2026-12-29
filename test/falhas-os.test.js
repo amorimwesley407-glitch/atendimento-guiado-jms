@@ -86,4 +86,15 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   aoGravar = (p) => { os_.push({ ...p, id: '902' }); return [200, { type: 'success', id: '902' }]; };
   assert.equal((await abrir('a7')).estado, 'confirmada');
   assert.equal(falhas.listar().length, 7, 'OS que deu certo não gera falha');
+
+  // Remarcar: só com o horário que a pessoa viu, e conferindo o que ficou gravado
+  Object.assign(os_[0], { status: 'AG', data_agenda: `${dia} 09:00:00`, data_agenda_final: `${dia} 09:30:00` });
+  let gravacoes = 0;
+  aoGravar = (p) => { gravacoes++; Object.assign(os_[0], p); return [200, { type: 'success' }]; };
+  const remarcar = (extra) => ordens.agendarOs('10', { ...corpo('a8'), dia, horaInicio: '14:00', horaFim: '14:30', osId: '902', ...extra }, usuario, token);
+  assert.equal((await remarcar({})).estado, 'existente', 'sem pedir para remarcar, mantém o horário');
+  await assert.rejects(remarcar({ remarcarDe: `${dia} 08:00:00` }), /mudou no IXC/);
+  assert.equal(gravacoes, 0);
+  const nova = await remarcar({ remarcarDe: `${dia} 09:00:00` });
+  assert.deepEqual([nova.estado, nova.agendamento.inicio, os_[0].data_agenda, gravacoes], ['confirmada', '14:00', `${dia} 14:00:00`, 1]);
 });

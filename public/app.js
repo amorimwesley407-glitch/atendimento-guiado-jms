@@ -278,6 +278,11 @@
       const falta = faltaVenda(t);
       if (falta) return [false, falta];
     }
+    if (TELAS_MUDANCA.includes(t.tipo)) {
+      prepararMudanca(t);
+      const falta = faltaMudanca(t);
+      if (falta) return [false, falta];
+    }
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.tipo === 'visita' && (!/^[1-9]\d*$/.test(String(st.campos.os_numero || '').trim()) || !String(st.campos.os_janela || '').trim())) return [false, 'Informe o número da OS e o período combinado.'];
     if (t.tipo === 'desbloqueio' && !usoDesbloqueio()) return [false, 'Informe quando o desbloqueio foi usado.'];
@@ -349,6 +354,7 @@
       if (t.opcoes[st.selecao[st.tela]].agendar) passo.campos.push(`Liberado até: ${diaBr(fimDesbloqueio())}`);
     }
     if (TELAS_VENDA.includes(t.tipo)) passo.campos.push(...registroVenda(t));
+    if (t.tipo === 'mudancaVisita') passo.campos.unshift(`Visita: ${lerVisitaMudanca().quando}`);
     if (t.tipo === 'credito') { // o resumo vai para o Opa: leva a condição, não o resultado da análise
       passo.titulo = 'Condições da instalação';
       if (['aprovado', 'reprovado'].includes(t.opcoes[st.selecao[st.tela]].valor)) passo.escolha = t.opcoes[st.selecao[st.tela]].valor === 'aprovado' ? 'Instalação grátis' : `Taxa de ${brl(window.REGRAS_CANCELAMENTO.taxaComDesconto)}`;
@@ -406,10 +412,12 @@
     const [ok] = podeAvancar();
     if (!ok) return;
     const t = tela();
-    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio }[t.tipo]();
+    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca }[t.tipo]();
     const categoria = st.tela === 's04' ? categoriasTicket[t.opcoes[st.selecao.s04]?.next] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
     if (categoria && !await registrarTicket(categoria)) return;
     registrarPasso();
+    // Problema depois da mudança: a visita de reparo é outra OS, não a da mudança
+    if (t.tipo === 'mudancaConferencia' && t.opcoes[st.selecao[st.tela]].next === 's05') { limparDadosOs(); st.campos.os_apos_mudanca = true; }
     direcao = 1;
     const next = proximaTela();
     if (t.tipo === 'finalizacao' && !next) {
@@ -596,7 +604,7 @@
   let numeroBusca = 0;
   function limparDadosOs() {
     if (st.campos.os_estado === 'confirmada' && st.checks.s45) st.checks.s45[0] = false;
-    for (const k of ['os_numero', 'os_janela', 'os_confirmado', 'os_estado', 'os_contrato', 'os_agendada', 'os_periodo_confirmado', 'os_dia']) delete st.campos[k];
+    for (const k of ['os_numero', 'os_janela', 'os_confirmado', 'os_estado', 'os_contrato', 'os_agendada', 'os_periodo_confirmado', 'os_dia', 'os_inicio', 'os_apos_mudanca']) delete st.campos[k];
     st.osErro = ''; st.osCarregando = false; delete st.checks.s17;
   }
   async function buscarCliente() {
@@ -1421,6 +1429,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return st.identidadeValidada && st.contrato && st.registro.some((p) => p.escolha === 'Suporte técnico' || /^0[5-9]$|^1[0-8]$/.test(p.num));
   }
 
+  // Cada identificador abre uma OS só
+  const idDaOs = () => (st.tela !== 's52' && st.campos.os_apos_mudanca ? `${st.idAtendimento}-rep` : st.idAtendimento);
+
   function painelAbrirOs() {
     if (!st.identidadeValidada || !st.contrato) return '';
     const situ = modo.gravacaoOs || {};
@@ -1431,6 +1442,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return `<div class="painel painel-abrir-os"><h3>Ordem de serviço e agendamento</h3>
       ${resultado ? `<div class="os-confirmada"><span>${icone('check')} ${agendada ? 'Visita agendada' : resultado === 'existente' ? 'OS já existente' : situ.simulada ? 'OS simulada criada' : 'OS criada no IXC'}</span><strong>#${esc(numero)}</strong><button class="mini" data-acao="copiar-texto" data-texto="${esc(numero)}">${icone('copiar')} Copiar número</button></div>${agendada ? `<div class="os-horario-confirmado"><b>${esc(st.campos.os_janela)}</b>${st.campos.responsavel ? `<small>${esc(st.campos.responsavel)}</small>` : ''}</div>` : '<p class="dica">A OS está registrada. Confirme a data e o horário da visita.</p>'}` : `<p class="dica">Prepare a OS e selecione um horário disponível na agenda.</p>${situ.habilitada === false ? `<p class="aviso">${esc(situ.mensagem)}</p>` : `<button class="primario" data-acao="os-preparar" ${st.osCarregando ? 'disabled' : ''}>${icone('mais')} ${st.osCarregando ? 'Consultando dados…' : 'Preparar abertura de OS'}</button>`}`}
       ${podeAgendarExistente ? `<button class="${resultado ? 'primario' : 'secundario'}" data-acao="os-agendar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Agendar OS #${esc(numero)}</button>` : ''}
+      ${st.tela === 's52' && agendada && situ.agendaHabilitada ? `<button class="secundario" data-acao="os-remarcar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Remarcar visita</button>` : ''}
       ${st.osErro ? `<p class="aviso" role="alert">${esc(st.osErro)}</p>` : ''}</div>`;
   }
 
@@ -1449,6 +1461,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     st.campos.os_agendada = Boolean(resultado.agendada);
     st.campos.os_periodo_confirmado = resultado.agendada ? resultado.periodo : '';
     st.campos.os_dia = resultado.agendamento?.dia || '';
+    st.campos.os_inicio = resultado.agendamento?.dataInicio || '';
     st.osErro = resultado.motivo || '';
     if (resultado.estado === 'confirmada' || resultado.agendada) {
       if (responsavel) st.campos.responsavel = responsavel;
@@ -1460,13 +1473,22 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (st.tela === 's45') checks[0] = true;
       st.checks[st.tela] = checks;
     }
+    // Vale o horário da OS: a mensagem para o cliente sai com ele, e a confirmação é pedida de novo
+    if (st.tela === 's52' && resultado.agendada && resultado.agendamento) {
+      Object.assign(st.campos, { me_dia: resultado.agendamento.dia, me_hora: resultado.agendamento.inicio });
+      prepararMudanca(tela());
+      st.checks.s52 = [true, Boolean(st.checks.s52?.[1])];
+    }
     render();
-    if (resultado.agendada && resultado.agendamento?.dia && ['s17', 's49'].includes(st.tela)) carregarAgenda(resultado.agendamento.dia);
+    if (resultado.agendada && resultado.agendamento?.dia && ['s17', 's49', 's52'].includes(st.tela)) carregarAgenda(resultado.agendamento.dia);
   }
 
-  function camposAgendaOs(obrigatorio, dia = '') {
+  function camposAgendaOs(obrigatorio, dia = '', inicio = '') {
+    // A JMS costuma reservar 30 minutos por visita
+    const [h, m] = inicio.split(':').map(Number); const total = h * 60 + m + 30;
+    const fim = inicio && total < 1440 ? `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}` : '';
     const r = obrigatorio ? 'required' : '';
-    return `<div class="os-agenda-form"><label class="campo"><span>Data da visita</span><input type="date" name="dia" min="${esc(dataLocal(new Date()))}" value="${esc(dia)}" ${r}></label><label class="campo"><span>Início</span><input type="time" name="horaInicio" ${r}></label><label class="campo"><span>Término</span><input type="time" name="horaFim" ${r}></label></div><div class="os-disponibilidade" role="status" data-os-disponibilidade>Escolha o técnico e a data para consultar os horários.</div>`;
+    return `<div class="os-agenda-form"><label class="campo"><span>Data da visita</span><input type="date" name="dia" min="${esc(dataLocal(new Date()))}" value="${esc(dia)}" ${r}></label><label class="campo"><span>Início</span><input type="time" name="horaInicio" value="${esc(inicio)}" ${r}></label><label class="campo"><span>Término</span><input type="time" name="horaFim" value="${esc(fim)}" ${r}></label></div><div class="os-disponibilidade" role="status" data-os-disponibilidade>Escolha o técnico e a data para consultar os horários.</div>`;
   }
 
   function ligarConsultaAgenda(dialog, contrato, atendimento, osId = '') {
@@ -1491,27 +1513,29 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     consultar();
   }
 
-  async function abrirAgendamentoOs() {
+  async function abrirAgendamentoOs(remarcar = false) {
     const pedido = st;
     const contrato = String(st.contrato?.id || '');
     const numero = String(st.campos.os_numero || '').trim();
     if (!contrato || !/^[1-9]\d*$/.test(numero) || st.osCarregando) return;
     st.osCarregando = true; st.osErro = ''; render();
     try {
-      const dados = await api(`/api/contratos/${contrato}/os/preparar?atendimento=${encodeURIComponent(st.idAtendimento)}`);
+      const dados = await api(`/api/contratos/${contrato}/os/preparar?atendimento=${encodeURIComponent(idDaOs())}`);
       if (st !== pedido || String(st.contrato?.id) !== contrato) { if (st === pedido) { st.osCarregando = false; render(); } return; }
       st.osCarregando = false;
       const ordem = dados.abertas.find((o) => o.id === numero && o.doContrato);
       if (!ordem || !dados.agendaHabilitada) { st.osErro = 'Confira se a OS pertence ao contrato e se o agendamento está liberado.'; return render(); }
-      if (ordem.agendamento) return aplicarOs({ estado: 'existente', osId: numero, agendada: true, agendamento: ordem.agendamento, periodo: ordem.agendamento.periodo }, '', dados.tecnicos.find((t) => t.id === ordem.idTecnico)?.nome);
+      const daMudanca = st.tela === 's52';
+      const antes = remarcar && ordem.agendamento;
+      if (ordem.agendamento && !remarcar) return aplicarOs({ estado: 'existente', osId: numero, agendada: true, agendamento: ordem.agendamento, periodo: ordem.agendamento.periodo }, '', dados.tecnicos.find((t) => t.id === ordem.idTecnico)?.nome);
       const opcoes = dados.tecnicos.map((t) => `<option value="${esc(t.id)}" ${t.id === ordem.idTecnico ? 'selected' : ''}>${esc(t.nome)}</option>`).join('');
       render();
-      const dialog = abrirJanela(`Agendar OS #${numero}`, `<p class="dica">${esc(ordem.assunto)} · contrato ${esc(contrato)}</p><label class="campo"><span>Técnico responsável</span><select name="tecnico" required><option value="">Selecione…</option>${opcoes}</select></label>${camposAgendaOs(true, st.agenda?.dia || dataLocal(new Date()))}<label class="check sob"><input type="checkbox" name="confirmado" required> Conferi o horário e confirmei a visita com o cliente.</label>`, 'Confirmar agendamento', async (d) => {
+      const dialog = abrirJanela(`${antes ? 'Remarcar' : 'Agendar'} OS #${numero}`, `<p class="dica">${esc(ordem.assunto)} · contrato ${esc(contrato)}${antes ? `<br>Hoje está em ${esc(antes.periodo)}` : ''}</p><label class="campo"><span>Técnico responsável</span><select name="tecnico" required><option value="">Selecione…</option>${opcoes}</select></label>${daMudanca ? camposAgendaOs(true, antes?.dia || st.campos.me_dia || dataLocal(new Date()), antes ? '' : valorCampo('me_hora')) : camposAgendaOs(true, st.agenda?.dia || dataLocal(new Date()))}<label class="check sob"><input type="checkbox" name="confirmado" required> Conferi o horário e confirmei a visita com o cliente.</label>`, antes ? 'Remarcar visita' : 'Confirmar agendamento', async (d) => {
         if (st !== pedido || String(st.contrato?.id) !== contrato) throw new Error('O atendimento mudou.');
-        const resultado = await apiGravar(`/api/contratos/${contrato}/os/agendar`, { ...d, osId: numero, atendimento: st.idAtendimento, confirmado: d.confirmado === 'on' });
+        const resultado = await apiGravar(`/api/contratos/${contrato}/os/agendar`, { ...d, osId: numero, atendimento: idDaOs(), confirmado: d.confirmado === 'on', ...(antes ? { remarcarDe: antes.dataInicio } : {}) });
         aplicarOs(resultado, '', dados.tecnicos.find((t) => t.id === (resultado.idTecnico || d.tecnico))?.nome);
       }, 'os-popup');
-      ligarConsultaAgenda(dialog, contrato, st.idAtendimento, numero);
+      ligarConsultaAgenda(dialog, contrato, idDaOs(), numero);
     } catch (e) { if (st === pedido) { st.osCarregando = false; st.osErro = e.message; render(); } }
   }
 
@@ -1520,9 +1544,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const telaInicial = st.tela;
     const contrato = String(st.contrato?.id || '');
     if (!contrato || !st.identidadeValidada || st.osCarregando) return;
+    const daMudanca = telaInicial === 's52';
+    const faltaDados = daMudanca && faltaMudanca(tela(), { semOs: true, semVisita: true });
+    if (faltaDados) { st.osErro = `Antes de abrir a OS: ${faltaDados}`; return render(); }
     st.osCarregando = true; st.osErro = ''; render();
     try {
-      const dados = await api(`/api/contratos/${contrato}/os/preparar?atendimento=${encodeURIComponent(st.idAtendimento)}`);
+      const dados = await api(`/api/contratos/${contrato}/os/preparar?atendimento=${encodeURIComponent(idDaOs())}`);
       if (st !== pedido || String(st.contrato?.id) !== contrato || st.tela !== telaInicial) { if (st === pedido) { st.osCarregando = false; render(); } return; }
       st.osCarregando = false;
       if (dados.registro?.estado === 'confirmada') return aplicarOs(dados.registro, dados.registro.periodo, dados.tecnicos.find((x) => x.id === dados.registro.idTecnico)?.nome);
@@ -1532,30 +1559,30 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       }
       if (!dados.habilitada || !dados.ativo) { st.osErro = dados.mensagem || 'O contrato precisa estar ativo.'; return render(); }
       if (!dados.logins.length || !dados.assuntos.length || !dados.tecnicos.length) { st.osErro = 'Não encontrei login, assunto ou responsável elegível. Confira os dados no IXC.'; return render(); }
-      const sugestoes = dados.assuntos.filter((a) => /reparo|sem conex|fibra|sinal/i.test(a.nome));
+      const sugestoes = dados.assuntos.filter((a) => (daMudanca ? /mudan[çc]a de endere[çc]o/i : /reparo|sem conex|fibra|sinal/i).test(a.nome));
       const opcoes = (lista, escolhido) => `<option value="">Selecione…</option>${lista.map((x) => `<option value="${esc(x.id)}" ${x.id === escolhido ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}`;
       const existentes = dados.abertas.filter((o) => o.doContrato);
       const periodo = st.campos.os_janela || st.campos.proxima_acao || '';
       render();
-      const querAgendar = telaInicial === 's17' && dados.agendaHabilitada;
-      const dialog = abrirJanela(dados.simulada ? 'Conferir abertura e agendamento' : 'Conferir ordem de serviço', `<div class="os-conferencia">${linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(`${contrato} · ${st.contrato.plano || ''}`)], ['Endereço', esc(st.resumo?.contrato?.endereco || st.contrato.endereco || 'Confirme no IXC')]])}</div>
+      const querAgendar = (telaInicial === 's17' || daMudanca) && dados.agendaHabilitada;
+      const dialog = abrirJanela(dados.simulada ? 'Conferir abertura e agendamento' : 'Conferir ordem de serviço', `<div class="os-conferencia">${linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(`${contrato} · ${st.contrato.plano || ''}`)], daMudanca ? ['Endereço novo', esc(enderecoNovo())] : ['Endereço', esc(st.resumo?.contrato?.endereco || st.contrato.endereco || 'Confirme no IXC')]])}</div>
         ${existentes.length ? `<div class="aviso">Já existem OS em aberto neste contrato:<br>${existentes.map((o) => `#${esc(o.id)} · ${esc(o.assunto)}`).join('<br>')}</div>` : ''}
         <div class="form-linha os-form"><label class="campo"><span>Login</span><select name="login" required>${opcoes(dados.logins, dados.logins.length === 1 ? dados.logins[0].id : '')}</select></label>
         <label class="campo"><span>Assunto da OS</span><select name="assunto" required>${opcoes(dados.assuntos, sugestoes.length === 1 ? sugestoes[0].id : '')}</select></label>
         <label class="campo"><span>Técnico responsável</span><select name="tecnico" required>${opcoes(dados.tecnicos, dados.tecnicos.find((t) => t.nome === st.campos.responsavel)?.id)}</select></label></div>
-        ${dados.agendaHabilitada ? camposAgendaOs(querAgendar, querAgendar ? st.agenda?.dia || dataLocal(new Date()) : '') : ''}
+        ${dados.agendaHabilitada ? camposAgendaOs(querAgendar, querAgendar ? (daMudanca && st.campos.me_dia) || st.agenda?.dia || dataLocal(new Date()) : '', daMudanca ? valorCampo('me_hora') : '') : ''}
         ${!querAgendar ? `<label class="campo"><span>${dados.agendaHabilitada ? 'Período ou prazo, se abrir sem agendamento' : 'Período combinado'}</span><input name="periodo" value="${esc(periodo)}" maxlength="120" ${dados.agendaHabilitada ? '' : 'required'} placeholder="Ex.: retorno amanhã"></label>` : ''}
-        <label class="campo"><span>Relato, diagnóstico e testes</span><textarea name="relato" required maxlength="3500" rows="5">${esc(relatoParaOs())}</textarea></label>
+        <label class="campo"><span>${daMudanca ? 'Texto da OS' : 'Relato, diagnóstico e testes'}</span><textarea name="relato" required maxlength="3500" rows="5">${esc(daMudanca ? textoOsMudanca(false) : relatoParaOs())}</textarea></label>
         <p class="dica sob">${dados.agendaHabilitada ? 'Se houver uma OS aberta para o mesmo assunto e login, o painel reaproveitará o registro. Confira a data e o horário com o cliente.' : 'A OS será aberta com o período registrado. O agendamento precisa ser confirmado no IXC.'}</p>
         <label class="check"><input type="checkbox" name="confirmado" required> Conferi os dados e autorizo ${querAgendar ? 'a abertura e o agendamento' : 'a operação'} da OS.</label>`, querAgendar ? 'Abrir e agendar OS' : 'Confirmar abertura', async (d) => {
         if (st !== pedido || String(st.contrato?.id) !== contrato || st.tela !== telaInicial) throw new Error('O atendimento mudou. Abra a conferência novamente.');
-        const resultado = await apiGravar(`/api/contratos/${contrato}/os/abrir`, { ...d, confirmado: d.confirmado === 'on', atendimento: st.idAtendimento });
+        const resultado = await apiGravar(`/api/contratos/${contrato}/os/abrir`, { ...d, confirmado: d.confirmado === 'on', atendimento: idDaOs() });
         if (st !== pedido || String(st.contrato?.id) !== contrato) return;
         if (resultado.estado === 'recusada') throw new Error(resultado.motivo);
         if (!resultado.osId) { st.osErro = resultado.motivo || 'A abertura ainda não foi confirmada. Verifique as OS do cliente.'; render(); return; }
         aplicarOs(resultado, d.periodo, dados.tecnicos.find((x) => x.id === (resultado.idTecnico || d.tecnico))?.nome);
       }, 'os-popup');
-      ligarConsultaAgenda(dialog, contrato, st.idAtendimento);
+      ligarConsultaAgenda(dialog, contrato, idDaOs());
     } catch (e) { if (st === pedido) { st.osCarregando = false; st.osErro = e.message; render(); } }
   }
 
@@ -1755,6 +1782,105 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return [];
   }
 
+  // ---------- mudança de endereço (o endereço do contrato é trocado no IXC) ----------
+  const TELAS_MUDANCA = ['mudancaEndereco', 'mudancaCondicoes', 'mudancaVisita', 'mudancaConferencia'];
+  const DIAS_MUDANCA = 60;
+  const enderecoNovo = () => ['me_endereco', 'me_bairro', 'me_cep', 'me_complemento'].map(valorCampo).filter(Boolean).join(' · ');
+
+  function lerVisitaMudanca() {
+    const d = diaLocal(st.campos.me_dia); const hora = valorCampo('me_hora'); const dias = d ? diasEntre(hojeLocal(), d) : null;
+    if (!d) return { falta: 'Informe o dia da visita.' };
+    if (dias < 0) return { falta: 'O dia da visita já passou.' };
+    if (dias > DIAS_MUDANCA) return { falta: `Escolha um dia dentro de ${DIAS_MUDANCA} dias.` };
+    if (!/^\d\d:\d\d$/.test(hora)) return { falta: 'Informe a previsão de horário.' };
+    return { dia: d, hora, quando: `${diaBr(d)} (${d.toLocaleDateString('pt-BR', { weekday: 'long' })}), previsão a partir das ${hora}` };
+  }
+
+  function prepararMudanca(t) {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    // Trocou de contrato: o que foi combinado para o anterior não vale
+    if (c.me_contrato !== id) {
+      Object.keys(c).filter((k) => k.startsWith('me_')).forEach((k) => delete c[k]);
+      c.me_contrato = id;
+    }
+    if (t.tipo !== 'mudancaVisita') return;
+    // O cliente confirmou aquela mensagem: se algo mudou, confirma de novo
+    const agora = JSON.stringify([c.me_dia, c.me_hora, enderecoNovo(), valorCampo('me_recebe'), valorCampo('me_telefone')]);
+    if (c.me_aceite !== agora) { c.me_aceite = agora; delete st.checks[st.tela]; }
+  }
+
+  function faltaMudanca(t, { semOs = false, semVisita = false } = {}) {
+    for (const x of t.campos || []) {
+      if (semOs && x.id === 'os_numero') continue;
+      const v = valorCampo(x.id);
+      if (x.obrigatorio && !v) return `Preencha: ${x.label.toLowerCase()}.`;
+      const n = v.replace(/\D/g, '').length;
+      if (x.digitos && v && (n < x.digitos[0] || n > x.digitos[1] || (x.id === 'os_numero' && !/^[1-9]\d*$/.test(v)))) return x.falta;
+    }
+    return t.tipo === 'mudancaVisita' && !semVisita ? lerVisitaMudanca().falta || '' : '';
+  }
+
+  function mensagemMudanca() {
+    const { quando } = lerVisitaMudanca(); const antes = st.campos.me_combinado;
+    return [
+      `${primeiroNome(st.cliente?.nome) || 'Olá'}, a visita da sua mudança de endereço foi ${antes && antes !== quando ? 'remarcada' : 'marcada'}:`, '',
+      `Quando: ${quando}`, `Endereço novo: ${enderecoNovo()}`, `Quem vai receber: ${valorCampo('me_recebe')}`, '',
+      'O horário é uma previsão e pode mudar. Se mudar, avisamos você. O técnico entra em contato antes de chegar, então fique de olho no telefone.', '',
+      'Antes da visita:', '- Leve o aparelho da internet e a fonte de energia para o endereço novo.', '- Deixe um adulto no local para receber o técnico.', '',
+      window.REGRAS_MUDANCA.textoCusto, '', 'Pode confirmar?',
+    ].join('\n');
+  }
+  // A data só entra no texto copiado: ao abrir pelo painel, o servidor acrescenta o período agendado
+  const textoOsMudanca = (comVisita = true) => [
+    'MUDANÇA DE ENDEREÇO', `Endereço novo: ${enderecoNovo()}`, `Endereço atual: ${st.resumo?.contrato?.endereco || st.contrato?.endereco || 'conferir no contrato'}`,
+    'Cobertura no endereço novo: conferida', `Plano: ${st.contrato?.plano || '-'}`, `Quem recebe: ${valorCampo('me_recebe')} · ${valorCampo('me_telefone')}`,
+    comVisita && `Combinado com o cliente: ${lerVisitaMudanca().quando}`, 'Cliente leva o aparelho e a fonte. Técnico faz o cabeamento.',
+    valorCampo('me_obs') && `Observação: ${valorCampo('me_obs')}`, `Atendente: ${nomeAtendente()}`,
+  ].filter(Boolean).join('\n');
+
+  function textosMudanca(t) {
+    const falta = faltaMudanca(t, { semOs: true });
+    if (falta) return `<div class="painel"><h3>Textos prontos</h3><p class="dica">Aparecem quando os dados da visita estiverem completos. ${esc(falta)}</p></div>`;
+    const caixa = (titulo, texto, id) => `<div class="painel"><h3>${titulo} <button class="mini" data-acao="copiar-texto" data-texto="${esc(texto)}">${icone('copiar')} Copiar</button></h3><pre class="resumo-txt" id="${id}">${esc(texto)}</pre></div>`;
+    // Sem a abertura pelo painel, a OS é feita no IXC com o texto pronto
+    return (modo.gravacaoOs?.habilitada ? '' : caixa('Texto para a OS no IXC', textoOsMudanca(), 'mudanca-os')) + caixa('Mensagem para o cliente', mensagemMudanca(), 'mudanca-cliente');
+  }
+
+  // A cada tecla só os textos e o rodapé mudam: o campo não perde o foco
+  function atualizarMudanca() {
+    atualizarRodape();
+    app.querySelectorAll('[data-id="me_dia"], [data-id="me_hora"]').forEach((e) => { e.disabled = Boolean(st.campos.os_agendada); });
+    const caixa = app.querySelector('#mudanca-textos');
+    if (!caixa) return;
+    caixa.innerHTML = textosMudanca(tela());
+    const m = st.checks[st.tela] || [];
+    app.querySelectorAll('[data-acao="check"]').forEach((e) => { e.checked = Boolean(m[Number(e.dataset.i)]); });
+  }
+
+  function corpoMudancaVisita(t) {
+    prepararMudanca(t);
+    if (!st.agenda) carregarAgenda(dataLocal(new Date()));
+    const c = st.campos; const travado = c.os_agendada ? 'disabled' : '';
+    return `${c.me_combinado ? `<div class="aviso">Combinado antes: ${esc(c.me_combinado)}. Se o dia ou o horário mudar, ${modo.gravacaoOs?.agendaHabilitada ? 'use “Remarcar visita”' : 'atualize a OS no IXC'} e envie a mensagem nova ao cliente.</div>` : ''}<div class="grade"><div>
+      <div class="painel"><h3>Visita combinada</h3>
+        <label class="campo"><span>Dia</span><input type="date" data-acao="campo" data-id="me_dia" min="${dataLocal(new Date())}" max="${dataLocal(somarDias(new Date(), DIAS_MUDANCA))}" value="${esc(c.me_dia || '')}" ${travado}></label>
+        <label class="campo"><span>Previsão de horário (a partir de)</span><input type="time" data-acao="campo" data-id="me_hora" value="${esc(c.me_hora || '')}" ${travado}></label>${travado ? '<p class="dica">É o horário agendado na OS.</p>' : ''}</div>
+      ${camposHtml(t)}
+      <div class="painel painel-agenda"><h3>Agenda dos técnicos</h3><div id="agenda-tecnicos">${agendaHtml()}</div></div></div>
+      <div>${painelAbrirOs()}<div id="mudanca-textos" class="pilha">${textosMudanca(t)}</div>${checksHtml(t)}${opcoesHtml(t)}</div></div>`;
+  }
+
+  // Lembrete para depois da visita: no mesmo dia, às 17h, ou na manhã seguinte se a visita for tarde
+  function agendarMudanca() {
+    const { dia, hora, quando } = lerVisitaMudanca(); const cedo = hora < '15:00';
+    const d = dataLocal(cedo ? dia : somarDias(dia, 1)); const h = cedo ? '17:00' : '10:00';
+    abrirAgendar({
+      volta: 's53', titulo: 'Agendar a conferência da mudança', dica: 'Fica em “Em andamento”. Depois da visita, abra o retorno e confirme com o cliente se deu tudo certo.',
+      dia: d, hora: new Date(`${d}T${h}`) > new Date() ? h : '', motivo: 'Aguardando técnico',
+      observacao: `Mudança de endereço: ${quando}. OS ${valorCampo('os_numero')}. Recebe: ${valorCampo('me_recebe')}`.slice(0, 500),
+    });
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
     const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo);
@@ -1788,6 +1914,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'condicoes': return corpoCondicoes(t);
       case 'instalacao': return corpoInstalacao(t);
       case 'melhoria': return corpoMelhoria(t);
+      case 'mudancaVisita': return corpoMudancaVisita(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
         const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
@@ -3044,21 +3171,22 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     };
   }
 
-  // pre: promessa de pagamento, já preenchida pela tela de compromisso
+  // pre: retorno já preenchido pela tela. volta = onde ele abre (s34: conferir o pagamento)
   function abrirAgendar(pre) {
     if (!retornos.motivos.length) { carregarRetornos(); return alert('Ainda estou carregando a lista de retornos. Tente de novo em alguns segundos.'); }
     const r = st.retorno; const val = st.identidadeValidada; const c = val ? st.cliente : null;
-    abrirJanela(pre ? 'Agendar a conferência do pagamento' : r ? 'Agendar outro retorno' : 'Agendar retorno', `<p class="dica sob">${pre ? 'Fica em “Em andamento”. No dia, abra o retorno e confira se o cliente pagou.' : 'O atendimento fica em “Em andamento”, neste passo, até alguém finalizar.'}</p>
+    abrirJanela(pre ? pre.titulo || 'Agendar a conferência do pagamento' : r ? 'Agendar outro retorno' : 'Agendar retorno', `<p class="dica sob">${pre ? pre.dica || 'Fica em “Em andamento”. No dia, abra o retorno e confira se o cliente pagou.' : 'O atendimento fica em “Em andamento”, neste passo, até alguém finalizar.'}</p>
       <label class="campo"><span>Cliente</span><input name="nome" required maxlength="100" value="${esc(c?.nome || r?.nome || st.campos.vd_nome || '')}"></label>
       <label class="campo"><span>Telefone para contato</span><input name="telefone" type="tel" required maxlength="30" value="${esc(r?.telefone || c?.telefone || st.campos.vd_telefone || '')}" placeholder="(11) 90000-0000"></label>
       ${camposQuando(pre)}
       <label class="campo"><span>Motivo</span><select name="motivo" required>${opcoesDe(retornos.motivos, pre?.motivo || r?.motivo)}</select></label>
-      <label class="campo"><span>Observação (opcional)</span><textarea name="observacao" rows="3" maxlength="500" placeholder="Ex.: falta testar pelo cabo. Falar com a esposa.">${esc(pre?.observacao || r?.observacao || '')}</textarea></label>`, 'Salvar retorno', (d) => salvarRetorno(d, Boolean(pre)));
+      <label class="campo"><span>Observação (opcional)</span><textarea name="observacao" rows="3" maxlength="500" placeholder="Ex.: falta testar pelo cabo. Falar com a esposa.">${esc(pre?.observacao || r?.observacao || '')}</textarea></label>`, 'Salvar retorno', (d) => salvarRetorno(d, pre ? pre.volta || 's34' : ''));
   }
 
-  async function salvarRetorno(d, compromisso) {
+  async function salvarRetorno(d, volta) {
     const pedido = st;
-    if (compromisso) registrarPasso();
+    const compromisso = volta === 's34';
+    if (volta) registrarPasso();
     let { tela: t, historico, selecao, checks, campos } = st;
     // Promessa: volta na tela da fatura, para conferir se pagou. Nova ligação: volta sem resposta marcada
     // O cliente que ligou não passou pela tela da fatura: o histórico fica inteiro
@@ -3067,6 +3195,13 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       // Acordo e desbloqueio de hoje já estão no registro. Um novo começa em branco
       const { s32, s47, ...outros } = checks; checks = outros;
       campos = Object.fromEntries(Object.entries(campos).filter(([k]) => !/^(neg|des)_/.test(k)));
+    }
+    // Mudança de endereço: volta na conferência, sabendo o que foi combinado
+    if (volta === 's53') {
+      t = 's53'; historico = [...historico, 's52'];
+      const { s52, s53, ...outrosChecks } = checks; checks = outrosChecks;
+      const { s52: _52, s53: _53, ...outras } = selecao; selecao = outras;
+      campos = { ...campos, me_combinado: lerVisitaMudanca().quando, me_os: valorCampo('os_numero') };
     }
     if (compromisso || t === 's40') { const { s32, s34, s35, s40, s47, ...resto } = selecao; selecao = compromisso ? { ...resto, s40 } : resto; }
     const { idAtendimento, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, registro, resultado, inicio } = st;
@@ -3685,6 +3820,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'inc-encerrar': encerrarIncidente(el.dataset.id); break;
       case 'os-preparar': prepararOs(); break;
       case 'os-agendar': abrirAgendamentoOs(); break;
+      case 'os-remarcar': abrirAgendamentoOs(true); break;
       case 'iniciar-guiado': iniciarGuiado(); break;
       case 'autorizar': {
         const onu = st.lista.dados?.onus.find((o) => String(o.id) === el.dataset.id);
@@ -3812,6 +3948,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         if (st.campos.os_confirmado && st.campos.os_confirmado !== el.value) { delete st.campos.os_confirmado; delete st.campos.os_estado; delete st.campos.os_contrato; delete st.campos.os_agendada; delete st.campos.os_periodo_confirmado; if (st.checks.s17) { st.checks.s17[2] = false; const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false; } }
         const painel = app.querySelector('.painel-abrir-os');
         if (painel) painel.outerHTML = painelAbrirOs();
+        if (st.tela === 's52') atualizarMudanca();
       }
       if (el.dataset.id === 'os_janela' && st.campos.os_agendada && st.campos.os_periodo_confirmado !== el.value) {
         st.campos.os_agendada = false; delete st.campos.os_periodo_confirmado;
@@ -3824,6 +3961,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
       if (el.dataset.id.startsWith('neg_')) atualizarAcordo(el.dataset.id);
       if (el.dataset.id.startsWith('vd_')) atualizarVenda();
+      if (el.dataset.id.startsWith('me_')) atualizarMudanca();
       if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }
     }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;

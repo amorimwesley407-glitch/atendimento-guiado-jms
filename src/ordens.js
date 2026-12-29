@@ -171,8 +171,11 @@ async function agendarOs(contrato, corpo, usuario, token) {
     const atual = r.registros[0];
     if (!atual || String(atual.id) !== osId || String(atual.id_cliente) !== dados.idCliente || !(id(atual.id_contrato_kit) ? String(atual.id_contrato_kit) === contrato : dados.logins.some((l) => l.id === String(atual.id_login)))) throw erro('A OS não pertence ao contrato selecionado.');
     const existente = agendaOs.doRegistro(atual);
-    if (atual.status === 'AG' && existente) return { estado: 'existente', osId, agendada: true, agendamento: existente, idTecnico: String(atual.id_tecnico), periodo: existente.periodo, motivo: 'A OS já tem agendamento. Confira o horário registrado antes de informar o cliente.' };
-    if (!['A', 'RAG'].includes(atual.status)) throw erro('O status atual da OS não permite agendá-la por este roteiro. Confira no IXC.', 409);
+    // Remarcar: só se o horário ainda for o que a pessoa viu na tela
+    const remarcar = corpo.remarcarDe && atual.status === 'AG' && existente;
+    if (remarcar && corpo.remarcarDe !== existente.dataInicio) throw erro('O horário desta OS mudou no IXC. Feche esta janela e confira o agendamento atual.', 409);
+    if (atual.status === 'AG' && existente && !remarcar) return { estado: 'existente', osId, agendada: true, agendamento: existente, idTecnico: String(atual.id_tecnico), periodo: existente.periodo, motivo: 'A OS já tem agendamento. Confira o horário registrado antes de informar o cliente.' };
+    if (!remarcar && !['A', 'RAG'].includes(atual.status)) throw erro('O status atual da OS não permite agendá-la por este roteiro. Confira no IXC.', 409);
     const anterior = buscarAgenda(osId);
     if (anterior && ['pendente', 'incerta'].includes(anterior.estado)) throw erro('Existe um agendamento anterior ainda não confirmado. Confira a OS no IXC.', 409);
     const consulta = await agendaOs.consultar(tecnico.id, agenda, osId);

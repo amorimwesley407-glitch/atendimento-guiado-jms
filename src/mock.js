@@ -149,7 +149,7 @@ const olts = [
   { id: '2', descricao: '6° OLT PIRITUBA', login: 'admin', senha: 'nao-pode-vazar' },
 ];
 
-const assuntos = [{ id: '12', assunto: 'Reparo - sem conexão' }, { id: '20', assunto: 'Visita técnica - Wi-Fi' }, { id: '133', assunto: 'Verificação de assinatura', tipo: 'A' }, { id: '134', assunto: 'Instalação fibra', tipo: 'A' }];
+const assuntos = [{ id: '7', assunto: 'Mudança de endereço' }, { id: '12', assunto: 'Reparo - sem conexão' }, { id: '20', assunto: 'Visita técnica - Wi-Fi' }, { id: '133', assunto: 'Verificação de assinatura', tipo: 'A' }, { id: '134', assunto: 'Instalação fibra', tipo: 'A' }];
 
 const tabelas = {
   fh_onu_nao_autorizadas: onusPendentes,
