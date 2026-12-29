@@ -172,11 +172,15 @@ a localização. No modo simulado: `06010-000` (tem), `06030-000` (caixa cheia),
 e `06999-000` (ninguém no CEP).
 
 **Pela localização:** o atendente cola o que o cliente mandou, os números ou um link de mapa com o ponto
-exato. O painel mede a distância em linha reta até as caixas
+exato. O painel mede a linha reta até as caixas
 do IXC e mostra as mais próximas, com as portas livres. É só leitura, e a localização não vai para
 nenhum serviço de mapa.
 
-- Caixa até `COBERTURA_METROS` (500, no `.env`): tem cobertura.
+O limite `COBERTURA_METROS` (500, no `.env`) é de cabo, que é maior que a linha reta: o painel soma a folga de
+`COBERTURA_FOLGA` (1.4 = 40%, estimativa a confirmar com a rede).
+
+- Cabo estimado dentro do limite: tem cobertura.
+- Linha reta dentro do limite, mas o cabo pode passar: a equipe de rede verifica.
 - Todas as próximas cheias: segue, com aviso para a rede. A certeza vem na instalação.
 - Nenhuma caixa nessa distância: não tem cobertura, ou o atendente pede para verificar.
 
@@ -227,7 +231,18 @@ quem recebe o técnico, dia e previsão de horário. **Preparar abertura de OS**
 **Remarcar visita** muda o horário dela. A mensagem para o cliente sai com o horário da OS.
 
 Sem `GRAVACAO_OS` liberada (o padrão no IXC real), o painel mostra o texto pronto: o atendente abre a OS no IXC
-e digita o número. O endereço do contrato é trocado no IXC.
+e digita o número. 
+### Troca do endereço no cadastro
+
+A OS sai com o endereço do cadastro, então ele é trocado **antes** de abrir a OS, pelo botão **Trocar o endereço
+no cadastro**. Se o contrato tem endereço próprio, a troca é no contrato. O painel avisa quando outro contrato muda
+junto, guarda o endereço antigo (tabela `trocas_endereco`) e tem o botão **Voltar o endereço antigo**. O endereço de
+cobrança e o endereço próprio do login não são alterados.
+
+No IXC real vem desligado. Para liberar: `IXC_TOKEN_ENDERECO` com permissão de editar cliente e contrato e
+`GRAVACAO_ENDERECO=teste` com `ENDERECO_TESTE_CLIENTE`; depois do teste, `GRAVACAO_ENDERECO=tela`. Depois de gravar, o
+painel relê o cadastro inteiro: se o IXC mudou qualquer outro dado, a troca é pausada para todos até o administrador
+conferir e reiniciar o painel. Desligada, o painel só confere se o endereço novo já está no cadastro.
 
 O lembrete aparece em **Em andamento** depois da visita, para confirmar com o cliente. Se a visita for
 remarcada, a mensagem muda para "remarcada" e o painel pede a confirmação de novo.

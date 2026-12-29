@@ -14,13 +14,13 @@ const clientes = [
     id: '1501', razao: 'Mariana Souza', fantasia: '', cnpj_cpf: '123.456.789-00', tipo_pessoa: 'F',
     fone: '(11) 3333-4444', telefone_celular: '(11) 98888-7777', whatsapp: '(11) 98888-7777',
     email: 'mariana@example.com', endereco: 'Rua das Flores', numero: '120', complemento: '',
-    bairro: 'Centro', cep: '06010-000', cidade: 'Osasco/SP', ativo: 'S',
+    bairro: 'Centro', cep: '06010-000', cidade: '3653', uf: '4', ativo: 'S',
   },
   {
     id: '1502', razao: 'Carlos Pereira', fantasia: '', cnpj_cpf: '987.654.321-00', tipo_pessoa: 'F',
     fone: '', telefone_celular: '(11) 97777-1111', whatsapp: '(11) 97777-1111',
     email: 'carlos@example.com', endereco: 'Av. Brasil', numero: '900', complemento: 'Ap 12',
-    bairro: 'Km 18', cep: '06190-000', cidade: 'Osasco/SP', ativo: 'S',
+    bairro: 'Km 18', cep: '06190-000', cidade: '3653', uf: '4', ativo: 'S',
   },
 ];
 
@@ -174,6 +174,7 @@ const tabelas = {
   rad_caixa_ftth: caixas,
   df_projeto: projetos,
   su_oss_assunto: assuntos,
+  cidade: [{ id: '3653', nome: 'Osasco', uf: '4' }, { id: '3500', nome: 'Barueri', uf: '4' }],
   cliente: clientes,
   cliente_contrato: contratos,
   radusuarios: logins,
@@ -280,10 +281,15 @@ function atualizarOsSimulada(id, campos) {
   if (registro) Object.assign(registro, campos);
 }
 
+function atualizarEnderecoSimulado(tabela, id, campos) {
+  const registro = tabelas[tabela].find((x) => String(x.id) === String(id));
+  if (registro) Object.assign(registro, campos);
+}
+
 function registrarAtendimentoSimulado(registro) {
   const existente = tickets.find(t => String(t.id) === String(registro.id));
   if (existente) Object.assign(existente, registro);
   else tickets.push({ ...registro });
 }
 
-module.exports = { registrarAtendimentoSimulado, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, registrarOsSimulada, atualizarOsSimulada };
+module.exports = { registrarAtendimentoSimulado, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, registrarOsSimulada, atualizarOsSimulada, atualizarEnderecoSimulado };

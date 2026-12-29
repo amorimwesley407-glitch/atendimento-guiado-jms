@@ -5,6 +5,7 @@ const config = require('../src/env');
 config.modo = 'mock';
 config.usarIxc = false;
 config.coberturaMetros = 500;
+config.coberturaFolga = 1.4;
 const servicos = require('../src/servicos');
 const { consultar, consultarCep, lerLocal, metrosEntre, limparCache } = require('../src/cobertura');
 
@@ -47,9 +48,12 @@ test('tem, cheia, não tem e fora da região', async () => {
   assert.equal((await consultar('-3.7319, -38.5267')).situacao, 'conferir');
 });
 
-test('o limite de 500 metros vale dos dois lados', async () => {
+test('o limite de 500 metros é de cabo: perto, em dúvida e longe', async () => {
   // 1 metro = 1/111195 grau de latitude; ao sul da CTO 902 não há outra caixa
-  assert.equal((await consultar(`${-23.56 - 498 / 111195}, -46.8200`)).situacao, 'cheia');
+  assert.equal((await consultar(`${-23.56 - 355 / 111195}, -46.8200`)).situacao, 'cheia'); // 355 m x 1,4 = 497 m de cabo
+  const limite = await consultar(`${-23.56 - 360 / 111195}, -46.8200`);
+  assert.equal(limite.situacao, 'limite'); assert.ok(limite.caixa.cabo > 500);
+  assert.equal((await consultar(`${-23.56 - 498 / 111195}, -46.8200`)).situacao, 'limite');
   assert.equal((await consultar(`${-23.56 - 502 / 111195}, -46.8200`)).situacao, 'nao');
 });
 

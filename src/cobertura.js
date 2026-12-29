@@ -1,6 +1,6 @@
 // Cobertura, só com leitura do IXC; nenhum dado sai para serviços de mapa.
 // - pelo CEP: em quais caixas estão ligados os clientes desse CEP
-// - pela localização: distância em linha reta até as caixas
+// - pela localização: linha reta até as caixas, com folga para estimar o cabo
 const config = require('./env');
 const servicos = require('./servicos');
 const { listarTudo } = require('./incidentes');
@@ -77,20 +77,23 @@ async function portasLivres(caixa) {
   } catch { return null; } // sem a leitura das portas, a distância continua valendo
 }
 
-/** tem = caixa perto; cheia = perto, mas sem porta livre; nao = longe demais; conferir = localização fora da região */
+/** tem = cabo estimado dentro do limite; cheia = igual, sem porta livre; limite = o cabo pode passar; nao = nem em linha reta chega; conferir = fora da região */
 async function consultar(texto) {
   const local = lerLocal(texto);
   const limite = config.coberturaMetros;
   const { caixas, semLocal } = await caixasComLocal();
   const ordenadas = caixas.map((x) => ({ x, distancia: metrosEntre(local, x) })).sort((a, b) => a.distancia - b.distancia);
-  const perto = ordenadas.filter((c) => c.distancia <= limite).slice(0, CONFERIR);
+  const cabo = (metros) => Math.ceil(metros * config.coberturaFolga);
+  const alcance = ordenadas.filter((c) => c.distancia <= limite);
+  const perto = alcance.filter((c) => cabo(c.distancia) <= limite).slice(0, CONFERIR);
   const mostrar = await Promise.all((perto.length ? perto : ordenadas.slice(0, 1)).map(async ({ x, distancia }) => ({
-    nome: x.nome, metros: Math.ceil(distancia), capacidade: x.capacidade, livres: perto.length ? await portasLivres(x) : null,
+    nome: x.nome, metros: Math.ceil(distancia), cabo: cabo(distancia), capacidade: x.capacidade, livres: perto.length ? await portasLivres(x) : null,
   })));
   const comPorta = mostrar.find((c) => c.livres > 0);
   const semLeitura = mostrar.find((c) => c.livres === null);
   let situacao = 'tem';
-  if (!perto.length) situacao = ordenadas[0].distancia > FORA_DA_REGIAO ? 'conferir' : 'nao';
+  if (!perto.length && alcance.length) situacao = 'limite';
+  else if (!perto.length) situacao = ordenadas[0].distancia > FORA_DA_REGIAO ? 'conferir' : 'nao';
   else if (!comPorta && !semLeitura) situacao = 'cheia';
   return { origem: 'local', situacao, limite, local, caixa: comPorta || semLeitura || mostrar[0], caixas: mostrar, semLocal };
 }

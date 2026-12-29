@@ -11,6 +11,7 @@ const usuarios = require('./src/usuarios');
 const andamento = require('./src/andamento');
 const incidentes = require('./src/incidentes');
 const cobertura = require('./src/cobertura');
+const endereco = require('./src/endereco');
 const ordens = require('./src/ordens');
 const ticketsGuiados = require('./src/atendimentos-ixc');
 const backup = require('./src/backup');
@@ -83,6 +84,7 @@ const rotas = [
     fluxo: validarFluxo(),
     gravacaoOnu: autorizar.situacao(u, token),
     gravacaoOs: ordens.situacao(),
+    gravacaoEndereco: endereco.situacao(),
     gravacaoAtendimento: ticketsGuiados.situacao(),
     opa: opa.disponivel(),
   })],
@@ -158,6 +160,9 @@ const rotas = [
   ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/abrir$/, async (c, m, u, token) => ticketsGuiados.criar(m[1], c, u, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/assinatura$/, async (c, m, u, token) => ticketsGuiados.confirmarAssinatura(m[1], c, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/concluir$/, async (c, m, u, token) => ticketsGuiados.concluir(m[1], c, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/endereco\/conferir$/, async (corpo, m, u, token) => endereco.conferir(m[1], corpo, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/endereco\/trocar$/, async (corpo, m, u, token) => endereco.trocar(m[1], corpo, u, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/endereco\/desfazer$/, async (corpo, m, u, token) => endereco.desfazer(m[1], corpo, u, token)],
   ['GET', /^\/api\/contratos\/(\d+)\/os\/preparar$/, async (q, m, u, token) => ordens.opcoes(m[1], ordens.validarAtendimento(q.get('atendimento')), token)],
   ['POST', /^\/api\/contratos\/(\d+)\/os\/abrir$/, async (corpo, m, u, token) => ordens.abrirOs(m[1], corpo, u, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/os\/disponibilidade$/, async (corpo, m, u, token) => ordens.disponibilidade(m[1], corpo, token)],
@@ -514,7 +519,7 @@ servidor.on('error', (e) => {
 
 // Escuta só na própria máquina: ninguém da rede acessa o painel nem o token.
 servidor.listen(config.porta, '127.0.0.1', () => {
-  try { ticketsGuiados.restaurarSimulados(); ordens.restaurarSimuladas(); } catch (e) { console.log('  AVISO: Não foi possível recuperar os registros simulados:', e.message); }
+  try { ticketsGuiados.restaurarSimulados(); ordens.restaurarSimuladas(); endereco.restaurarSimuladas(); } catch (e) { console.log('  AVISO: Não foi possível recuperar os registros simulados:', e.message); }
   console.log('');
   console.log('  Atendimento Guiado JMS');
   console.log(`  Painel:  http://localhost:${config.porta}`);

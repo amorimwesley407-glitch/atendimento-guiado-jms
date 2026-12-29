@@ -100,6 +100,13 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await vd(id, cep); await clicar('form[data-acao="cobertura-cep"] button');
     await aguardar(async () => esperado.test(await avaliar('document.querySelector("#cobertura-resultado")?.textContent || ""')), String(esperado));
   };
+  const trocarEndereco = async (conferencia) => {
+    await clicar('[data-acao="end-trocar"]');
+    await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'janela do endereço');
+    assert.match(await avaliar('document.querySelector("dialog").textContent'), conferencia);
+    await avaliar('document.querySelectorAll("dialog [type=checkbox]").forEach(e=>e.checked=true)'); await clicar('dialog button[type="submit"]');
+    await aguardar(() => avaliar('!document.querySelector("dialog") && /já está no cadastro/.test(document.querySelector("#mudanca-endereco")?.textContent)'), 'endereço trocado');
+  };
   const travado = () => avaliar(`document.querySelector('[data-acao="avancar"]').disabled`);
   const amanha = await avaliar(`(()=>{const d=new Date(); d.setDate(d.getDate()+1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')})()`);
 
@@ -205,7 +212,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await clicar('[data-acao="voltar"]'); await titulo('Endereço novo e cobertura');
   await cobertura('me_mapa', '-23.5600, -46.8200', /caixa está cheia[\s\S]*CTO 902/);
   assert.equal(await travado(), true, 'exige o endereço');
-  await vd('me_endereco', 'Rua Nova, 50'); await vd('me_bairro', 'Jardim, Osasco');
+  await vd('me_endereco', 'Rua Nova'); await vd('me_numero', '50'); await vd('me_bairro', 'Jardim'); await vd('me_cidade', 'Osasco');
   assert.equal(await travado(), true, 'exige o CEP');
   await vd('me_cep', '06030-000'); assert.equal(await travado(), false, 'completar o CEP não apaga a consulta por localização');
   await coberturaCep('me_cep', '06030-000', /caixa está cheia[\s\S]*CTO 902/); assert.equal(await travado(), false);
@@ -214,6 +221,9 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await vd('me_dia', amanha); await vd('me_hora', '10:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000');
   assert.match(await texto('#mudanca-cliente'), /foi marcada[\s\S]*a partir das 10:00[\s\S]*Rua Nova, 50[\s\S]*não tem custo/);
   assert.equal(await avaliar("Boolean(document.querySelector('#mudanca-os'))"), false, 'a OS abre pelo painel');
+  await clicar('[data-acao="os-preparar"]');
+  await aguardar(async () => /Antes de abrir a OS: Troque o endereço/.test(await texto('.painel-abrir-os')), 'endereço antes da OS');
+  await trocarEndereco(/SaiRua das Flores, 120[\s\S]*EntraRua Nova, 50/);
   await opcao(0); await clicar('[data-acao="check"][data-i="1"]:not(:checked)');
   await clicar('[data-acao="os-preparar"]');
   await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'abertura da OS');
@@ -240,7 +250,15 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   const retorno = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>x.motivo==='Aguardando técnico')?.id)`), 'mudança registrada');
   await clicar(`[data-acao="ret-retomar"][data-id="${retorno}"]`);
   await titulo('Conferir a mudança'); assert.match(await texto('main'), /a partir das 11:00/);
+  assert.match(await texto('#mudanca-endereco'), /Rua Nova, 50/);
+  await opcao(3); await marcar(1); assert.equal(await travado(), true, 'desistiu: volta o endereço antes');
+  await clicar('[data-acao="end-desfazer"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'voltar endereço');
+  assert.match(await texto('dialog'), /Volta paraRua das Flores, 120/);
+  await clicar('dialog [name="confirmado"]'); await clicar('dialog button[type="submit"]');
+  await aguardar(async () => /Hoje no IXCRua das Flores, 120/.test(await texto('#mudanca-endereco')), 'endereço antigo de volta');
+  await aguardar(async () => !(await travado()), 'pode finalizar');
   await opcao(1); await avancar('Combinar a visita');
+  await trocarEndereco(/EntraRua Nova, 50/);
   await clicar('[data-acao="os-remarcar"]');
   await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'remarcação');
   assert.match(await texto('dialog'), /Remarcar OS[\s\S]*11:00 às 11:30/);
@@ -277,10 +295,11 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   // Sem a abertura liberada: texto pronto e número digitado
   await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]');
   await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(0); await avancar('Endereço novo');
-  await coberturaCep('me_cep', '06010-000', /Tem cobertura/);
-  await vd('me_endereco', 'Rua Nova, 60'); await vd('me_bairro', 'Jardim, Osasco');
+  await coberturaCep('me_cep', '06020-000', /Tem cobertura/);
+  await vd('me_endereco', 'Rua Nova'); await vd('me_numero', '60'); await vd('me_bairro', 'Jardim'); await vd('me_cidade', 'Osasco');
   await opcao(0); await avancar('Explicar as condições'); await opcao(0); await marcar(2); await avancar('Combinar a visita');
   await vd('me_dia', amanha); await vd('me_hora', '09:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000');
+  await trocarEndereco(/SaiAv\. Brasil, 900[\s\S]*EntraRua Nova, 60/);
   assert.match(await texto('#mudanca-os'), /Rua Nova, 60[\s\S]*a partir das 09:00/);
   assert.equal(await avaliar("Boolean(document.querySelector('[data-acao=\"os-preparar\"]'))"), false);
   await vd('os_numero', '900100'); await marcar(2); await opcao(1); await avancar('Encerrar o atendimento');

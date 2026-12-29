@@ -55,8 +55,15 @@ const config = {
     serial: (process.env.ONU_TESTE_SERIAL || '').trim().toUpperCase(),
     login: (process.env.ONU_TESTE_LOGIN || '').trim(),
   },
-  // Distância máxima, em metros e em linha reta, entre a casa e a caixa
+  // Tamanho máximo do cabo entre a caixa e a casa, em metros, e quanto o cabo costuma ser maior que a linha reta
   coberturaMetros: Number(process.env.COBERTURA_METROS) > 0 ? Number(process.env.COBERTURA_METROS) : 500,
+  coberturaFolga: Number(process.env.COBERTURA_FOLGA) >= 1 ? Number(process.env.COBERTURA_FOLGA) : 1.4,
+  // Troca do endereço na mudança: "tela" = todos | "teste" = só o cliente ENDERECO_TESTE_CLIENTE | "desligada" = só confere
+  endereco: {
+    modo: (process.env.GRAVACAO_ENDERECO || 'desligada').trim().toLowerCase(),
+    token: (process.env.IXC_TOKEN_ENDERECO || '').trim(),
+    clienteTeste: (process.env.ENDERECO_TESTE_CLIENTE || '').trim(),
+  },
   os: {
     agendamento: (process.env.IXC_OS_AGENDAMENTO || 'desligado').trim().toLowerCase(),
     modo: (process.env.GRAVACAO_OS || 'desligada').trim().toLowerCase(),

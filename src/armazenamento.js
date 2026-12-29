@@ -64,7 +64,9 @@ function abrir() {
       CREATE UNIQUE INDEX IF NOT EXISTS incidentes_abertos ON incidentes(modo,chave) WHERE estado='confirmado';
       CREATE TABLE IF NOT EXISTS aberturas_os (modo TEXT NOT NULL, atendimento TEXT NOT NULL, contrato TEXT NOT NULL, estado TEXT NOT NULL, os_id TEXT, dados TEXT NOT NULL, PRIMARY KEY(modo,atendimento,contrato));
       CREATE TABLE IF NOT EXISTS tickets_guiados (modo TEXT NOT NULL, atendimento TEXT NOT NULL, contrato TEXT NOT NULL, ticket_id TEXT NOT NULL, dados TEXT NOT NULL, PRIMARY KEY(modo,atendimento,contrato));
-      CREATE TABLE IF NOT EXISTS agendamentos_os (modo TEXT NOT NULL, os_id TEXT NOT NULL, estado TEXT NOT NULL, dados TEXT NOT NULL, PRIMARY KEY(modo,os_id));`);
+      CREATE TABLE IF NOT EXISTS agendamentos_os (modo TEXT NOT NULL, os_id TEXT NOT NULL, estado TEXT NOT NULL, dados TEXT NOT NULL, PRIMARY KEY(modo,os_id));
+      CREATE TABLE IF NOT EXISTS trocas_endereco (id INTEGER PRIMARY KEY AUTOINCREMENT, modo TEXT NOT NULL, contrato TEXT NOT NULL, estado TEXT NOT NULL, dados TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS trocas_endereco_contrato ON trocas_endereco(modo,contrato);`);
     migrar(db);
     banco = db;
     return db;

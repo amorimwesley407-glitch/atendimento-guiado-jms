@@ -197,7 +197,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, cobCarregando, cobErro, cobFalhou, cobLocal, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, cobCarregando, cobErro, cobFalhou, cobLocal, endCarregando, endErro, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
     if (cliente) dados.cliente = { id: cliente.id, nome: mascararNome(cliente.nome), documento: mascararDoc(cliente.documento) };
     if (contrato) dados.contrato = { id: contrato.id };
     try {
@@ -286,8 +286,9 @@
     }
     if (TELAS_MUDANCA.includes(t.tipo)) {
       prepararMudanca(t);
-      const falta = faltaMudanca(t);
+      const falta = (t.tipo === 'mudancaVisita' && faltaEndereco()) || faltaMudanca(t);
       if (falta) return [false, falta];
+      if (t.tipo === 'mudancaConferencia' && t.opcoes[st.selecao[st.tela]]?.valor === 'desistiu' && (st.endCarregando || !st.campos.me_end || st.campos.me_end.podeDesfazer)) return [false, 'Volte o endereço antigo antes de finalizar.'];
     }
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.tipo === 'visita' && (!/^[1-9]\d*$/.test(String(st.campos.os_numero || '').trim()) || !String(st.campos.os_janela || '').trim())) return [false, 'Informe o número da OS e o período combinado.'];
@@ -1565,7 +1566,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const contrato = String(st.contrato?.id || '');
     if (!contrato || !st.identidadeValidada || st.osCarregando) return;
     const daMudanca = telaInicial === 's52';
-    const faltaDados = daMudanca && faltaMudanca(tela(), { semOs: true, semVisita: true });
+    const faltaDados = daMudanca && faltaEndereco() || daMudanca && faltaMudanca(tela(), { semOs: true, semVisita: true });
     if (faltaDados) { st.osErro = `Antes de abrir a OS: ${faltaDados}`; return render(); }
     st.osCarregando = true; st.osErro = ''; render();
     try {
@@ -1822,8 +1823,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (c.situacao === 'amplo') return `CEP ${c.cep} cobre uma área grande, a conferir`;
     if (c.origem === 'cep') return `CEP ${c.cep} já atendido pela caixa ${c.caixa.nome}, ${textoPortas(c.caixa)}`;
     if (c.situacao === 'conferir') return 'localização fora da região, a conferir';
-    if (c.situacao === 'nao') return `nenhuma caixa até ${c.limite} m. A mais próxima fica a ${metros(c.caixa.metros)}`;
-    return `caixa ${c.caixa.nome}, a ${metros(c.caixa.metros)} em linha reta, ${textoPortas(c.caixa)}`;
+    if (c.situacao === 'nao') return `nenhuma caixa até ${c.limite} m. A mais próxima fica a ${metros(c.caixa.metros)} em linha reta`;
+    if (c.situacao === 'limite') return `no limite: caixa ${c.caixa.nome}, a ${metros(c.caixa.metros)} em linha reta, cerca de ${metros(c.caixa.cabo)} de cabo. A rede precisa verificar`;
+    return `caixa ${c.caixa.nome}, a ${metros(c.caixa.metros)} em linha reta, cerca de ${metros(c.caixa.cabo)} de cabo, ${textoPortas(c.caixa)}`;
   }
   // Leva para a OS o que a equipe de rede e o técnico precisam saber
   function coberturaParaOs(prefixo) {
@@ -1853,9 +1855,10 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       amplo: ['aviso sob', 'Este CEP cobre uma área grande', 'Só com ele não dá para ter certeza. Peça a localização da casa.'],
       cheia: ['aviso sob', 'Tem cobertura, mas a caixa está cheia', 'Pode seguir normalmente. O texto da OS já leva o aviso para a equipe de rede resolver na instalação.'],
       nao: ['aviso sob', `Sem caixa até ${c.limite} m`, `A mais próxima fica a ${metros(c.caixa?.metros)}. Confirme se a localização é mesmo da casa antes de responder ao cliente.`],
+      limite: ['aviso sob', 'No limite da rede', `A caixa fica a ${metros(c.caixa?.metros)} em linha reta, e o cabo pode passar de ${c.limite} m. Peça para a equipe de rede verificar antes de prometer.`],
       conferir: ['aviso sob', 'Localização fora da região', `A caixa mais próxima fica a ${metros(c.caixa?.metros)}. Peça a localização de novo.`],
     }[c.situacao];
-    const tabela = ['tem', 'cheia'].includes(c.situacao) ? linhas(c.caixas.map((x) => [x.nome, esc(`${porCep ? clientesNoCep(x) : metros(x.metros)} · ${textoPortas(x)}`), x.livres > 0 ? 'bom' : ''])) : '';
+    const tabela = ['tem', 'cheia'].includes(c.situacao) ? linhas(c.caixas.map((x) => [x.nome, esc(`${porCep ? clientesNoCep(x) : `cerca de ${metros(x.cabo)} de cabo`} · ${textoPortas(x)}`), x.livres > 0 ? 'bom' : ''])) : '';
     return `<div class="${classe}" role="status"><b>${esc(titulo)}</b><br>${esc(detalhe)}</div>${tabela ? `<details class="detalhes-rede"><summary>Detalhes para a rede</summary>${tabela}${c.semLocal ? `<p class="dica">${c.semLocal} caixa(s) sem localização no IXC ficaram fora da conta.</p>` : ''}</details>` : ''}`;
   }
 
@@ -1916,15 +1919,15 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (pedido.contrato?.id !== contrato || String(pedido.campos[campo] || '').trim() !== valor) return;
       pedido.campos[`${p}cob`] = { ...r, semCep };
       // A resposta já vem marcada; sem conclusão, o atendente escolhe
-      const i = t.opcoes.findIndex((o) => o.cobertura && o.cobertura === sugestaoCobertura(r));
+      const i = t.opcoes.findIndex((o) => (r.situacao === 'limite' ? !o.cobertura : o.cobertura && o.cobertura === sugestaoCobertura(r)));
       if (i >= 0) pedido.selecao[idTela] = i;
     } catch (e) { pedido.cobErro = e.message; pedido.cobFalhou = !(e.status < 500); } finally { pedido.cobCarregando = false; if (st === pedido) render(); }
   }
 
-  // ---------- mudança de endereço (o endereço do contrato é trocado no IXC) ----------
+  // ---------- mudança de endereço ----------
   const TELAS_MUDANCA = ['mudancaEndereco', 'mudancaSemCobertura', 'mudancaCondicoes', 'mudancaVisita', 'mudancaConferencia'];
   const DIAS_MUDANCA = 60;
-  const enderecoNovo = () => ['me_endereco', 'me_bairro', 'me_cep', 'me_complemento'].map(valorCampo).filter(Boolean).join(' · ');
+  const enderecoNovo = () => [['me_endereco', 'me_numero'].map(valorCampo).filter(Boolean).join(', '), ...['me_bairro', 'me_cidade', 'me_cep', 'me_complemento'].map(valorCampo)].filter(Boolean).join(' · ');
 
   function lerVisitaMudanca() {
     const d = diaLocal(st.campos.me_dia); const hora = valorCampo('me_hora'); const dias = d ? diasEntre(hojeLocal(), d) : null;
@@ -1942,6 +1945,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       Object.keys(c).filter((k) => k.startsWith('me_')).forEach((k) => delete c[k]);
       c.me_contrato = id;
     }
+    if (c.me_end && c.me_end.chave !== enderecoNovo()) delete c.me_end; // corrigiu o endereço: confere de novo
     if (t.tipo !== 'mudancaVisita') return;
     // O cliente confirmou aquela mensagem: se algo mudou, confirma de novo
     const agora = JSON.stringify([c.me_dia, c.me_hora, enderecoNovo(), valorCampo('me_recebe'), valorCampo('me_telefone'), c.me_cob?.situacao === 'cheia']);
@@ -1972,7 +1976,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
   // A data só entra no texto copiado: ao abrir pelo painel, o servidor acrescenta o período agendado
   const textoOsMudanca = (comVisita = true) => [
-    'MUDANÇA DE ENDEREÇO', `Endereço novo: ${enderecoNovo()}`, `Endereço atual: ${st.resumo?.contrato?.endereco || st.contrato?.endereco || 'conferir no contrato'}`,
+    'MUDANÇA DE ENDEREÇO', `Endereço novo: ${enderecoNovo()}`, `Endereço atual: ${st.campos.me_antigo || st.resumo?.contrato?.endereco || st.contrato?.endereco || 'conferir no contrato'}`,
     ...(coberturaParaOs('me_') || ['Cobertura no endereço novo: conferir']), `Plano: ${st.contrato?.plano || '-'}`, `Quem recebe: ${valorCampo('me_recebe')} · ${valorCampo('me_telefone')}`,
     comVisita && `Combinado com o cliente: ${lerVisitaMudanca().quando}`, 'Cliente leva o aparelho e a fonte. Técnico faz o cabeamento.',
     valorCampo('me_obs') && `Observação: ${valorCampo('me_obs')}`, `Atendente: ${nomeAtendente()}`,
@@ -2007,7 +2011,66 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         <label class="campo"><span>Previsão de horário (a partir de)</span><input type="time" data-acao="campo" data-id="me_hora" value="${esc(c.me_hora || '')}" ${travado}></label>${travado ? '<p class="dica">É o horário agendado na OS.</p>' : ''}</div>
       ${camposHtml(t)}
       <div class="painel painel-agenda"><h3>Agenda dos técnicos</h3><div id="agenda-tecnicos">${agendaHtml()}</div></div></div>
-      <div>${painelAbrirOs()}<div id="mudanca-textos" class="pilha">${textosMudanca(t)}</div>${checksHtml(t)}${opcoesHtml(t)}</div></div>`;
+      <div><div id="mudanca-endereco">${painelEndereco()}</div>${painelAbrirOs()}<div id="mudanca-textos" class="pilha">${textosMudanca(t)}</div>${checksHtml(t)}${opcoesHtml(t)}</div></div>`;
+  }
+
+  // ---------- endereço no cadastro: a OS sai com ele, então é trocado antes de abrir ----------
+  const novoEndereco = () => {
+    const local = st.campos.me_cob?.local;
+    return { rua: valorCampo('me_endereco'), numero: valorCampo('me_numero'), bairro: valorCampo('me_bairro'), cidade: valorCampo('me_cidade'), cep: valorCampo('me_cep'), complemento: valorCampo('me_complemento'), ...(local ? { lat: local.lat, lng: local.lng } : {}) };
+  };
+  const faltaEndereco = () => (st.campos.me_end?.confere ? '' : st.endCarregando ? 'Aguarde a conferência do endereço…' : 'Troque o endereço no cadastro.');
+
+  function painelEndereco() {
+    const e = st.campos.me_end;
+    if (!e && !st.endCarregando && !st.endErro) conferirEndereco();
+    const alerta = st.endErro ? `<p class="erro" role="alert">${esc(st.endErro)}</p>` : '';
+    if (!e) return `<div class="painel"><h3>Endereço no cadastro</h3>${alerta ? `${alerta}<button class="mini" data-acao="end-conferir">${icone('atualizar')} Conferir de novo</button>` : '<p class="dica" role="status">Conferindo o endereço no IXC…</p>'}</div>`;
+    const travado = st.endCarregando ? 'disabled' : '';
+    const outros = e.outros.length ? `<div class="aviso sob"><b>Este cliente tem outro contrato com o mesmo endereço:</b> ${esc(e.outros.map((x) => `${x.id}${x.plano ? ` · ${x.plano}` : ''}`).join(', '))}. Ele muda junto.</div>` : '';
+    const acao = e.confere
+      ? `${st.tela === 's53' ? '' : '<div class="aviso novidade sob" role="status"><b>Endereço novo já está no cadastro</b><br>A OS sai com ele.</div>'}${e.podeDesfazer ? `<button class="mini" data-acao="end-desfazer" ${e.gravacao.habilitada ? travado : 'disabled'}>Voltar o endereço antigo</button>` : ''}`
+      : st.tela === 's53' ? '<p class="dica">O cadastro não está com o endereço novo.</p>'
+        : e.gravacao.habilitada ? `<button class="primario" data-acao="end-trocar" ${travado}>Trocar o endereço no cadastro</button>`
+          : `<p class="aviso sob">${esc(e.gravacao.mensagem)} Depois que o endereço for trocado, confira de novo.</p><button class="mini" data-acao="copiar-texto" data-texto="${esc(e.novo)}">${icone('copiar')} Copiar endereço novo</button> <button class="mini" data-acao="end-conferir" ${travado}>${icone('atualizar')} Conferir de novo</button>`;
+    return `<div class="painel"><h3>Endereço no cadastro</h3>${linhas([['Hoje no IXC', esc(e.atual || '—')], ...(e.confere ? [] : [['Endereço novo', esc(e.novo)]])])}${e.confere ? '' : outros}${alerta}${acao}</div>`;
+  }
+
+  // Só este painel, a OS e o rodapé mudam: o campo que a pessoa está digitando não perde o foco
+  function desenharEndereco() {
+    const caixa = app.querySelector('#mudanca-endereco');
+    if (caixa) { caixa.innerHTML = painelEndereco(); atualizarRodape(); }
+  }
+
+  async function conferirEndereco() {
+    const pedido = st; const contrato = String(st.contrato?.id || ''); const chave = enderecoNovo();
+    if (!contrato || st.endCarregando) return;
+    st.endCarregando = true; st.endErro = '';
+    try {
+      const r = await apiGravar(`/api/contratos/${contrato}/endereco/conferir`, { novo: novoEndereco() });
+      if (String(pedido.contrato?.id) !== contrato || enderecoNovo() !== chave) return;
+      pedido.campos.me_end = { ...r, chave };
+    } catch (e) { pedido.endErro = e.message; } finally {
+      pedido.endCarregando = false;
+      if (st === pedido) { desenharEndereco(); salvarRascunho(); }
+    }
+  }
+
+  async function mudarEnderecoNoCadastro(voltar) {
+    const pedido = st; const contrato = String(st.contrato?.id || ''); const e = st.campos.me_end;
+    if (!e || st.endCarregando) return;
+    const confirmaOutros = e.outros.length ? `<label class="check sob"><input type="checkbox" name="outros" required> Sei que o contrato ${esc(e.outros.map((x) => x.id).join(', '))} também muda de endereço.</label>` : '';
+    const conferencia = voltar ? `<p>O cadastro volta para o endereço que estava antes da mudança.</p>${linhas([['Hoje no IXC', esc(e.atual)], ...(st.campos.me_antigo ? [['Volta para', esc(st.campos.me_antigo)]] : [])])}`
+      : linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(contrato)], ['Sai', esc(e.atual || '—')], ['Entra', esc(e.novo)]]);
+    abrirJanela(voltar ? 'Voltar o endereço antigo' : 'Trocar o endereço no cadastro', `<div class="os-conferencia">${conferencia}</div>${confirmaOutros}<label class="check sob"><input type="checkbox" name="confirmado" required> ${voltar ? 'Confirmo que a mudança foi cancelada.' : 'Conferi o endereço novo com o cliente.'}</label>`, voltar ? 'Voltar endereço' : 'Trocar endereço', async (d) => {
+      const r = await apiGravar(`/api/contratos/${contrato}/endereco/${voltar ? 'desfazer' : 'trocar'}`, { atendimento: st.idAtendimento, novo: novoEndereco(), atual: e.atual, confirmado: d.confirmado === 'on', outrosConfirmados: d.outros === 'on' });
+      if (st !== pedido || String(st.contrato?.id) !== contrato) return;
+      if (r.estado !== 'confirmada') { delete st.campos.me_end; await conferirEndereco(); st.endErro = r.motivo; desenharEndereco(); return; }
+      if (voltar) delete st.campos.me_antigo; else st.campos.me_antigo = r.anterior;
+      delete st.campos.me_end; st.osErro = '';
+      await conferirEndereco();
+      if (st === pedido) render();
+    }, 'os-popup');
   }
 
   // Lembrete para depois da visita: no mesmo dia, às 17h, ou na manhã seguinte se a visita for tarde
@@ -2059,6 +2122,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'instalacao': return corpoInstalacao(t);
       case 'melhoria': return corpoMelhoria(t);
       case 'mudancaVisita': return corpoMudancaVisita(t);
+      case 'mudancaConferencia': return `${avisoHtml(t)}<div class="grade"><div>${infoHtml(t)}<div id="mudanca-endereco">${painelEndereco()}</div></div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
         const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
@@ -3964,6 +4028,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'inc-encerrar': encerrarIncidente(el.dataset.id); break;
       case 'os-preparar': prepararOs(); break;
       case 'os-agendar': abrirAgendamentoOs(); break;
+      case 'end-conferir': delete st.campos.me_end; st.endErro = ''; desenharEndereco(); break;
+      case 'end-trocar': mudarEnderecoNoCadastro(false); break;
+      case 'end-desfazer': mudarEnderecoNoCadastro(true); break;
       case 'os-remarcar': abrirAgendamentoOs(true); break;
       case 'iniciar-guiado': iniciarGuiado(); break;
       case 'autorizar': {
