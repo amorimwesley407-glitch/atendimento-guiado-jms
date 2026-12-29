@@ -623,7 +623,7 @@
   let numeroBusca = 0;
   function limparDadosOs() {
     if (st.campos.os_estado === 'confirmada' && st.checks.s45) st.checks.s45[0] = false;
-    for (const k of ['os_numero', 'os_janela', 'os_confirmado', 'os_estado', 'os_contrato', 'os_agendada', 'os_periodo_confirmado', 'os_dia', 'os_inicio', 'os_apos_mudanca']) delete st.campos[k];
+    for (const k of ['os_numero', 'os_janela', 'os_confirmado', 'os_estado', 'os_contrato', 'os_agendada', 'os_periodo_confirmado', 'os_dia', 'os_inicio', 'os_apos_mudanca', 'os_atendimento']) delete st.campos[k];
     st.osErro = ''; st.osCarregando = false; delete st.checks.s17;
   }
   async function buscarCliente() {
@@ -1467,7 +1467,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const agendada = Boolean(st.campos.os_agendada && resultado);
     const podeAgendarExistente = /^[1-9]\d*$/.test(String(numero || '')) && !agendada && situ.agendaHabilitada;
     return `<div class="painel painel-abrir-os"><h3>Ordem de serviço e agendamento</h3>
-      ${resultado ? `<div class="os-confirmada"><span>${icone('check')} ${agendada ? 'Visita agendada' : resultado === 'existente' ? 'OS já existente' : situ.simulada ? 'OS simulada criada' : 'OS criada no IXC'}</span><strong>#${esc(numero)}</strong><button class="mini" data-acao="copiar-texto" data-texto="${esc(numero)}">${icone('copiar')} Copiar número</button></div>${agendada ? `<div class="os-horario-confirmado"><b>${esc(st.campos.os_janela)}</b>${st.campos.responsavel ? `<small>${esc(st.campos.responsavel)}</small>` : ''}</div>` : '<p class="dica">A OS está registrada. Confirme a data e o horário da visita.</p>'}` : `<p class="dica">Prepare a OS e selecione um horário disponível na agenda.</p>${situ.habilitada === false ? `<p class="aviso">${esc(situ.mensagem)}</p>` : `<button class="primario" data-acao="os-preparar" ${st.osCarregando ? 'disabled' : ''}>${icone('mais')} ${st.osCarregando ? 'Consultando dados…' : 'Preparar abertura de OS'}</button>`}`}
+      ${resultado ? `<div class="os-confirmada"><span>${icone('check')} ${agendada ? 'Visita agendada' : resultado === 'existente' ? 'OS já existente' : situ.simulada ? 'OS simulada criada' : 'OS criada no IXC'}</span><strong>#${esc(numero)}</strong><button class="mini" data-acao="copiar-texto" data-texto="${esc(numero)}">${icone('copiar')} Copiar número</button></div>${st.campos.os_atendimento ? `<p class="dica os-atendimento">Ligada ao atendimento <b>#${esc(st.campos.os_atendimento.id)}</b>${st.campos.os_atendimento.protocolo ? ` · Protocolo ${esc(st.campos.os_atendimento.protocolo)}` : ''}</p>` : ''}${agendada ? `<div class="os-horario-confirmado"><b>${esc(st.campos.os_janela)}</b>${st.campos.responsavel ? `<small>${esc(st.campos.responsavel)}</small>` : ''}</div>` : '<p class="dica">A OS está registrada. Confirme a data e o horário da visita.</p>'}` : `<p class="dica">Prepare a OS e selecione um horário disponível na agenda.</p>${situ.habilitada === false ? `<p class="aviso">${esc(situ.mensagem)}</p>` : `<button class="primario" data-acao="os-preparar" ${st.osCarregando ? 'disabled' : ''}>${icone('mais')} ${st.osCarregando ? 'Consultando dados…' : 'Preparar abertura de OS'}</button>`}`}
       ${podeAgendarExistente ? `<button class="${resultado ? 'primario' : 'secundario'}" data-acao="os-agendar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Agendar OS #${esc(numero)}</button>` : ''}
       ${st.tela === 's52' && agendada && situ.agendaHabilitada ? `<button class="secundario" data-acao="os-remarcar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Remarcar visita</button>` : ''}
       ${st.osErro ? `<p class="aviso" role="alert">${esc(st.osErro)}</p>` : ''}</div>`;
@@ -1487,6 +1487,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     st.campos.os_janela = resultado.periodo || periodo || st.campos.os_janela || '';
     st.campos.os_agendada = Boolean(resultado.agendada);
     st.campos.os_periodo_confirmado = resultado.agendada ? resultado.periodo : '';
+    if (resultado.atendimentoIxc) st.campos.os_atendimento = resultado.atendimentoIxc;
+    else if (resultado.estado === 'existente') delete st.campos.os_atendimento;
     st.campos.os_dia = resultado.agendamento?.dia || '';
     st.campos.os_inicio = resultado.agendamento?.dataInicio || '';
     st.osErro = resultado.motivo || '';
@@ -1600,7 +1602,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         ${dados.agendaHabilitada ? camposAgendaOs(querAgendar, querAgendar ? (daMudanca && st.campos.me_dia) || st.agenda?.dia || dataLocal(new Date()) : '', daMudanca ? valorCampo('me_hora') : '') : ''}
         ${!querAgendar ? `<label class="campo"><span>${dados.agendaHabilitada ? 'Período ou prazo, se abrir sem agendamento' : 'Período combinado'}</span><input name="periodo" value="${esc(periodo)}" maxlength="120" ${dados.agendaHabilitada ? '' : 'required'} placeholder="Ex.: retorno amanhã"></label>` : ''}
         <label class="campo"><span>${daMudanca ? 'Texto da OS' : 'Relato, diagnóstico e testes'}</span><textarea name="relato" required maxlength="3500" rows="5">${esc(daMudanca ? textoOsMudanca(false) : relatoParaOs())}</textarea></label>
-        <p class="dica sob">${dados.agendaHabilitada ? 'Se houver uma OS aberta para o mesmo assunto e login, o painel reaproveitará o registro. Confira a data e o horário com o cliente.' : 'A OS será aberta com o período registrado. O agendamento precisa ser confirmado no IXC.'}</p>
+        <p class="dica sob">${dados.agendaHabilitada ? 'Se houver uma OS aberta para o mesmo assunto e login, o painel reaproveitará o registro. Confira a data e o horário com o cliente.' : 'A OS será aberta com o período registrado. O agendamento precisa ser confirmado no IXC.'}${dados.ligaAtendimento ? ' O atendimento é aberto junto e fica ligado à OS.' : ''}</p>
         <label class="check"><input type="checkbox" name="confirmado" required> Conferi os dados e autorizo ${querAgendar ? 'a abertura e o agendamento' : 'a operação'} da OS.</label>`, querAgendar ? 'Abrir e agendar OS' : 'Confirmar abertura', async (d) => {
         if (st !== pedido || String(st.contrato?.id) !== contrato || st.tela !== telaInicial) throw new Error('O atendimento mudou. Abra a conferência novamente.');
         const resultado = await apiGravar(`/api/contratos/${contrato}/os/abrir`, { ...d, confirmado: d.confirmado === 'on', atendimento: idDaOs() });
@@ -4261,7 +4263,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (acao === 'campo') {
       st.campos[el.dataset.id] = el.value;
       if (el.dataset.id === 'os_numero') {
-        if (st.campos.os_confirmado && st.campos.os_confirmado !== el.value) { delete st.campos.os_confirmado; delete st.campos.os_estado; delete st.campos.os_contrato; delete st.campos.os_agendada; delete st.campos.os_periodo_confirmado; if (st.checks.s17) { st.checks.s17[2] = false; const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false; } }
+        if (st.campos.os_confirmado && st.campos.os_confirmado !== el.value) { delete st.campos.os_confirmado; delete st.campos.os_atendimento; delete st.campos.os_estado; delete st.campos.os_contrato; delete st.campos.os_agendada; delete st.campos.os_periodo_confirmado; if (st.checks.s17) { st.checks.s17[2] = false; const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false; } }
         const painel = app.querySelector('.painel-abrir-os');
         if (painel) painel.outerHTML = painelAbrirOs();
         if (st.tela === 's52') atualizarMudanca();

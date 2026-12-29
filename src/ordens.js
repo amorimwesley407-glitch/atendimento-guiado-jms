@@ -49,7 +49,7 @@ function publico(r) {
   if (!r) return null;
   const ag = r.osId && buscarAgenda(r.osId);
   const confirmado = ag?.estado === 'confirmada' ? ag : r.agendada ? r : null;
-  return { estado: r.estado, osId: r.osId || null, idTecnico: confirmado?.tecnico || r.tecnico, quando: r.quando, simulada: !config.usarIxc, motivo: r.motivo || '', periodo: confirmado?.agendamento?.periodo || r.periodo || '', agendada: Boolean(confirmado), agendamento: confirmado?.agendamento || null };
+  return { estado: r.estado, osId: r.osId || null, idTecnico: confirmado?.tecnico || r.tecnico, quando: r.quando, simulada: !config.usarIxc, motivo: r.motivo || '', periodo: confirmado?.agendamento?.periodo || r.periodo || '', agendada: Boolean(confirmado), agendamento: confirmado?.agendamento || null, atendimentoIxc: r.atendimentoIxc || null };
 }
 
 function buscarAgenda(osId) {
@@ -69,6 +69,24 @@ async function dadosDoContrato(contrato, token) {
   if (!c || String(c.id) !== contrato) throw erro('Contrato não encontrado.', 404);
   usuarios.exigirConsulta(token, 'contrato', contrato, c.id_cliente);
   return c;
+}
+
+// A tela do IXC copia o endereço do cadastro para dentro da OS; pela API ele fica vazio se não for enviado (OS 142857).
+// Mesmo formato da tela: "SP Osasco 06010-000 Centro - Rua das Flores, 120"
+async function enderecoDaOs(contrato) {
+  const doCliente = servicos.usaEnderecoDoCliente(contrato);
+  const e = doCliente ? (await servicos.fonte.listar('cliente', { query: contrato.id_cliente, oper: '=', rp: 1 })).registros[0] : contrato;
+  const v = (campo) => texto(e?.[campo], 300);
+  const origem = { origem_endereco: doCliente ? config.os.origemEndereco || 'C' : 'CC' };
+  if (!e || (doCliente && String(e.id) !== String(contrato.id_cliente)) || !v('endereco')) return origem;
+  const cidade = id(e.cidade) && (await servicos.fonte.listar('cidade', { query: e.cidade, oper: '=', rp: 1 })).registros[0];
+  const uf = id(cidade?.uf) && (await servicos.fonte.listar('uf', { query: cidade.uf, oper: '=', rp: 1 })).registros[0];
+  const campos = {
+    endereco: `${[uf?.sigla, cidade?.nome, v('cep'), v('bairro')].filter(Boolean).join(' ')} - ${[v('endereco'), v('numero')].filter(Boolean).join(', ')}`.replace(/^ - /, ''),
+    id_cidade: id(e.cidade), id_condominio: id(e.id_condominio),
+    ...Object.fromEntries(['bairro', 'complemento', 'referencia', 'latitude', 'longitude', 'bloco', 'apartamento'].map((k) => [k, v(k)])),
+  };
+  return { ...origem, ...Object.fromEntries(Object.entries(campos).filter(([, x]) => x)) };
 }
 
 async function lista(tabela, consulta) {
@@ -97,7 +115,7 @@ async function opcoes(contrato, atendimento, token) {
     }
   }
   return {
-    ...situacao(), ativo: c.status === 'A', idCliente: String(c.id_cliente), filial: id(c.id_filial) || id(config.os.filial),
+    ...situacao(), ligaAtendimento: ticketsGuiados.ligaNaOs(), ativo: c.status === 'A', idCliente: String(c.id_cliente), filial: id(c.id_filial) || id(config.os.filial),
     logins: logins.filter((l) => idsLogin.has(String(l.id))).map((l) => ({ id: String(l.id), nome: l.login })),
     assuntos: assuntos.filter((a) => (config.usarIxc || a.tipo !== 'A') && a.ativo !== 'N' && id(a.id) && (!config.usarIxc || config.os.assuntos.includes(String(a.id)))).map((a) => ({ id: String(a.id), nome: a.assunto || `Assunto #${a.id}` })),
     tecnicos: tecnicos.filter((t) => t.ativo !== 'N' && id(t.id) && (!config.usarIxc || config.os.tecnicos.includes(String(t.id)))).map((t) => ({ id: String(t.id), nome: t.funcionario || `Responsável #${t.id}` })),
@@ -156,6 +174,12 @@ async function disponibilidade(contrato, corpo, token) {
   return { ...consulta, conflitos: intervaloValido ? consulta.conflitos : [], intervaloValido };
 }
 
+// Só um detalhe do atendimento: se falhar, a OS vale do mesmo jeito
+async function marcarAtendimento(idTicket, agendada, anotar) {
+  if (!id(idTicket) || !ticketsGuiados.ligaNaOs()) return;
+  try { await ticketsGuiados.marcarOs(String(idTicket), agendada); } catch (e) { anotar('situação do atendimento', causaDe(e)); }
+}
+
 async function agendarOs(contrato, corpo, usuario, token) {
   usuarios.exigirConsulta(token, 'contrato', contrato);
   if (corpo.confirmado !== true) throw erro('Confirme os dados do agendamento.');
@@ -206,6 +230,7 @@ async function agendarOs(contrato, corpo, usuario, token) {
       const estragadas = datasMudadas(atual, leitura, campos);
       if (estragadas.length) { pausar(); throw new Error(`O IXC mudou outras datas da OS: ${estragadas.join(', ')}`); }
       salvarAgenda({ ...registro, estado: 'confirmada' });
+      if (!remarcar) await marcarAtendimento(leitura.id_ticket, true, anotar);
       return { estado: 'confirmada', osId, agendada: true, agendamento: agenda, idTecnico: tecnico.id, periodo: agenda.periodo };
     } catch (e) {
       if (buscarAgenda(osId)?.estado === 'recusada') throw e;
@@ -221,7 +246,7 @@ async function abrirOs(contrato, corpo, usuario, token) {
   if (corpo.confirmado !== true) throw erro('Confirme os dados da OS antes de abrir.');
   const atendimento = validarAtendimento(corpo.atendimento);
   const anterior = buscarRegistro(atendimento, contrato);
-  const ticket = ticketsGuiados.vinculo(atendimento, contrato);
+  let ticket = ticketsGuiados.vinculo(atendimento, contrato);
   if (ticket?.categoria === 'instalacao') throw erro('A OS de instalação é gerada pelo processo de instalação.');
   if (ticket?.concluido) throw erro('Este atendimento já foi concluído.');
   if (anterior && anterior.estado !== 'recusada') return publico(anterior);
@@ -261,17 +286,30 @@ async function abrirOs(contrato, corpo, usuario, token) {
     }
     const registro = { atendimento, contrato, login: login.id, assunto: assunto.id, tecnico: tecnico.id, idCliente: dados.idCliente, usuario: usuario.usuario, quando: agora(), periodo, agendamento, estado: 'pendente' };
     const marcador = `[JMS:${atendimento}:${contrato}]`;
-    const payload = { ...(ticket ? { id_ticket: ticket.id } : {}), id_cliente: dados.idCliente, id_contrato_kit: contrato, id_login: login.id, id_assunto: assunto.id, id_tecnico: tecnico.id, status: 'A', mensagem: `${marcador}\n${relato}\nPeríodo combinado: ${periodo}`, data_abertura: agendaOs.dataIxc(), ...(agendamento ? agendaOs.campos(agendamento, tecnico.id) : {}) };
+    const local = await enderecoDaOs(await dadosDoContrato(contrato, token));
+    const mensagem = `${marcador}\n${relato}\nPeríodo combinado: ${periodo}`;
+    const payload = { ...local, id_cliente: dados.idCliente, id_contrato_kit: contrato, id_login: login.id, id_assunto: assunto.id, id_tecnico: tecnico.id, status: 'A', mensagem, data_abertura: agendaOs.dataIxc(), ...(agendamento ? agendaOs.campos(agendamento, tecnico.id) : {}) };
     usuarios.exigirConsulta(token, 'contrato', contrato, dados.idCliente);
     const registroConcorrente = buscarRegistro(atendimento, contrato);
     if (registroConcorrente && registroConcorrente.estado !== 'recusada') return publico(registroConcorrente);
-    if (!config.usarIxc) return simular(registro, payload);
+    const ligar = async () => {
+      if (!ticket && ticketsGuiados.ligaNaOs()) ticket = await ticketsGuiados.criarParaOs({ atendimento, contrato, idCliente: dados.idCliente, login: login.id, assunto, filial: dados.filial, mensagem, local }, usuario);
+      if (!ticket) return;
+      payload.id_ticket = ticket.id;
+      registro.atendimentoIxc = { id: ticket.id, protocolo: ticket.protocolo };
+    };
+    if (!config.usarIxc) { await ligar(); return simular(registro, payload); }
     salvar(registro); // A tentativa é persistida antes de qualquer gravação externa.
     const anotar = (estado, causa, osId) => falhasOs.registrar({ acao: 'abrir', estado, contrato, osId, usuario: usuario.usuario, causa });
     let osId = '';
     try {
+      try { await ligar(); } catch (e) {
+        // A OS ainda não foi pedida: sem o atendimento, ela não é aberta
+        const parou = { ...registro, estado: e.recusado ? 'recusada' : 'incerta', motivo: e.recusado ? 'O IXC recusou o atendimento, e a OS não foi aberta. Fale com o administrador.' : 'O atendimento não foi confirmado pelo IXC, e a OS não foi aberta. Confira os atendimentos do cliente no IXC antes de continuar.' };
+        salvar(parou); anotar(parou.estado, causaDe(e)); return publico(parou);
+      }
       const c = config.os;
-      const resposta = await servicos.fonte.requisicao('su_oss_chamado', datasParaGravar({ ...payload, id_filial: dados.filial, setor: c.setor, origem_endereco: c.origemEndereco, prioridade: c.prioridade, tipo: c.tipo }), { metodo: 'POST' });
+      const resposta = await servicos.fonte.requisicao('su_oss_chamado', datasParaGravar({ ...payload, id_filial: dados.filial, setor: c.setor, prioridade: c.prioridade, tipo: c.tipo }), { metodo: 'POST' });
       if (resposta?.type === 'error') {
         const recusada = { ...registro, estado: 'recusada', motivo: 'O IXC recusou a OS. Confira o assunto e a configuração antes de tentar novamente.' };
         salvar(recusada); anotar('recusada', resposta.message); return publico(recusada);
@@ -280,6 +318,8 @@ async function abrirOs(contrato, corpo, usuario, token) {
       if (!osId) throw new Error(`O IXC respondeu sem o número da OS: ${typeof resposta === 'string' ? resposta : JSON.stringify(resposta)}`);
       const leitura = osId && (await servicos.fonte.listar('su_oss_chamado', { query: osId, oper: '=', rp: 1 })).registros[0];
       if (!leitura || String(leitura.id) !== osId || String(leitura.id_cliente) !== dados.idCliente || String(leitura.id_login) !== login.id || String(leitura.id_contrato_kit) !== contrato) throw new Error(leitura ? `O IXC guardou a OS diferente do pedido. ${divergencias(leitura, { id: osId, id_cliente: dados.idCliente, id_login: login.id, id_contrato_kit: contrato })}` : 'A OS não foi encontrada na releitura');
+      if (payload.id_ticket && String(leitura.id_ticket) !== String(payload.id_ticket)) { registro.atendimentoIxc = null; anotar('sem atendimento', `A OS foi criada, mas não ficou ligada ao atendimento. ${divergencias(leitura, { id_ticket: payload.id_ticket })}`, osId); }
+      if (local.endereco && !String(leitura.endereco || '').trim()) anotar('sem endereço', 'A OS foi criada, mas o IXC não guardou o endereço', osId);
       // A hora pode ser a do IXC; o dia tem de ser o mesmo
       if (String(leitura.data_abertura ?? '').slice(0, 10) !== payload.data_abertura.slice(0, 10)) { pausar(); anotar('data errada', `A OS foi criada com a data de abertura errada. ${divergencias(leitura, { data_abertura: payload.data_abertura })}`, osId); }
       const agendada = Boolean(agendamento && agendaOs.confere(leitura, agendamento, tecnico.id));
@@ -288,7 +328,9 @@ async function abrirOs(contrato, corpo, usuario, token) {
         anotar('sem agendamento', `A OS foi criada, mas não com o horário pedido. ${divergencias(leitura, agendaOs.campos(agendamento, tecnico.id))}`, osId);
       }
       const final = { ...registro, estado: 'confirmada', osId, agendada, ...(agendamento && !agendada ? { motivo: 'OS criada, mas o agendamento não foi confirmado. Confira a OS no IXC.' } : {}) };
-      salvar(final); return publico(final);
+      salvar(final);
+      if (registro.atendimentoIxc) await marcarAtendimento(registro.atendimentoIxc.id, agendada, (estado, causa) => anotar(estado, causa, osId));
+      return publico(final);
     } catch (e) {
       anotar('incerta', causaDe(e), osId);
       const incerta = { ...registro, estado: 'incerta', motivo: 'O IXC pode ter recebido a solicitação. Confira as OS do cliente antes de informar o número manualmente.' };

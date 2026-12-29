@@ -64,6 +64,9 @@ const config = {
   os: {
     agendamento: (process.env.IXC_OS_AGENDAMENTO || 'desligado').trim().toLowerCase(),
     modo: (process.env.GRAVACAO_OS || 'desligada').trim().toLowerCase(),
+    // Abre um atendimento (su_ticket) junto e liga à OS: desligada | tela
+    atendimento: (process.env.GRAVACAO_ATENDIMENTO || 'desligada').trim().toLowerCase(),
+    atendimentoSetor: (process.env.IXC_ATENDIMENTO_SETOR || '').trim(),
     setor: (process.env.IXC_OS_SETOR || '').trim(),
     filial: (process.env.IXC_OS_FILIAL || '').trim(),
     origemEndereco: (process.env.IXC_OS_ORIGEM_ENDERECO || '').trim(),

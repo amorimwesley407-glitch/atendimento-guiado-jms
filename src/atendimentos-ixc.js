@@ -3,6 +3,8 @@ const servicos = require('./servicos');
 const usuarios = require('./usuarios');
 const { abrir } = require('./armazenamento');
 const { dataIxc } = require('./agenda-os');
+const { datasParaGravar } = require('./ixc');
+const { tokenAtual } = require('./acesso-ixc');
 
 const categorias = {
   suporte: ['161', 'Suporte técnico'], financeiro: ['162', 'Financeiro'],
@@ -114,6 +116,46 @@ function restaurarSimulados() {
 }
 function vinculo(atendimento, contrato) {
   const r = buscar(atendimento, contrato);
-  return r ? { id: r.ticket.id, categoria: r.categoria, login: idValido(r.ticket.id_login) ? r.ticket.id_login : null, concluido: r.concluido } : null;
+  return r ? { id: r.ticket.id, protocolo: r.ticket.protocolo || '', categoria: r.categoria, login: idValido(r.ticket.id_login) ? r.ticket.id_login : null, concluido: r.concluido } : null;
 }
-module.exports = { situacao, criar, confirmarAssinatura, concluir, restaurarSimulados, vinculo };
+// Atendimento aberto junto com a OS, como a equipe faz no IXC: mesmo assunto e texto, em nome de quem abre.
+// O número é guardado assim que o IXC responde: se a OS falhar, a próxima tentativa usa o mesmo atendimento
+const ligaNaOs = () => !config.usarIxc || (config.os.atendimento === 'tela' && idValido(config.os.atendimentoSetor));
+async function criarParaOs({ atendimento, contrato, idCliente, login, assunto, filial, mensagem, local }, usuario) {
+  const base = { id_cliente: idCliente, id_contrato: contrato, id_login: login, id_assunto: assunto.id, titulo: texto(assunto.nome, 100), menssagem: mensagem, data_criacao: dataIxc() };
+  const r = { atendimento: validar(atendimento), contrato, categoria: 'os', usuario: usuario.usuario, os: [] };
+  if (!config.usarIxc) {
+    const id = String(abrir().prepare("SELECT COALESCE(MAX(CAST(ticket_id AS INTEGER)),600000)+1 AS id FROM tickets_guiados WHERE modo='mock'").get().id);
+    salvar({ ...r, ticket: { ...base, id, protocolo: `SIM-${id}`, id_wfl_processo: '0', su_status: 'EP', data_ultima_alteracao: dataIxc() } });
+    return vinculo(atendimento, contrato);
+  }
+  // Quem gera o número é o IXC; sem ele o atendimento fica sem protocolo (330380, 2026-12-29). Nada foi gravado ainda: pode tentar de novo
+  let gerado; let causa = '';
+  try { gerado = await servicos.fonte.requisicao('gerar_protocolo_atendimento', {}, { metodo: 'POST' }); } catch (e) { causa = [e.message, e.detalhe].filter(Boolean).join(' — '); }
+  const protocolo = /^\d{10,30}$/.test(String(gerado ?? '').trim()) ? String(gerado).trim() : '';
+  if (!protocolo) throw Object.assign(new Error(`O IXC não gerou o protocolo do atendimento. ${causa || gerado?.message || ''}`), { recusado: true });
+  const pedido = { ...base, protocolo, tipo: 'C', id_filial: filial, id_ticket_setor: config.os.atendimentoSetor, id_ticket_origem: 'I', id_usuarios: tokenAtual().split(':')[0], prioridade: 'M', ...Object.fromEntries(['origem_endereco', 'endereco', 'latitude', 'longitude'].filter((k) => local[k]).map((k) => [k, local[k]])), status: 'T', su_status: 'N' };
+  const resposta = await servicos.fonte.requisicao('su_ticket', datasParaGravar(pedido), { metodo: 'POST' });
+  if (resposta?.type === 'error') throw Object.assign(new Error(`Atendimento: ${resposta.message || 'recusado'}`), { recusado: true });
+  const id = String(resposta?.id || '');
+  if (!idValido(id)) throw new Error('O IXC respondeu sem o número do atendimento');
+  const guardar = (ticket) => abrir().prepare(`INSERT INTO tickets_guiados(modo,atendimento,contrato,ticket_id,dados) VALUES(?,?,?,?,?)
+    ON CONFLICT(modo,atendimento,contrato) DO UPDATE SET dados=excluded.dados`).run(config.modo, r.atendimento, contrato, id, JSON.stringify({ ...r, ticket }));
+  guardar({ id, id_login: login, protocolo: '' });
+  const lido = (await servicos.fonte.listar('su_ticket', { query: id, oper: '=', rp: 1 })).registros[0];
+  if (!lido || String(lido.id) !== id || String(lido.id_cliente) !== idCliente || String(lido.id_contrato) !== contrato) throw new Error(`O atendimento ${id} não ficou como pedido no IXC`);
+  guardar({ id, id_login: login, protocolo: texto(lido.protocolo, 40) });
+  return vinculo(atendimento, contrato);
+}
+// A tela do IXC marca no atendimento que há OS aberta (OSAB) ou agendada (OSAG); pela API é preciso gravar
+async function marcarOs(idTicket, agendada) {
+  const status = agendada ? 'OSAG' : 'OSAB';
+  const ler = async () => (await servicos.fonte.listar('su_ticket', { query: idTicket, oper: '=', rp: 1 })).registros[0];
+  const atual = await ler();
+  if (!atual || String(atual.id) !== String(idTicket)) throw new Error(`Atendimento ${idTicket} não encontrado`);
+  if (atual.status === status || atual.su_status === 'S') return;
+  const r = await servicos.fonte.requisicao(`su_ticket/${idTicket}`, datasParaGravar({ ...atual, status }), { metodo: 'PUT' });
+  if (r?.type === 'error') throw new Error(r.message || 'recusado');
+  if ((await ler())?.status !== status) throw new Error('A situação do atendimento não ficou como pedida');
+}
+module.exports = { marcarOs, ligaNaOs, criarParaOs, situacao, criar, confirmarAssinatura, concluir, restaurarSimulados, vinculo };

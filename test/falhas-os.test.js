@@ -13,15 +13,20 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   const tabelas = {
     cliente_contrato: [{ id: '10', id_cliente: '1', id_filial: '1', status: 'A' }],
     radusuarios: [{ id: '30', id_cliente: '1', id_contrato: '10', login: 'teste', ativo: 'S' }],
-    su_oss_assunto: [{ id: '5', assunto: 'Reparo' }], funcionarios: [{ id: '7', funcionario: 'Técnico' }], su_oss_chamado: os_,
+    cliente: [{ id: '1', endereco: 'Rua das Flores', numero: '120', bairro: 'Centro', cep: '06010-000', cidade: '3653', complemento: 'Casa 2', referencia: '', latitude: '-23.5', longitude: '-46.7' }],
+    cidade: [{ id: '3653', nome: 'Osasco', uf: '4' }], uf: [{ id: '4', sigla: 'SP' }], su_oss_assunto: [{ id: '5', assunto: 'Reparo' }], funcionarios: [{ id: '7', funcionario: 'Técnico' }], su_oss_chamado: os_,
   };
   // Como o IXC real: lê a data pela posição dd/mm/aaaa, venha como vier, e guarda aaaa-mm-dd
   const lerData = (s) => { const [d, h] = s.split(' '); const [a, m, x] = `${d.slice(6, 10)}-${d.slice(3, 5)}-${d.slice(0, 2)}`.split('-').filter(Boolean).map(Number); return `${String(a).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(x).padStart(2, '0')}${h ? ` ${h}` : ''}`; };
+  let protocoloGerado = '20261229000000000500'; let aoAbrirAtendimento; let atendimentos = 0; tabelas.su_ticket = [];
   let enviado; let rota; const comoIxc = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, /^data_/.test(k) && v && !v.startsWith('0000') ? lerData(v) : v]));
   const ixc = http.createServer(async (req, res) => {
     let corpo = ''; for await (const c of req) corpo += c;
     const tabela = req.url.split('/')[3];
     const pedido = JSON.parse(corpo);
+    if (tabela === 'gerar_protocolo_atendimento') return res.end(JSON.stringify(protocoloGerado));
+    if (req.method === 'PUT' && tabela === 'su_ticket') { Object.assign(tabelas.su_ticket.find((x) => x.id === req.url.split('/')[4]), comoIxc(pedido)); return res.end(JSON.stringify({ type: 'success' })); }
+    if (req.method !== 'GET' && tabela === 'su_ticket') { atendimentos++; const [status, r] = aoAbrirAtendimento(comoIxc(pedido), pedido); res.writeHead(status); return res.end(JSON.stringify(r)); }
     if (req.method !== 'GET') { enviado = pedido; rota = `${req.method} ${tabela}`;
       // O comando reagendar é o único que muda o horário de uma OS que já existe
       const { id_chamado: _, data_agendamento, data_agendamento_final, mensagem, ...resto } = comoIxc(pedido);
@@ -96,6 +101,9 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   assert.match(enviado.data_abertura, /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}$/);
   assert.match(os_[0].data_abertura, /^\d{4}-\d{2}-\d{2} /);
   assert.equal(falhas.listar().length, 7, 'OS que deu certo não gera falha');
+  assert.equal(atendimentos, 0, 'desligado: não abre atendimento');
+  const doEndereco = (p) => ['origem_endereco', 'endereco', 'bairro', 'id_cidade', 'complemento', 'referencia', 'latitude'].map((k) => p[k]);
+  assert.deepEqual(doEndereco(enviado), ['C', 'SP Osasco 06010-000 Centro - Rua das Flores, 120', 'Centro', '3653', 'Casa 2', undefined, '-23.5'], 'a OS leva o endereço do cadastro, como na tela do IXC');
 
   // Remarcar: só com o horário que a pessoa viu, e conferindo o que ficou gravado
   Object.assign(os_[0], { status: 'AG', data_agenda: `${dia} 09:00:00`, data_agenda_final: `${dia} 09:30:00`, data_prazo_limite: '2027-01-20 18:00:00', data_fechamento: '0000-00-00 00:00:00', data_reservada: '2026-12-28' });
@@ -117,6 +125,57 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   limparTentativas(); Object.assign(os_[0], { status: 'A', data_agenda: '0000-00-00 00:00:00', data_agenda_final: '0000-00-00 00:00:00' });
   assert.equal((await remarcar({})).estado, 'confirmada');
   assert.deepEqual([rota, enviado.mensagem, os_[0].status], ['POST su_oss_chamado_reagendar', 'Agendado pelo painel de atendimento por Ana.', 'AG']);
+
+  // Atendimento aberto junto e ligado à OS
+  const config = require(path.join(raiz, 'src/env.js'));
+  Object.assign(config.os, { atendimento: 'tela', atendimentoSetor: '4' });
+  const guardada = os_.splice(0); let pedidoAt;
+  const abrirAt = (p, cru) => { pedidoAt = cru; tabelas.su_ticket.push({ ...p, id: '500', status: 'C', su_status: 'EP' }); return [200, { type: 'success', id: '500' }]; };
+  let osPedidas = 0; const contar = (f) => (p) => { osPedidas++; return f(p); };
+
+  // Atendimento recusado ou sem resposta clara: a OS nem é pedida
+  aoGravar = contar((p) => { os_.push({ ...p, id: '910' }); return [200, { type: 'success', id: '910' }]; });
+  aoAbrirAtendimento = () => [200, { type: 'error', message: 'Preencha o setor' }];
+  assert.match((await abrir('t1')).motivo, /recusou o atendimento, e a OS não foi aberta/);
+  assert.equal(falhas.listar()[0].causa, 'Atendimento: Preencha o setor');
+  protocoloGerado = { type: 'error', message: 'indisponível' };
+  assert.equal((await abrir('t1')).estado, 'recusada', 'sem protocolo não abre nada');
+  assert.match(falhas.listar()[0].causa, /não gerou o protocolo.*indisponível/);
+  assert.equal(atendimentos, 1); protocoloGerado = '20261229000000000500';
+  aoAbrirAtendimento = () => [500, {}];
+  assert.equal((await abrir('t2')).estado, 'incerta');
+  assert.equal(osPedidas, 0);
+  await assert.rejects(abrir('t3'), /ainda não confirmada/, 'não abre um segundo atendimento sem conferir');
+  limparTentativas(); atendimentos = 0;
+
+  // OS recusada depois do atendimento: a nova tentativa usa o mesmo
+  aoAbrirAtendimento = abrirAt;
+  aoGravar = contar(() => [200, { type: 'error', message: 'Recusada' }]);
+  assert.equal((await abrir('t4')).estado, 'recusada');
+  aoGravar = contar((p) => { os_.push({ ...p, id: '911' }); return [200, { type: 'success', id: '911' }]; });
+  const ligada = await abrir('t4');
+  assert.deepEqual([ligada.estado, ligada.atendimentoIxc, enviado.id_ticket, atendimentos], ['confirmada', { id: '500', protocolo: '20261229000000000500' }, '500', 1]);
+  assert.deepEqual([pedidoAt.id_assunto, pedidoAt.titulo, pedidoAt.id_ticket_setor, pedidoAt.id_usuarios, pedidoAt.id_login, pedidoAt.id_contrato], ['5', 'Reparo', '4', '1', '30', '10'], 'no nome de quem abre');
+  assert.equal(pedidoAt.menssagem, enviado.mensagem);
+  assert.equal(pedidoAt.endereco, enviado.endereco);
+  const situacaoAt = () => tabelas.su_ticket[0].status;
+  assert.equal(situacaoAt(), 'OSAB');
+  const criado = tabelas.su_ticket[0].data_criacao;
+  aoGravar = (p) => { Object.assign(os_[0], p); return [200, { type: 'success' }]; };
+  Object.assign(os_[0], { status: 'A' });
+  assert.equal((await ordens.agendarOs('10', { ...corpo('t4'), ...horario, osId: '911' }, usuario, token)).estado, 'confirmada');
+  assert.deepEqual([situacaoAt(), tabelas.su_ticket[0].data_criacao], ['OSAG', criado], 'agendar muda só a situação do atendimento');
+  assert.match(pedidoAt.data_criacao, /^\d{2}\/\d{2}\/\d{4} /);
+
+  // O IXC criou a OS mas ignorou a ligação: vale a OS, sem dizer que está ligada
+  limparTentativas(); os_.length = 0; tabelas.su_ticket.length = 0;
+  Object.assign(tabelas.cliente_contrato[0], { endereco_padrao_cliente: 'N', endereco: 'Rua Nova', numero: '50', bairro: 'Jardim', cep: '06020-000', cidade: '3653' });
+  aoGravar = (p) => { os_.push({ ...p, id: '912', id_ticket: '0' }); return [200, { type: 'success', id: '912' }]; };
+  const solta = await abrir('t5');
+  assert.deepEqual([solta.estado, solta.osId, solta.atendimentoIxc], ['confirmada', '912', null]);
+  assert.deepEqual(doEndereco(enviado).slice(0, 4), ['CC', 'SP Osasco 06020-000 Jardim - Rua Nova, 50', 'Jardim', '3653'], 'contrato com endereço próprio usa o dele');
+  assert.match(falhas.listar()[0].causa, /não ficou ligada ao atendimento/);
+  limparTentativas(); os_.length = 0; os_.push(...guardada); config.os.atendimento = 'desligada';
 
   // Data estragada: não confirma e para todo mundo
   aoGravar = (p) => { Object.assign(os_[0], p, { data_prazo_limite: '0007-02-20 18:00:00' }); return [200, { type: 'success' }]; };

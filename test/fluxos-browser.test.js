@@ -269,6 +269,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await clicar('[data-acao="os-preparar"]');
   await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'abertura da OS');
   assert.match(await texto('dialog'), /Endereço novoRua Nova, 50/);
+  assert.match(await texto('dialog'), /O atendimento é aberto junto e fica ligado à OS/);
   const formulario = await avaliar("(()=>{const f=document.querySelector('dialog form').elements;return {assunto:f.assunto.selectedOptions[0].textContent,inicio:f.horaInicio.value,fim:f.horaFim.value,relato:f.relato.value,dia:f.dia.value}})()");
   assert.deepEqual([formulario.assunto, formulario.inicio, formulario.fim, formulario.dia], ['Mudança de endereço', '10:00', '10:30', amanha]);
   assert.match(formulario.relato, /MUDANÇA DE ENDEREÇO[\s\S]*Rua Nova, 50[\s\S]*Rua das Flores[\s\S]*CTO 902[\s\S]*ATENÇÃO REDE[\s\S]*-23.56, -46.82/);
@@ -282,6 +283,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   assert.equal(await avaliar("document.querySelector('dialog form').checkValidity()"), false, 'hora errada não envia');
   await preencher('11:00', '11:30');
   await aguardar(async () => /a partir das 11:00/.test(await texto('#mudanca-cliente')), 'mensagem com o horário da OS');
+  assert.match(await texto('.os-atendimento'), /Ligada ao atendimento #\d+ · Protocolo SIM-\d+/);
   assert.equal(await avaliar("document.querySelector('[data-id=\"me_hora\"]').disabled"), true);
   assert.equal(await avaliar("document.querySelector('[data-acao=\"avancar\"]').disabled"), true, 'mudou o horário: confirma de novo com o cliente');
   const numeroOs = await avaliar("document.querySelector('[data-id=\"os_numero\"]').value");

@@ -105,6 +105,7 @@ test('a API protege consultas, mantém sessões isoladas e agrega indicadores', 
   assert.equal(osCriada.agendada, true);
   assert.equal(osCriada.agendamento.dia, diaVisita);
   assert.ok(osCriada.osId);
+  assert.deepEqual(osCriada.atendimentoIxc, { id: ticket.id, protocolo: ticket.protocolo }, 'a OS fica ligada ao atendimento já aberto');
   assert.equal((await (await pedir(rotaOs, novaOs)).json()).osId, osCriada.osId);
   assert.equal((await (await pedir(rotaOs, { ...novaOs, atendimento: 'segundo-atendimento' })).json()).estado, 'existente');
   const ocupado = await (await pedir('/api/contratos/1234/os/disponibilidade', novaOs)).json();
