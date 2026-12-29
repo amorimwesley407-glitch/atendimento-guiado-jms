@@ -144,8 +144,8 @@ const os = [
   ['31', 1, '11:30', 'AG'], ['20', 1, '14:00', 'AG'], ['99', 1, '15:00', 'AG'], ['0', 1, '16:00', 'AG'], ['22', 2, '09:30', 'AG']]
   .forEach(([idTecnico, d, hora, status], i) => os.push({ id: String(6800 + i), id_cliente: '0', id_assunto: i % 2 ? '20' : '12', status, id_tecnico: idTecnico, data_abertura: dataHora(-1, '10:00:00'), data_agenda: dataHora(d, `${hora}:00`), data_agenda_final: dataHora(d, `${hora.slice(0, 3)}${hora.endsWith('30') ? '59' : '30'}:00`), bairro: ['Centro', 'Jardim', ''][i % 3], id_login: ['3001', '3002', '3003', '0'][i % 4] }));
 const funcionarios = ['1- ALEX PEREIRA', '1.2-FÁBIO LIMA', '1.3-MATEUS DA COSTA', '1.4-ANDRE MARTINS', '1.6-DIONES', '1.8-TIAGO DIAS', '1.9- UALISSON',
-  '2.0 WEVERTON MOURA PIAUI', '2.1 MARCELO MARTINS SILVA', '2.2 JENIVAL SOARES SANTOS', '2.3 JOSÉ ROBERTO DE MOURA LUIZ']
-  .map((funcionario, i) => ({ id: String([18, 19, 20, 21, 23, 25, 26, 27, 28, 29, 31][i]), funcionario }));
+  '2.0 WEVERTON MOURA PIAUI', '2.1 MARCELO MARTINS SILVA', '2.2 JENIVAL SOARES SANTOS', '2.3 JOSÉ ROBERTO DE MOURA LUIZ', '4.3 JESSICA MARIA AGENDA']
+  .map((funcionario, i) => ({ id: String([18, 19, 20, 21, 23, 25, 26, 27, 28, 29, 31, 141][i]), funcionario }));
 funcionarios.push({ id: '22', funcionario: '1.5-TÉCNICO DE APOIO' }, { id: '99', funcionario: 'TÉCNICO TERCEIRIZADO' });
 
 const tickets = [
