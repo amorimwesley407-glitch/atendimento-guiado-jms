@@ -361,7 +361,11 @@ function pedidoDoPainel(req) {
   return [`http://${host}`, `https://${host}`].includes(req.headers.origin) && req.headers['x-painel'] === '1';
 }
 
-const doProprioComputador = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+// Pelo túnel da Cloudflare (ou outro intermediário), toda conexão chega de 127.0.0.1: estes cabeçalhos mostram que veio de fora
+const veioDeFora = (req) => ['cf-connecting-ip', 'cf-ray', 'x-forwarded-for', 'x-forwarded-proto', 'x-real-ip', 'forwarded'].some((h) => h in req.headers);
+const doProprioComputador = (req) => !veioDeFora(req) && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+// Como o navegador chegou ao intermediário: 'https', 'http' ou '' (acesso direto, sem intermediário)
+const protocoloDeFora = (req) => String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
 
 function lerToken(req) {
   const m = String(req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]+)`));
@@ -369,8 +373,8 @@ function lerToken(req) {
 }
 
 // HttpOnly: o JavaScript da página não lê. SameSite=Strict: outro site não consegue usar
-// (na VM com HTTPS, acrescentar Secure)
-const cookieSessao = (token) => `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${12 * 3600}`;
+// Secure: com HTTPS, o navegador nunca manda a sessão por HTTP. No localhost não há HTTPS
+const cookieSessao = (token, req) => `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${12 * 3600}${protocoloDeFora(req) === 'https' ? '; Secure' : ''}`;
 const cookieApagado = `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 
 function lerCorpo(req, maximo = 10000) {
@@ -398,7 +402,7 @@ async function tratarApi(req, res, url) {
       try {
         const r = usuarios.entrar(c.usuario, c.senha);
         log(`ENTROU ${r.usuario.usuario}`);
-        return json(res, 200, { usuario: r.usuario }, { 'Set-Cookie': cookieSessao(r.token) });
+        return json(res, 200, { usuario: r.usuario }, { 'Set-Cookie': cookieSessao(r.token, req) });
       } catch (e) {
         log(`LOGIN recusado para "${String(c.usuario || '').slice(0, 30)}": ${e.message}`);
         throw e;
@@ -410,7 +414,7 @@ async function tratarApi(req, res, url) {
       const c = await lerCorpo(req);
       const r = usuarios.criarPrimeiro({ usuario: c.usuario, nome: c.nome, senha: c.senha });
       log(`PRIMEIRO ACESSO: administrador ${r.usuario.usuario} criado`);
-      return json(res, 200, { usuario: r.usuario }, { 'Set-Cookie': cookieSessao(r.token) });
+      return json(res, 200, { usuario: r.usuario }, { 'Set-Cookie': cookieSessao(r.token, req) });
     }
     if (rota === 'POST /api/sair') {
       autorizar.esquecer(u, token);
@@ -475,6 +479,14 @@ function servirArquivo(res, url) {
 const servidor = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://painel'); } catch { res.writeHead(400); return res.end(); }
+  // Pela internet, só HTTPS: a senha não pode passar aberta
+  const protocolo = protocoloDeFora(req);
+  if (protocolo === 'http') {
+    if (!hostPermitido(req) || !['GET', 'HEAD'].includes(req.method)) return json(res, 403, { erro: 'Abra o painel pelo endereço com https://' });
+    res.writeHead(308, { Location: `https://${req.headers.host}${url.pathname}${url.search}`, 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  if (protocolo === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   if (url.pathname.startsWith('/api/')) {
     const inicio = Date.now();
     res.on('finish', () => log(req.method, urlParaLog(url), res.statusCode, `${Date.now() - inicio}ms`));
