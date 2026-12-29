@@ -12,7 +12,7 @@ const PASSOS_ONU = {
   troca: ['login', 'onu', 'dados', 'conferir', 'gravar', 'final'],
   mudanca: ['login', 'primaria', 'onu', 'dados', 'conferir', 'gravar', 'final'],
 };
-const TAREFAS = ['atendimento', 'consulta', 'boletos', 'onus', 'os', 'atendimentos', 'andamento', 'agenda'];
+const TAREFAS = ['atendimento', 'consulta', 'boletos', 'onus', 'os', 'atendimentos', 'andamento', 'agenda', 'dashboard', 'incidentes'];
 
 function carregar(arquivo) {
   const contexto = { window: {} };
@@ -144,4 +144,13 @@ function validarFluxo(arquivo = ARQUIVO) {
   return { erros, avisos, telas: Object.keys(fluxo).length };
 }
 
-module.exports = { validarFluxo };
+function opcoesEstatisticas(arquivo = ARQUIVO) {
+  const { FLUXO } = carregar(arquivo);
+  const labels = (opcoes) => new Set((opcoes || []).map((o) => o.label));
+  return {
+    motivo: labels(FLUXO.s04?.opcoes), produto: labels(FLUXO.s04?.produtos), ligacao: labels(FLUXO.s40?.opcoes),
+    avaliacao: labels(FLUXO.s41?.opcoes), resultado: labels(FLUXO.s46?.opcoes?.filter((o) => o.next === null)),
+  };
+}
+
+module.exports = { validarFluxo, opcoesEstatisticas };

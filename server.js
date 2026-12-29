@@ -1,4 +1,4 @@
-// Atendimento Guiado JMS — servidor local (Node.js 18+, sem dependências).
+// Atendimento Guiado JMS — servidor local (Node.js 22.13+, sem dependências).
 // Uso: node server.js   →   http://localhost:3000
 const http = require('http');
 const fs = require('fs');
@@ -9,7 +9,10 @@ const opa = require('./src/opa');
 const autorizar = require('./src/autorizar');
 const usuarios = require('./src/usuarios');
 const andamento = require('./src/andamento');
-const { validarFluxo } = require('./src/validar-fluxo');
+const incidentes = require('./src/incidentes');
+const ordens = require('./src/ordens');
+const ticketsGuiados = require('./src/atendimentos-ixc');
+const { validarFluxo, opcoesEstatisticas } = require('./src/validar-fluxo');
 
 const PUBLICO = path.join(__dirname, 'public');
 const INICIO = new Date().toLocaleString('pt-BR');
@@ -44,11 +47,17 @@ function log(...a) {
 
 const erro = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
+function estatisticaPermitida(entrada, opcoes) {
+  const e = entrada && typeof entrada === 'object' ? entrada : {};
+  const permitido = (valor, lista) => lista.has(valor) ? valor : '';
+  return { ...e, motivo: permitido(e.motivo, opcoes.motivo), produto: permitido(e.produto, opcoes.produto), ligacao: permitido(e.ligacao, opcoes.ligacao), avaliacao: e.avaliacao && { ...e.avaliacao, resultado: permitido(e.avaliacao.resultado, opcoes.avaliacao) } };
+}
+
 // ---------- rotas ----------
 // [método, caminho, função, permissão]. Sem permissão: qualquer usuário logado.
 // GET recebe (parâmetros da URL, partes do caminho, usuário); POST recebe (corpo, partes do caminho, usuário).
 const rotas = [
-  ['GET', /^\/api\/status$/, async (q, m, u) => ({
+  ['GET', /^\/api\/status$/, async (q, m, u, token) => ({
     modo: config.usarIxc ? 'ixc' : 'mock',
     ixcConfigurado: config.ixcConfigurado,
     debug: config.debugApi,
@@ -69,11 +78,16 @@ const rotas = [
       },
     } : {}),
     fluxo: validarFluxo(),
-    gravacaoOnu: autorizar.situacao(u),
+    gravacaoOnu: autorizar.situacao(u, token),
+    gravacaoOs: ordens.situacao(),
+    gravacaoAtendimento: ticketsGuiados.situacao(),
     opa: opa.disponivel(),
   })],
 
-  ['GET', /^\/api\/opa\/protocolo$/, async (q) => opa.conferirProtocolo((q.get('protocolo') || '').trim(), q.get('cliente'))],
+  ['GET', /^\/api\/opa\/protocolo$/, async (q, m, u, token) => {
+    if (q.get('cliente')) usuarios.exigirConsulta(token, 'cliente', q.get('cliente'));
+    return opa.conferirProtocolo((q.get('protocolo') || '').trim(), q.get('cliente'));
+  }],
 
   ['GET', /^\/api\/teste-conexao$/, async () => {
     const inicio = Date.now();
@@ -84,16 +98,67 @@ const rotas = [
   ['GET', /^\/api\/clientes$/, async (q) => {
     const termo = q.get('busca') || '';
     if (termo.replace(/\D/g, '').length < 3) throw erro('Informe CPF/CNPJ ou número do contrato');
-    return { clientes: await servicos.buscarClientes(termo) };
+    return { clientes: (await servicos.buscarClientes(termo)).map(servicos.clienteParaIdentificacao) };
   }],
 
-  ['GET', /^\/api\/clientes\/(\d+)\/contratos$/, async (q, m) => ({ contratos: await servicos.contratosDoCliente(m[1]) })],
+  ['POST', /^\/api\/clientes\/(\d+)\/identificar$/, async (corpo, m, u, token) => {
+    if (corpo.confirmado !== true) throw erro('Confirme a identidade ou a consulta interna para continuar');
+    const cliente = await servicos.clientePorId(m[1]);
+    if (!cliente) throw erro('Cliente não encontrado', 404);
+    const contratos = await servicos.contratosDoCliente(m[1]);
+    usuarios.registrarConsulta(token, m[1], contratos);
+    log(`Identificação confirmada por ${u.usuario} (${corpo.interna === true ? 'consulta interna' : 'atendimento'})`);
+    return { cliente: servicos.mapCliente(cliente), contratos };
+  }],
+  ['POST', /^\/api\/clientes\/(\d+)\/revogar$/, async (corpo, m, u, token) => {
+    usuarios.revogarConsulta(token, m[1]);
+    return { ok: true };
+  }],
+  ['GET', /^\/api\/clientes\/(\d+)\/identificado$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'cliente', m[1]);
+    const [cliente, contratos] = await Promise.all([servicos.clientePorId(m[1]), servicos.contratosDoCliente(m[1])]);
+    if (!cliente) throw erro('Cliente não encontrado', 404);
+    return { cliente: servicos.mapCliente(cliente), contratos };
+  }],
 
-  ['GET', /^\/api\/clientes\/(\d+)\/os-finalizadas$/, async (q, m) => servicos.osFinalizadasDoCliente(m[1])],
+  ['GET', /^\/api\/clientes\/(\d+)\/contratos$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'cliente', m[1]);
+    return { contratos: await servicos.contratosDoCliente(m[1]) };
+  }],
 
-  ['GET', /^\/api\/contratos\/(\d+)\/resumo$/, async (q, m) => servicos.resumoDoContrato(m[1])],
+  ['GET', /^\/api\/clientes\/(\d+)\/os-finalizadas$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'cliente', m[1]);
+    return servicos.osFinalizadasDoCliente(m[1]);
+  }],
 
-  ['GET', /^\/api\/contratos\/(\d+)\/financeiro$/, async (q, m) => servicos.financeiroDoContrato(m[1], q.get('cliente'))],
+  ['GET', /^\/api\/contratos\/(\d+)\/resumo$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'contrato', m[1]);
+    const resumo = await servicos.resumoDoContrato(m[1]);
+    usuarios.exigirConsulta(token, 'contrato', m[1], resumo.contrato.idCliente);
+    usuarios.registrarBoletos(token, m[1], resumo.financeiro);
+    try { resumo.incidentes = resumo.conexao.length ? incidentes.doContrato(resumo.conexao) : []; }
+    catch { resumo.incidentesAviso = 'Não foi possível consultar os incidentes registrados.'; }
+    return resumo;
+  }],
+
+  ['GET', /^\/api\/contratos\/(\d+)\/financeiro$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'contrato', m[1]);
+    const r = await servicos.fonte.listar('cliente_contrato', { query: m[1], oper: '=', rp: 1 });
+    const contrato = r.registros[0];
+    if (!contrato) throw erro('Contrato não encontrado', 404);
+    usuarios.exigirConsulta(token, 'contrato', m[1], contrato.id_cliente);
+    const financeiro = await servicos.financeiroDoContrato(m[1], contrato.id_cliente);
+    usuarios.registrarBoletos(token, m[1], financeiro);
+    return financeiro;
+  }],
+
+  ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/abrir$/, async (c, m, u, token) => ticketsGuiados.criar(m[1], c, u, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/assinatura$/, async (c, m, u, token) => ticketsGuiados.confirmarAssinatura(m[1], c, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/concluir$/, async (c, m, u, token) => ticketsGuiados.concluir(m[1], c, token)],
+  ['GET', /^\/api\/contratos\/(\d+)\/os\/preparar$/, async (q, m, u, token) => ordens.opcoes(m[1], ordens.validarAtendimento(q.get('atendimento')), token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/os\/abrir$/, async (corpo, m, u, token) => ordens.abrirOs(m[1], corpo, u, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/os\/disponibilidade$/, async (corpo, m, u, token) => ordens.disponibilidade(m[1], corpo, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/os\/agendar$/, async (corpo, m, u, token) => ordens.agendarOs(m[1], corpo, u, token)],
 
   ['GET', /^\/api\/os$/, async (q) => servicos.osEmAberto({
     status: q.get('status') || '', ordem: q.get('ordem') || 'asc', pagina: Number(q.get('pagina')) || 1,
@@ -144,7 +209,10 @@ const rotas = [
 
   ['GET', /^\/api\/logins\/(\d+)$/, async (q, m) => servicos.loginPorId(m[1])],
 
-  ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m) => servicos.pixDoBoleto(m[1])],
+  ['GET', /^\/api\/boletos\/(\d+)\/pix$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'boleto', m[1]);
+    return servicos.pixDoBoleto(m[1]);
+  }],
 
   ['GET', /^\/api\/debug\/([a-z_]+)$/, async (q, m) => {
     if (!config.debugApi) throw erro('Modo de depuração desligado (DEBUG_API=false)', 403);
@@ -157,21 +225,77 @@ const rotas = [
   }, 'admin'],
 
   // ---- Em andamento (retornos combinados; fica só no painel) ----
-  ['GET', /^\/api\/clientes\/(\d+)\/historico$/, async (q, m) => {
+  ['GET', /^\/api\/clientes\/(\d+)\/historico$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'cliente', m[1]);
     const h = andamento.historicoDoCliente(m[1]);
     const nomes = new Map(usuarios.listar().map((x) => [x.usuario, x.nome]));
     return { ...h, itens: h.itens.map((x) => ({ ...x, atendente: nomes.get(x.usuario) || x.usuario })) };
   }],
 
+  ['GET', /^\/api\/clientes\/(\d+)\/linha-tempo$/, async (q, m, u, token) => {
+    usuarios.exigirConsulta(token, 'cliente', m[1]);
+    const h = andamento.historicoDoCliente(m[1]);
+    const nomes = new Map(usuarios.listar().map((x) => [x.usuario, x.nome]));
+    const ixc = await servicos.eventosCliente(m[1]);
+    usuarios.exigirConsulta(token, 'cliente', m[1]);
+    return { ...h, itens: h.itens.map((x) => ({ ...x, atendente: nomes.get(x.usuario) || x.usuario })), ...ixc };
+  }],
+
+  ['GET', /^\/api\/incidentes$/, async (q, m, u) => ({ ...incidentes.estado(), podeGerenciar: usuarios.pode(u, 'incidentes') })],
+  ['POST', /^\/api\/incidentes\/atualizar$/, async (corpo, m, u) => ({ ...(await incidentes.atualizar()), podeGerenciar: usuarios.pode(u, 'incidentes') })],
+  ['POST', /^\/api\/incidentes\/confirmar$/, async (corpo, m, u) => incidentes.confirmar(corpo, u), 'incidentes'],
+  ['POST', /^\/api\/incidentes\/([a-f0-9-]{36})\/encerrar$/, async (corpo, m, u) => incidentes.encerrar(m[1], corpo, u), 'incidentes'],
+
   ['GET', /^\/api\/andamento$/, async () => ({ ...andamento.listar(), equipe: usuarios.listar().filter((x) => x.ativo).map(({ usuario, nome, foto }) => ({ usuario, nome, foto })) })],
 
-  ['POST', /^\/api\/andamento$/, async (corpo, m, u) => andamento.agendar(corpo, u)],
+  ['GET', /^\/api\/dashboard$/, async (q) => {
+    const usuario = q.get('usuario') || '';
+    const equipe = usuarios.listar().map(({ usuario, nome, ativo }) => ({ usuario, nome, ativo }));
+    if (usuario && !equipe.some((x) => x.usuario === usuario)) throw erro('Atendente inválido.');
+    const dados = andamento.indicadores({ inicio: q.get('inicio') || undefined, fim: q.get('fim') || undefined, usuario });
+    let osAbertas = null;
+    try {
+      const r = await servicos.fonte.listar('su_oss_chamado', { query: '1', oper: '>=', rp: 1, grid: [{ TB: 'su_oss_chamado.status', OP: '!=', P: 'F' }] });
+      osAbertas = r.total;
+    } catch { /* as métricas locais continuam disponíveis */ }
+    return { ...dados, osAbertas, usuarios: equipe, atualizadoEm: new Date().toISOString() };
+  }],
 
-  ['POST', /^\/api\/andamento\/concluir$/, async (corpo, m, u) => andamento.concluir(corpo, u)],
+  ['POST', /^\/api\/andamento$/, async (corpo, m, u, token) => {
+    if (corpo.contrato && !corpo.idCliente) throw erro('Contrato sem cliente identificado.');
+    if (corpo.idCliente) usuarios.exigirConsulta(token, 'cliente', corpo.idCliente);
+    if (corpo.contrato) usuarios.exigirConsulta(token, 'contrato', corpo.contrato, corpo.idCliente);
+    if (Boolean(corpo.idCliente) !== Boolean(corpo.dados?.identidadeValidada)) throw erro('Confirme a identidade antes de guardar o cadastro.');
+    return andamento.agendar({ ...corpo, estatistica: estatisticaPermitida(corpo.estatistica, opcoesEstatisticas()) }, u);
+  }],
 
-  ['POST', /^\/api\/andamento\/([a-f0-9]{16})\/(retomar|soltar|remarcar|passar|finalizar)$/, async (corpo, m, u) => {
+  ['POST', /^\/api\/andamento\/concluir$/, async (corpo, m, u, token) => {
+    if (corpo.contrato && !corpo.idCliente) throw erro('Contrato sem cliente identificado.');
+    if (corpo.idCliente) usuarios.exigirConsulta(token, 'cliente', corpo.idCliente);
+    if (corpo.contrato) usuarios.exigirConsulta(token, 'contrato', corpo.contrato, corpo.idCliente);
+    const opcoes = opcoesEstatisticas();
+    if (!opcoes.resultado.has(corpo.resultado) && !andamento.RESULTADOS.includes(corpo.resultado)) throw erro('Escolha um resultado válido para o atendimento.');
+    return andamento.concluir({ ...corpo, estatistica: estatisticaPermitida(corpo.estatistica, opcoes) }, u);
+  }],
+
+  ['POST', /^\/api\/andamento\/([a-f0-9]{16})\/(retomar|soltar|remarcar|passar|finalizar)$/, async (corpo, m, u, token) => {
     const [, id, acao] = m;
     if (acao === 'soltar') return andamento.soltar(id, u);
+    if (acao === 'retomar') {
+      const identificacao = andamento.identificacaoRetorno(id, corpo, u);
+      if (!identificacao.idCliente) return andamento.retomar(id, corpo, u);
+      const [cliente, contratos] = await Promise.all([servicos.clientePorId(identificacao.idCliente), servicos.contratosDoCliente(identificacao.idCliente)]);
+      if (!cliente) throw erro('Cadastro do retorno não encontrado. Confira no IXC.', 404);
+      const contrato = contratos.find((c) => String(c.id) === String(identificacao.contrato)) || null;
+      if (identificacao.contrato && !contrato) throw erro('O contrato do retorno mudou. Confira no IXC.', 409);
+      const retorno = andamento.retomar(id, corpo, u);
+      if (String(retorno.idCliente) !== String(identificacao.idCliente) || String(retorno.contrato) !== String(identificacao.contrato)) {
+        andamento.soltar(id, u);
+        throw erro('O cadastro do retorno mudou. Abra novamente.', 409);
+      }
+      usuarios.registrarConsulta(token, identificacao.idCliente, contratos);
+      return { ...retorno, dados: { ...retorno.dados, busca: '', cliente: servicos.mapCliente(cliente), contratos, contrato, identidadeValidada: true } };
+    }
     if (acao !== 'passar') return andamento[acao](id, corpo, u);
     const para = usuarios.listar().find((x) => x.ativo && x.usuario === corpo.usuario);
     if (!para) throw erro('Escolha alguém da equipe que esteja ativo');
@@ -179,16 +303,16 @@ const rotas = [
   }],
 
   // ---- Autorizar ONU (grava no IXC e na OLT) ----
-  ['POST', /^\/api\/onus\/autorizar\/liberar$/, async (corpo, m, u) => {
-    const g = await autorizar.liberar(corpo, u);
+  ['POST', /^\/api\/onus\/autorizar\/liberar$/, async (corpo, m, u, token) => {
+    const g = await autorizar.liberar(corpo, u, token);
     log(`GRAVAÇÃO liberada por ${u.usuario}: ONU ${g.serial}, login ${g.login}`);
     return g;
   }, 'gravar'],
 
   ['POST', /^\/api\/onus\/autorizar\/sinal$/, async (corpo, m, u) => autorizar.sinal(corpo, u), 'gravar'],
 
-  ['POST', /^\/api\/onus\/autorizar\/([123]|desautorizar|apagar|caixa)$/, async (corpo, m, u) => {
-    const r = await autorizar.executar(m[1], corpo, u);
+  ['POST', /^\/api\/onus\/autorizar\/([123]|desautorizar|apagar|caixa)$/, async (corpo, m, u, token) => {
+    const r = await autorizar.executar(m[1], corpo, u, token);
     log(`GRAVAÇÃO etapa ${m[1]} por ${u.usuario}: ${r.ok ? 'ok' : 'NÃO CONFIRMADA'} — ${r.mensagem}`);
     return r;
   }, 'gravar'],
@@ -287,7 +411,7 @@ async function tratarApi(req, res, url) {
       return json(res, 200, { usuario: r.usuario }, { 'Set-Cookie': cookieSessao(r.token) });
     }
     if (rota === 'POST /api/sair') {
-      autorizar.esquecer(u);
+      autorizar.esquecer(u, token);
       andamento.soltarDe(u);
       usuarios.sair(token);
       if (u) log(`SAIU ${u.usuario}`);
@@ -301,6 +425,7 @@ async function tratarApi(req, res, url) {
     // Boleto em PDF (resposta binária)
     const mPdf = url.pathname.match(/^\/api\/boletos\/(\d+)\/pdf$/);
     if (req.method === 'GET' && mPdf) {
+      usuarios.exigirConsulta(token, 'boleto', mPdf[1]);
       const pdf = await servicos.pdfDoBoleto(mPdf[1]);
       res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="boleto-${mPdf[1]}.pdf"`, 'Cache-Control': 'no-store' });
       return res.end(pdf);
@@ -318,23 +443,26 @@ async function tratarApi(req, res, url) {
       const m = url.pathname.match(padrao);
       if (!m || req.method !== metodo) continue;
       if (permissao && !usuarios.pode(u, permissao)) {
-        throw erro(permissao === 'gravar' ? 'O seu perfil não grava ONU. Peça a alguém do Suporte/NOC.' : 'Só o administrador pode fazer isso.', 403);
+        const mensagensPermissao = { gravar: 'O seu perfil não grava ONU. Peça a alguém do Suporte/NOC.', incidentes: 'A confirmação e o encerramento de incidentes são feitos pelo Suporte/NOC ou Administrador.' };
+        throw erro(mensagensPermissao[permissao] || 'Só o administrador pode fazer isso.', 403);
       }
       const entrada = metodo === 'POST' ? await lerCorpo(req, ['/api/andamento', '/api/perfil'].includes(url.pathname) ? 100000 : undefined) : url.searchParams; // o ponto do atendimento e a foto são maiores
       return json(res, 200, await fn(entrada, m, u, token));
     }
     return json(res, 404, { erro: 'Rota não encontrada' });
   } catch (e) {
-    if (e.status !== 401) log('ERRO', url.pathname, e.message);
-    return json(res, e.status || 502, { erro: e.message });
+    if (e.status !== 401) log('ERRO', url.pathname, `HTTP ${e.status || 502}`);
+    return json(res, e.status || 502, { erro: e.message, ...(e.identificacaoNecessaria ? { identificacaoNecessaria: true } : {}), ...(e.sessao === false ? { sessao: false } : {}) });
   }
 }
 
 function servirArquivo(res, url) {
-  let caminho = decodeURIComponent(url.pathname);
+  let caminho;
+  try { caminho = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end('Endereço inválido'); }
   if (caminho === '/') caminho = '/index.html';
   const arquivo = path.normalize(path.join(PUBLICO, caminho));
-  if (!arquivo.startsWith(PUBLICO)) { res.writeHead(403); return res.end(); }
+  const relativo = path.relative(PUBLICO, arquivo);
+  if (relativo === '..' || relativo.startsWith(`..${path.sep}`) || path.isAbsolute(relativo)) { res.writeHead(403); return res.end(); }
   fs.readFile(arquivo, (err, dados) => {
     if (err) { res.writeHead(404); return res.end('Não encontrado'); }
     res.writeHead(200, { 'Content-Type': TIPOS[path.extname(arquivo)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -368,6 +496,7 @@ servidor.on('error', (e) => {
 
 // Escuta só na própria máquina: ninguém da rede acessa o painel nem o token.
 servidor.listen(config.porta, '127.0.0.1', () => {
+  try { ticketsGuiados.restaurarSimulados(); ordens.restaurarSimuladas(); } catch (e) { console.log('  AVISO: Não foi possível recuperar os registros simulados:', e.message); }
   console.log('');
   console.log('  Atendimento Guiado JMS');
   console.log(`  Painel:  http://localhost:${config.porta}`);
@@ -385,7 +514,7 @@ servidor.listen(config.porta, '127.0.0.1', () => {
     : g.pausada ? 'PAUSADO pelo administrador'
       : g.teste ? `TESTE LIGADO — só a ONU ${g.teste.serial} com o login ${g.teste.login}`
         : 'Suporte/NOC e Administrador, liberando na tela, uma ONU por vez'}`);
-  if (g.modo === 'teste' && !g.teste) console.log('  ATENÇÃO: GRAVACAO_ONU=teste sem ONU_TESTE_SERIAL e ONU_TESTE_LOGIN no .env. A liberação será pela tela.');
+  if (g.modo === 'teste' && !g.teste) console.log('  ATENÇÃO: GRAVACAO_ONU=teste sem ONU_TESTE_SERIAL e ONU_TESTE_LOGIN no .env. A gravação está bloqueada.');
   const fluxo = validarFluxo();
   if (fluxo.erros.length) {
     console.log(`  ERRO:    ${fluxo.erros.length} problema(s) em public/flows.js — o atendente vai travar nestes pontos:`);

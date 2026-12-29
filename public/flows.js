@@ -6,12 +6,14 @@
 
 window.ETAPAS = ['Início', 'Identificação', 'Contrato', 'Motivo', 'Procedimento', 'Finalização'];
 
-// Tela inicial. "tarefa" precisa ser uma destas: atendimento, consulta, boletos, onus, os, atendimentos, andamento, agenda.
+// Tela inicial. "tarefa" precisa ser uma destas: atendimento, consulta, boletos, onus, os, atendimentos, andamento, agenda, dashboard.
 // Pode mudar textos e ordem, ou remover itens.
 window.MENU = [
   { tarefa: 'atendimento', label: 'Atendimento guiado', desc: 'Roteiro guiado, com falas e procedimentos', destaque: true },
   { tarefa: 'consulta', label: 'Iniciar atendimento', desc: 'Contrato, conexão, sinal da ONU e OS, sem o roteiro' },
   { tarefa: 'andamento', label: 'Em andamento', desc: 'Retornos combinados com o cliente, até finalizar' },
+  { tarefa: 'dashboard', label: 'Dashboard operacional', desc: 'Indicadores de atendimento, resolução e retornos' },
+  { tarefa: 'incidentes', label: 'Incidentes coletivos', desc: 'Possíveis falhas por OLT, PON ou caixa e acompanhamento' },
   { tarefa: 'agenda', label: 'Agenda dos técnicos', desc: 'Visitas marcadas de cada técnico, por dia' },
   { tarefa: 'boletos', label: 'Segunda via / Pix', desc: 'Boletos em aberto, Pix, linha digitável e PDF' },
   { tarefa: 'atendimentos', label: 'Atendimentos em aberto', desc: 'Atendimentos abertos no IXC, com assunto, status e dias' },
@@ -168,8 +170,22 @@ window.FLUXO = {
       { label: 'Cancelamento', desc: 'Encerrar contrato', next: 's42' },
       { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: 's25' },
       { label: 'Informações / reclamação', desc: 'Central ou encaminhamento', next: 's45' },
+      { label: 'Instalação / verificação de assinatura', desc: 'Iniciar instalação do contrato selecionado', next: 's48' },
     ],
     botao: 'Iniciar procedimento',
+  },
+
+  s48: {
+    num: '48', etapa: 4, area: 'Instalação', titulo: 'Verificar assinatura do contrato', tipo: 'assinaturaInstalacao',
+    fala: 'Vou conferir a assinatura do contrato para dar continuidade à instalação.',
+    botao: 'Agendar instalação', next: 's49',
+  },
+  s49: {
+    num: '49', etapa: 4, area: 'Instalação', titulo: 'Agendar instalação', tipo: 'visita',
+    fala: 'Vamos combinar um horário para a instalação da fibra.',
+    campos: [{ id: 'os_numero', label: 'Número da OS de instalação' }, { id: 'os_janela', label: 'Data e horário confirmado' }],
+    checks: ['Cliente confirmou o horário e acesso ao local', 'Agendamento confirmado na agenda'],
+    botao: 'Confirmar instalação', next: 's46', resultadoSugerido: 'Encaminhado / agendado',
   },
 
   // ---------------- SUPORTE TÉCNICO ----------------
@@ -364,16 +380,16 @@ window.FLUXO = {
   s17: {
     num: '17', etapa: 4, area: 'Suporte técnico', titulo: 'Agendar visita técnica', tipo: 'visita',
     fala: 'Ainda não conseguimos resolver à distância. Vou agendar uma visita para nossa equipe investigar e solucionar o problema. Qual período fica melhor para você?',
-    aviso: 'Nesta versão, crie a OS no IXC e informe o número abaixo. A criação automática da OS entra na etapa 2.',
+    aviso: 'Confira a agenda, combine a data e o horário com o cliente e abra a OS com o agendamento. Se já existir uma OS, você pode agendá-la pelo painel.',
     info: (st) => [
       ['Tipo / causa provável', 'Reparo · falha ainda não resolvida'],
       ['Endereço', st.resumo?.contrato?.endereco || '—'],
     ],
     campos: [
       { id: 'os_numero', label: 'Número da OS criada no IXC', placeholder: 'Ex.: 123456' },
-      { id: 'os_janela', label: 'Data e janela agendada', placeholder: 'Ex.: 22/12 · manhã' },
+      { id: 'os_janela', label: 'Data e horário confirmado', placeholder: 'Ex.: 22/12 · 09:00 às 10:00' },
     ],
-    checks: ['Cliente confirmou o período e o acesso ao local', 'OS criada com relato, testes e responsável'],
+    checks: ['Cliente confirmou o horário e o acesso ao local', 'OS criada com relato, testes e responsável', 'Agendamento confirmado na agenda'],
     botao: 'Confirmar visita', next: 's46', resultadoSugerido: 'Encaminhado / agendado',
   },
 
@@ -486,7 +502,7 @@ window.FLUXO = {
 
   // ---------------- ENCAMINHAMENTO E FINALIZAÇÃO ----------------
   s45: {
-    num: '45', etapa: 4, area: 'Acompanhamento', titulo: 'Registrar encaminhamento ou retorno',
+    num: '45', etapa: 4, area: 'Acompanhamento', titulo: 'Registrar encaminhamento ou retorno', tipo: 'encaminhamento',
     fala: 'Vou registrar tudo o que verificamos e encaminhar para a equipe responsável. Você não precisará repetir o relato. Vou informar o protocolo e a próxima atualização prevista.',
     campos: [
       { id: 'responsavel', label: 'Responsável', placeholder: 'TI/NOC · técnico · financeiro · comercial · supervisor' },

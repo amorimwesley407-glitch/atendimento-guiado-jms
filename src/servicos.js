@@ -1,5 +1,6 @@
 // Regras de negócio: monta os dados que as telas do atendimento guiado precisam.
 const config = require('./env');
+const { diagnosticar } = require('./diagnostico');
 const fonte = config.usarIxc ? require('./ixc') : require('./mock');
 
 const STATUS_CONTRATO = { P: 'Pré-contrato', A: 'Ativo', I: 'Inativo', N: 'Negativado', D: 'Desistiu' };
@@ -88,6 +89,7 @@ function leituraRecente(t) {
 }
 
 const estaOnline = (l) => ['s', 'sim', 'online', '1', 'true', 'conectado'].includes(String(l.online ?? l.status_online ?? l.conectado ?? '').toLowerCase());
+const estadoSessao = (l) => estaOnline(l) ? true : ['n', 'nao', 'não', 'offline', '0', 'false', 'desconectado'].includes(String(l.online ?? l.status_online ?? l.conectado ?? '').trim().toLowerCase()) ? false : null;
 
 function classificarSinal(rx, tx) {
   if (rx == null) return 'atencao';
@@ -161,6 +163,15 @@ function mapCliente(c) {
     cidade: c.cidade || '',
     ativo: c.ativo,
   };
+}
+
+function clienteParaIdentificacao(cliente) {
+  const partes = String(cliente.nome || '').trim().split(/\s+/);
+  const nome = [partes[0], ...partes.slice(1).map((p) => `${p[0]}.`)].join(' ');
+  const doc = soDigitos(cliente.documento);
+  const documento = doc.length === 11 ? `***.${doc.slice(3, 6)}.${doc.slice(6, 9)}-**`
+    : doc.length === 14 ? `**.***.${doc.slice(5, 8)}/${doc.slice(8, 12)}-**` : '***';
+  return { id: cliente.id, nome, documento };
 }
 
 function mapContrato(c) {
@@ -318,7 +329,7 @@ async function conexaoDoContrato(idContrato, idCliente) {
     const item = {
       id: l.id,
       login: l.login,
-      online: estaOnline(l),
+      online: estadoSessao(l),
       ip: l.ip || '',
       mac: l.mac || l.onu_mac || '',
       ultimaConexao: l.ultima_conexao_inicial || '',
@@ -338,6 +349,9 @@ async function conexaoDoContrato(idContrato, idCliente) {
         const txLido = primeiroDbm(f, CAMPOS_TX);
         item.fibra = {
           id: f.id,
+          idOlt: idOuNull(f.id_transmissor),
+          pon: f.ponid || '',
+          idCaixa: idOuNull(f.id_caixa_ftth),
           // Só a leitura recente entra no diagnóstico; a antiga é exibida como referência
           rx: recente ? rxLido : null,
           tx: recente ? txLido : null,
@@ -407,7 +421,7 @@ async function agendaDoDia(dia) {
   ]);
   if (r.formato) throw new Error('O IXC respondeu a agenda em um formato inesperado');
   const tecnicos = new Map();
-  const horaDe = (v) => { const h = /^\d{4}-\d\d-\d\d (\d\d:\d\d)/.exec(v || '')?.[1]; return !h || h === '00:00' ? '' : h; };
+  const horaDe = (v) => /^\d{4}-\d\d-\d\d[ T](\d\d:\d\d)/.exec(String(v || '').startsWith('0000') ? '' : v || '')?.[1] || '';
   const doDia = r.registros.filter((o) => String(o.data_agenda).startsWith(dia));
   const assuntos = await Promise.all(doDia.map((o) => nomeAssunto(o.id_assunto)));
   for (const [i, o] of doDia.entries()) {
@@ -438,6 +452,7 @@ async function osAbertasDoCliente(idCliente) {
     sortname: 'su_oss_chamado.id', sortorder: 'desc',
     grid: [{ TB: 'su_oss_chamado.status', OP: '!=', P: 'F' }],
   });
+  if (r.formato) throw new Error('Formato de OS inesperado');
   return Promise.all(r.registros.map(mapOs));
 }
 
@@ -466,6 +481,7 @@ async function osFinalizadasDoCliente(idCliente) {
     sortname: 'su_oss_chamado.id', sortorder: 'desc',
     grid: [{ TB: 'su_oss_chamado.status', OP: '=', P: 'F' }],
   });
+  if (r.formato) throw new Error('Formato de OS inesperado');
   return Promise.all(r.registros.map(async (o) => {
     const fim = [o.data_fechamento, o.data_final].find((d) => d && !/^0{4}/.test(d)) || '';
     return { ...(await mapOs(o)), fechamento: fim };
@@ -505,6 +521,27 @@ function mapAtendimento(t) {
       diasAberto: diasDesde(abertura),
     };
   })();
+}
+
+async function eventosCliente(idCliente) {
+  const avisos = [];
+  const seguro = async (nome, fn) => {
+    try { return await fn(); } catch { avisos.push(`Não foi possível consultar ${nome}.`); return []; }
+  };
+  const [abertas, fechadas, tickets] = await Promise.all([
+    seguro('OS em aberto', () => osAbertasDoCliente(idCliente)),
+    seguro('OS finalizadas', () => osFinalizadasDoCliente(idCliente)),
+    seguro('atendimentos do IXC', async () => {
+      const r = await fonte.listar('su_ticket', { qtype: 'su_ticket.id_cliente', query: idCliente, oper: '=', rp: 20, sortname: 'su_ticket.id', sortorder: 'desc' });
+      if (r.formato) throw new Error('Formato inesperado');
+      return Promise.all(r.registros.map(mapAtendimento));
+    }),
+  ]);
+  const eventos = [
+    ...[...abertas, ...fechadas].map((o) => ({ tipo: 'os', quando: o.fechamento || o.abertura || '', titulo: `OS #${o.id} · ${o.statusTexto}`, detalhe: o.assunto, referencia: [o.idLogin && `Login #${o.idLogin}`, o.agenda && `Agenda: ${o.agenda}`, o.tecnico].filter(Boolean).join(' · ') })),
+    ...tickets.map((t) => ({ tipo: 'ixc', quando: t.abertura, titulo: `Atendimento IXC #${t.id} · ${t.statusTexto}`, detalhe: t.assunto, referencia: t.protocolo ? `Protocolo ${t.protocolo}` : '' })),
+  ];
+  return { eventos, avisos };
 }
 
 // Atendimentos (tickets) em aberto de todos os clientes, 50 por página
@@ -813,44 +850,6 @@ async function detalharLogin(l) {
   };
 }
 
-function diagnosticar({ contrato, conexao, financeiro }) {
-  const alertas = [];
-  const login = conexao[0];
-
-  if (['CA', 'FA', 'CM'].includes(contrato.statusInternet) || contrato.status === 'N') {
-    return { sugestao: 'restricao', motivo: `Acesso com restrição: ${contrato.statusInternetTexto}`, alertas };
-  }
-  if (!login) {
-    return { sugestao: 'offline', motivo: 'Nenhum login vinculado ao contrato', alertas };
-  }
-  const rx = login.fibra?.rx;
-  if (rx != null && !isNaN(rx)) {
-    if (rx < config.rxCritico || rx > config.rxMaximo) {
-      return { sugestao: 'optica', motivo: `Potência RX fora do padrão (${rx} dBm)`, alertas };
-    }
-    const tx = login.fibra?.tx;
-    if (tx != null && tx <= config.txCritico) {
-      return { sugestao: 'optica', motivo: `Sinal recebido na OLT crítico (TX ${tx} dBm)`, alertas };
-    }
-    if (rx < config.rxMinimoOk || rx > config.rxMaximoOk) alertas.push(`Potência RX fora do padrão JMS (${rx} dBm; padrão ${config.rxMaximoOk} a ${config.rxMinimoOk})`);
-  }
-  if (login.fibra && !login.fibra.leituraRecente) alertas.push('Leitura óptica antiga ou ausente — não presumir sinal bom');
-  if (!login.online) {
-    const q = login.fibra?.classificacaoQueda;
-    if (q?.tipo === 'LOS') return { sugestao: 'optica', motivo: `Sessão offline · ${q.texto}`, alertas };
-    if (q?.tipo === 'DYING_GASP') return { sugestao: 'offline', motivo: `Sessão offline · ${q.texto} — verificar tomada e fonte`, alertas };
-    if (login.fibra && (rx == null || isNaN(rx))) {
-      return { sugestao: 'optica', motivo: 'Sessão offline e sem leitura de potência', alertas };
-    }
-    return { sugestao: 'offline', motivo: 'Sessão PPPoE offline', alertas };
-  }
-  if (login.desconexoes30d != null && login.desconexoes30d > config.alertaDesconexoes30d) {
-    alertas.push(`${login.desconexoes30d} sessões nos últimos 30 dias (acima do alerta)`);
-  }
-  if (financeiro.vencidos.length) alertas.push(`${financeiro.vencidos.length} boleto(s) vencido(s)`);
-  return { sugestao: 'conectado', motivo: 'Conexão online', alertas };
-}
-
 async function resumoDoContrato(idContrato) {
   const rc = await fonte.listar('cliente_contrato', { qtype: 'cliente_contrato.id', query: idContrato, oper: '=', rp: 1 });
   const bruto = rc.registros[0];
@@ -862,8 +861,17 @@ async function resumoDoContrato(idContrato) {
   contrato.mesesFidelidade = Number(bruto.fidelidade) || null;
 
   const avisos = [];
-  const seguro = async (nome, fn, padrao) => {
-    try { return await fn(); } catch (e) { avisos.push(`${nome}: ${e.message}`); return padrao; }
+  const consultas = {};
+  const seguro = async (chave, nome, fn, padrao) => {
+    try {
+      const resultado = await fn();
+      consultas[chave] = 'ok';
+      return resultado;
+    } catch (e) {
+      consultas[chave] = 'indisponivel';
+      avisos.push(`${nome}: ${e.message}`);
+      return padrao;
+    }
   };
 
   const lerEndereco = async () => {
@@ -873,10 +881,10 @@ async function resumoDoContrato(idContrato) {
   };
 
   const [financeiro, conexao, os, endereco] = await Promise.all([
-    seguro('Financeiro', () => financeiroDoContrato(idContrato, contrato.idCliente), { abertos: [], vencidos: [], ultimosPagos: [] }),
-    seguro('Conexão', () => conexaoDoContrato(idContrato, contrato.idCliente), []),
-    seguro('Ordens de serviço', () => osAbertasDoCliente(contrato.idCliente), []),
-    seguro('Endereço', lerEndereco, {}),
+    seguro('financeiro', 'Financeiro', () => financeiroDoContrato(idContrato, contrato.idCliente), { abertos: [], vencidos: [], ultimosPagos: [] }),
+    seguro('conexao', 'Conexão', () => conexaoDoContrato(idContrato, contrato.idCliente), []),
+    seguro('os', 'Ordens de serviço', () => osAbertasDoCliente(contrato.idCliente), []),
+    seguro('endereco', 'Endereço', lerEndereco, {}),
   ]);
 
   return {
@@ -884,7 +892,8 @@ async function resumoDoContrato(idContrato) {
     financeiro,
     conexao,
     os,
-    diagnostico: diagnosticar({ contrato, conexao, financeiro }),
+    consultas,
+    diagnostico: diagnosticar({ contrato, conexao, financeiro, consultas }),
     avisos,
     consultadoEm: new Date().toISOString(),
   };
@@ -920,8 +929,8 @@ async function pdfDoBoleto(idAreceber) {
 const ixcSemResposta = () => Boolean(fonte.semResposta?.());
 
 module.exports = {
-  ixcSemResposta,
-  buscarClientes, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
+  ixcSemResposta, estadoSessao, eventosCliente,
+  buscarClientes, clienteParaIdentificacao, mapCliente, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, agendaDoDia, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
   conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, nomesDosLogins, loginPorId, fonte,
 };

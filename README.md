@@ -1,13 +1,11 @@
 # Atendimento Guiado JMS
 
 Painel local que conduz o atendente passo a passo, com base no protótipo
-"Atendimento Guiado JMS". Ele **só consulta** o IXC
-Provedor. A única exceção é autorizar ONU, que precisa ser liberada
-a cada uso (veja abaixo).
+"Atendimento Guiado JMS". As consultas ao IXC Provedor são o padrão. A autorização de ONUs e a abertura de OS podem ser liberadas separadamente e precisam de confirmação explícita (veja abaixo).
 
 ## Como rodar
 
-1. Tenha o **Node.js 18 ou superior** instalado (https://nodejs.org).
+1. Tenha o **Node.js 22.13 ou superior** instalado (https://nodejs.org). O painel usa o SQLite integrado ao Node.js.
    Não é preciso `npm install`: o projeto não tem dependências.
 2. Dê dois cliques em **`iniciar.bat`** (ou rode `node server.js` nesta pasta).
 3. O painel abre em **http://localhost:3000**.
@@ -75,7 +73,10 @@ em `src/servicos.js`. Desligue o `DEBUG_API` depois.
   demora ou erro interno), aparece "IXC sem resposta". Nesse caso o painel faz uma leitura pequena
   por minuto e tira o aviso quando o IXC voltar.
 - O servidor escuta apenas em `127.0.0.1`: outras máquinas da rede não acessam.
-- Dados do cliente ficam mascarados até o atendente marcar "identidade validada".
+- A busca inicial entrega somente o ID, o nome mascarado e o documento mascarado ao navegador. O painel solicita os dados completos e os contratos depois que o atendente confirma a identidade ou a consulta interna.
+- Contratos, histórico, OS finalizadas e financeiro exigem confirmação na própria sessão. Pix e PDF exigem que o boleto tenha sido apresentado numa consulta financeira autorizada. Desmarcar a identidade revoga a autorização. A confirmação continua sendo a conferência feita pelo atendente com o cliente.
+- Os rascunhos novos guardam IDs e uma prévia mascarada do cadastro. Os retornos novos guardam o contato necessário e os IDs do IXC, relendo o cadastro ao retomar. Os arquivos locais ainda contêm dados de contato e observações operacionais. Proteja a pasta `dados/` com as permissões do Windows e mantenha o backup protegido.
+- Se uma consulta de conexão, financeiro ou OS falhar, o resumo sinaliza que os dados estão indisponíveis e evita sugerir um diagnóstico de conexão baseado apenas na falha.
 
 - A janela preta não mostra CPF, CNPJ nem telefone: os parâmetros das consultas
   aparecem como `***`.
@@ -93,15 +94,41 @@ alguém finalizar. O botão aparece depois de validar a identidade e escolher o
 contrato, ou direto em "Quero contratar", que não tem cadastro. Toda a equipe vê a lista. O responsável recebe um aviso 10
 minutos antes, com o painel aberto.
 
-- Fica só no painel (`dados/andamento.json`): nada é gravado no IXC.
-- Esse arquivo tem nome, telefone, documento e endereço de clientes. Proteja a
-  pasta `dados/` e inclua no backup.
-- Ao finalizar, os dados do cliente saem do arquivo. Em `dados/atendimentos.jsonl`
+- Fica só no painel (`dados/atendimentos.sqlite`): nada é gravado no IXC.
+- Esse banco tem nome, telefone e observações de contato. Retornos criados em versões anteriores podem conter também documento e endereço. Proteja a pasta `dados/` e inclua no backup.
+- Ao finalizar, o retorno sai da fila na mesma transação que grava o histórico. No histórico
   sobra só o que os gráficos usam: data, atendente, motivo, resultado, tentativas
   e os códigos do contrato e do cliente. Também ficam o motivo da ligação feita pela
   JMS, a avaliação do pós-venda (número da OS, internet e técnico) e o protocolo do
   Opa Suite que o atendente digitou. O nome e o CPF continuam só no IXC. Os atendimentos sem retorno também
   entram nesse registro ao serem finalizados.
+
+Na primeira abertura, o painel importa automaticamente `andamento.json` e `atendimentos.jsonl`, quando existentes, para o SQLite. Os arquivos originais são preservados como backup e não recebem novas gravações. Para copiar o banco com segurança, feche o painel antes de fazer o backup da pasta `dados/` (incluindo os arquivos auxiliares do SQLite, se existirem). Usuários e auditoria de ONUs continuam nos seus arquivos atuais.
+
+## Dashboard operacional
+
+No menu inicial, abra **Dashboard operacional**. Os indicadores são calculados com os registros do próprio painel, separados por modo simulado ou real. O filtro inicial é hoje, no fuso de São Paulo. Escolha outro período ou um atendente para consultar os atendimentos finalizados, os motivos, os resultados e a evolução por hora ou por dia.
+
+- A taxa de resolução usa os resultados “Resolvido” e “Resolvido e confirmado”, divididos pelo total finalizado.
+- O tempo médio usa atendimentos sem retorno com início e término registrados, porque um retorno pode ter horas ou dias de espera.
+- Os retornos pendentes e atrasados refletem a fila atual, filtrada pelo responsável. O total de OS abertas é a situação atual no IXC para toda a equipe.
+- Os dados são atualizados a cada minuto com o dashboard aberto. Quando não há registros, os indicadores mostram a ausência de dados e o painel mantém o acesso às demais tarefas.
+
+## Diagnóstico técnico avançado
+
+O resumo do contrato e a tela de diagnóstico apresentam quatro níveis (normal, atenção, degradado e crítico), a próxima ação sugerida e as evidências por login. O cálculo utiliza os limites RX/TX e de sessões definidos no `.env`. Leituras ópticas antigas ou ausentes não confirmam o estado atual. As sessões PPPoE dos últimos 30 dias são um indicador de instabilidade, pois também podem incluir reinicializações. Quando existem vários logins, o painel mostra o pior nível e pede que o atendente confirme qual ponto está afetado antes de escolher o procedimento.
+
+## Incidentes coletivos
+
+Abra **Incidentes coletivos** para atualizar a análise do IXC. O painel agrupa sessões por OLT, PON e caixa FTTH, considerando logins de contratos ativos com acesso liberado. Três ou mais sessões offline e pelo menos metade do grupo geram uma suspeita; cinco ou mais e pelo menos 70% sinalizam atenção crítica. O denominador inclui sessões cujo estado é desconhecido, e cadastros de um mesmo login com topologias divergentes são excluídos. Os grupos podem se sobrepor.
+
+As suspeitas são indicações para investigação do NOC, com validade de cinco minutos e intervalo mínimo de um minuto entre análises no IXC real. No modo simulado a atualização é livre. O Suporte/NOC e o Administrador podem confirmar e encerrar ocorrências, com registro no SQLite. Incidentes confirmados ficam visíveis nos contratos afetados até o encerramento. Suspeitas recentes também aparecem no resumo desses contratos. A análise é sob demanda, usa as sessões que o IXC já registrou e não dispara consultas simultâneas diretamente às OLTs. A leitura é paginada, limitada a 10 mil registros por tabela; se a resposta estiver incompleta, a análise sinaliza indisponibilidade.
+
+No modo simulado, o contrato `1235` está ligado à PON `0/2/3` da OLT 2, com seis de sete sessões elegíveis offline. Atualize a central e depois consulte esse contrato para testar o aviso.
+
+## Linha do tempo do cliente
+
+A consulta do contrato apresenta retornos, atendimentos finalizados no painel, tickets do IXC e ordens de serviço, além das sessões recentes e da última leitura óptica do contrato selecionado. Use os filtros por tipo para concentrar a análise. Os dados de OS e tickets são consultados no IXC após a confirmação da identidade. Não são consultadas conversas do Opa Suite.
 
 ## Cobrança
 
@@ -125,12 +152,14 @@ grava o acordo: isso é feito no IXC. Os dois criam um retorno para conferir o p
 
 Em **Atendimento guiado > Quero contratar**: cobertura, uso, planos, análise de crédito, condições
 e instalação, com as mensagens prontas para o cliente. Quem já é cliente entra por **Contratação**.
-O painel não consulta cobertura nem crédito e não grava nada: prospecção, cadastro, contrato e OS
-são feitos no IXC.
+O atendente consulta cobertura e crédito pelo procedimento vigente e registra o resultado no roteiro.
+Prospecção, cadastro e contrato são feitos no IXC. Para contratos já identificados, a opção
+**Instalação / verificação de assinatura** nas telas 48 e 49 simula a abertura do atendimento,
+as tarefas iniciais do processo 4 e o agendamento da OS de instalação.
 
 Planos, preços e vencimentos ficam em `window.COMERCIAL`, no `public/flows.js`. Os
 preços são os do site da JMS em 28/12/2026: se o site mudar, altere aqui também. O CPF digitado fica só no rascunho da aba ou,
-se houver retorno agendado, em `dados/andamento.json`. No resumo ele vai mascarado.
+se houver retorno agendado, em `dados/atendimentos.sqlite`. No resumo ele vai mascarado.
 
 ## Atendimentos anteriores
 
@@ -154,7 +183,7 @@ simulado, use `OPA2026001` (Mariana), `OPA2026002` (Carlos) ou `OPA2026003` (sem
 Em **Atendimento guiado > Atendimento ativo > Pós-venda**, para saber como ficou uma
 instalação ou reparo. O painel mostra as OS finalizadas do cliente e a conexão de agora.
 Se o problema continua, abre o suporte técnico. A avaliação fica no resumo do
-atendimento e em `dados/atendimentos.jsonl`. Nada é gravado no IXC.
+atendimento e no histórico do SQLite. Nada é gravado no IXC.
 
 ## Cancelamento
 
@@ -208,7 +237,15 @@ O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
 agenda dos técnicos, segunda via / Pix, OS em aberto e autorizar ONU. Textos e ordem ficam em
 `window.MENU`, no `public/flows.js`. No fim da consulta do cliente, o botão
 **Começar atendimento guiado** abre o roteiro no motivo do contato, com o cliente
-e o contrato já escolhidos. Todas são somente leitura, exceto autorizar ONU, que precisa ser liberada na tela.
+e o contrato já escolhidos. As ações de autorização de ONU e abertura de OS usam controles de gravação independentes.
+
+### Abertura de OS pelo roteiro
+
+Na etapa **Agendar visita técnica (17)**, escolha **Preparar abertura de OS**. Em um encaminhamento (45) que veio do suporte técnico, a mesma opção aparece se o contrato estiver identificado. O painel prepara login, assunto, responsável e relato técnico. Selecione a data, o início e o término da visita. O formulário apresenta os compromissos registrados do técnico e verifica conflitos antes de confirmar. O número e o horário da visita são preenchidos automaticamente no roteiro. Uma OS em aberto do mesmo login e assunto pode ser reaproveitada; uma OS que já tem agendamento apresenta o horário registrado. O painel também permite agendar uma OS existente informada no roteiro, desde que pertença ao contrato.
+
+No modo simulado, a OS criada e os agendamentos são persistidos no SQLite e aparecem nas consultas de OS, agenda e linha do tempo após reiniciar o painel. No IXC real, mantenha `GRAVACAO_OS=desligada` até validar os campos da instalação. Para habilitar, use `GRAVACAO_OS=tela`, um token exclusivo com permissão de inclusão e os valores verificados de setor, filial (fallback), origem do endereço, prioridade e tipo, além das listas de IDs de assuntos e responsáveis permitidos (veja `.env.example`). O agendamento real tem uma habilitação adicional, `IXC_OS_AGENDAMENTO=campos`, a ser usada somente após validar que a instalação aceita a criação e atualização com `status=AG`, `data_agenda` e `data_agenda_final`. O painel relê os campos após a gravação e só confirma quando os horários e o técnico coincidem. A documentação oficial descreve a ação de agendamento e o vínculo do responsável ao setor. [Documentação de cadastro de OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-sistema/suporte/ordens-de-servicos/cadastro-de-ordem-de-servico.html) · [Agendar OS](https://wiki-erp.ixcsoft.com.br/documentacao/guias-tutoriais/estoque-e-ordem-de-servico/acoes-em-ordens-de-servicos) · [Campos da OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-ferramentas/ferramentas/query-builder/query-builder---formularios-pivot-e-campos-parte-4).
+
+Cada tentativa real é registrada no SQLite antes do envio e só é confirmada após reler o cadastro. Se o resultado for incerto, confira a OS no IXC e informe seu número manualmente. O painel evita repetir a gravação automaticamente. O relato completo da OS real fica no IXC; a auditoria local guarda identificadores, responsável, período e estado da tentativa.
 
 ### Autorizar ONU
 
@@ -239,7 +276,8 @@ o painel. Duas pessoas não liberam a mesma ONU nem o mesmo login ao mesmo tempo
 
 O Administrador pode **pausar a gravação** para todos na tela Usuários. Para
 impedir a gravação de vez num painel, use `GRAVACAO_ONU=desligada` no `.env`
-(é o que vem no `.env.example`).
+(é o que vem no `.env.example`). Configurações antigas sem essa variável mantêm
+o modo `tela` para preservar o funcionamento anterior, com as mesmas confirmações.
 
 O painel relê o IXC depois de cada etapa e para se algo não bater. Nada é
 repetido sozinho. A antiga só é retirada se a nova ainda estiver na lista de
@@ -264,13 +302,25 @@ O painel confere o `public/flows.js` ao iniciar e a cada vez que a página abre.
 Opção apontando para tela inexistente, número de tela repetido ou erro de
 digitação aparecem na janela preta e no topo do painel.
 
+Para executar os testes automatizados, rode `npm test` ou `node --test` na pasta do projeto. Os testes utilizam dados simulados e arquivos temporários para verificar os fluxos, o diagnóstico, a identificação e o controle dos retornos.
+
+Para incluir o teste de ponta a ponta no Chrome instalado no Windows, execute no PowerShell:
+
+```powershell
+$env:JMS_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+npm.cmd test
+```
+
+O teste utiliza um perfil temporário do navegador e um servidor simulado independente.
+
 ## Estrutura
 
 ```
 server.js          servidor local e rotas /api
 src/env.js         leitura do .env
 src/usuarios.js    usuários, perfis, senhas e sessões
-src/autorizar.js   autorização de ONU (a única parte que grava)
+src/autorizar.js   autorização de ONU
+src/ordens.js      abertura confirmada de OS e controle de duplicidade
 src/ixc.js         cliente da API do IXC (Basic + header ixcsoft:listar)
 src/mock.js        dados simulados no formato do IXC
 src/servicos.js    regras: busca, resumo do contrato, diagnóstico, Pix, boleto
@@ -293,7 +343,7 @@ public/styles.css  visual
 
 ## Próximas etapas
 
-- **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), abrir/agendar OS,
+- **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), validar a abertura e o agendamento reais de OS,
   reboot da ONU, desbloqueio de confiança, ocorrência na região, viabilidade.
 - **Etapa 3:** fluxo de contratos completo.
 - **Etapa 4:** integração com o Opa Suite (enviar mensagens direto no chat).

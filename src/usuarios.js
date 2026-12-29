@@ -9,6 +9,7 @@ const ARQUIVO = path.join(__dirname, '..', 'dados', 'usuarios.json');
 const FOTOS = path.join(__dirname, '..', 'dados', 'fotos');
 const PERFIS = { atendente: 'Atendente', suporte: 'Suporte/NOC', admin: 'Administrador' };
 const PODE = {
+  incidentes: ['suporte', 'admin'],
   gravar: ['suporte', 'admin'], // liberar e gravar ONU
   admin: ['admin'], // usuários, pausa da gravação, histórico de todos, depuração
 };
@@ -35,9 +36,9 @@ function carregar() {
 
 // Grava num arquivo temporário e troca: uma queda de energia não deixa o arquivo pela metade
 function salvar() {
-  fs.mkdirSync(path.dirname(ARQUIVO), { recursive: true });
+  fs.mkdirSync(path.dirname(ARQUIVO), { recursive: true, mode: 0o700 });
   const tmp = `${ARQUIVO}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(usuarios, null, 1));
+  fs.writeFileSync(tmp, JSON.stringify(usuarios, null, 1), { mode: 0o600 });
   fs.renameSync(tmp, ARQUIVO);
 }
 
@@ -104,7 +105,7 @@ function criarPrimeiro({ usuario, nome, senha }) {
 
 function entrarSemSenha(u) {
   const token = crypto.randomBytes(32).toString('base64url');
-  sessoes.set(token, { usuario: u.usuario, expira: Date.now() + DURACAO_SESSAO });
+  sessoes.set(token, { usuario: u.usuario, expira: Date.now() + DURACAO_SESSAO, consultas: new Map() });
   u.ultimoAcesso = new Date().toISOString();
   salvar();
   return { token, usuario: publico(u) };
@@ -136,6 +137,35 @@ function daSessao(token) {
   const u = achar(s.usuario);
   if (s.expira < Date.now() || !u || !u.ativo) { sessoes.delete(token); return null; }
   return publico(u);
+}
+
+// Cada sessão guarda somente os identificadores autorizados durante as consultas.
+function registrarConsulta(token, idCliente, contratos) {
+  if (!daSessao(token)) throw recusar('Sua sessão terminou. Entre novamente.', 401);
+  const consultas = sessoes.get(token).consultas;
+  consultas.set(String(idCliente), { contratos: new Set(contratos.map((c) => String(c.id))), boletos: new Map() });
+}
+
+function exigirConsulta(token, tipo, id, idCliente) {
+  if (!daSessao(token)) throw Object.assign(recusar('Sua sessão terminou. Entre de novo.', 401), { sessao: false });
+  const consultas = sessoes.get(token)?.consultas;
+  const chave = String(id);
+  const candidatas = idCliente === undefined ? consultas?.values() : [consultas?.get(String(idCliente))];
+  const permitida = consultas && (tipo === 'cliente' ? consultas.has(chave) : [...candidatas].some((c) => c && (
+    tipo === 'contrato' ? c.contratos.has(chave) : [...c.boletos.values()].some((ids) => ids.has(chave)))));
+  if (!permitida) throw Object.assign(recusar('Confirme a identidade do cliente antes desta consulta.', 403), { identificacaoNecessaria: true });
+}
+
+function registrarBoletos(token, idContrato, financeiro) {
+  exigirConsulta(token, 'contrato', idContrato);
+  const contrato = String(idContrato);
+  for (const c of sessoes.get(token)?.consultas.values() || []) {
+    if (c.contratos.has(contrato)) c.boletos.set(contrato, new Set(financeiro.abertos.map((b) => String(b.id))));
+  }
+}
+
+function revogarConsulta(token, idCliente) {
+  sessoes.get(token)?.consultas.delete(String(idCliente));
 }
 
 function encerrarSessoesDe(usuario, exceto) {
@@ -171,8 +201,8 @@ function mudarPerfil(usuario, { nome, foto }) {
   const novoNome = nome === undefined ? u.nome : validarNome(nome);
   const imagem = foto ? lerFoto(foto) : null;
   if (imagem) {
-    fs.mkdirSync(FOTOS, { recursive: true });
-    fs.writeFileSync(`${arquivoFoto(u)}.tmp`, imagem);
+    fs.mkdirSync(FOTOS, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(`${arquivoFoto(u)}.tmp`, imagem, { mode: 0o600 });
     fs.renameSync(`${arquivoFoto(u)}.tmp`, arquivoFoto(u));
     u.foto = Date.now(); // muda o endereço da imagem, para o navegador não mostrar a antiga
   } else if (foto === null) {
@@ -239,4 +269,4 @@ if (require.main === module) {
   console.log('Abra o painel e entre com ela. A senha será trocada no primeiro acesso.');
 }
 
-module.exports = { PERFIS, pode, existeAlgum, criarPrimeiro, entrar, sair, daSessao, trocarSenha, mudarPerfil, fotoDe, listar, criar, alterar };
+module.exports = { PERFIS, pode, existeAlgum, criarPrimeiro, entrar, sair, daSessao, registrarConsulta, exigirConsulta, registrarBoletos, revogarConsulta, trocarSenha, mudarPerfil, fotoDe, listar, criar, alterar };

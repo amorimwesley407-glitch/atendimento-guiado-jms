@@ -51,6 +51,16 @@ const fibra = [
 // O login 3001 já tem ONU instalada (caso de troca de equipamento)
 Object.assign(fibra[0], { ponid: '0/1/7', id_perfil: '21', vlan: '100', onu_numero: '33', id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '139', porta_ftth: '7' });
 
+// Cenário simulado de ocorrência na PON do contrato 1235: cinco vizinhos offline e um online.
+Object.assign(fibra[1], { id_transmissor: '2', ponid: '0/2/3', id_caixa_ftth: '201', porta_ftth: '1' });
+for (let i = 1; i <= 6; i++) {
+  const login = String(97000 + i);
+  const contrato = String(87000 + i);
+  logins.push({ id: login, id_cliente: '0', id_contrato: contrato, login: `simulado.incidente.${i}`, online: i === 6 ? 'S' : 'N', ativo: 'S' });
+  contratos.push({ id: contrato, id_cliente: '0', contrato: 'Internet simulada', status: 'A', status_internet: 'A' });
+  fibra.push({ id: String(4700 + i), id_login: login, id_transmissor: '2', ponid: '0/2/3', id_caixa_ftth: '201', porta_ftth: String(i + 1) });
+}
+
 // Donos das portas vizinhas, para a lista de portas da caixa
 [['4101', 'estela.assis', 'A'], ['4102', 'fly.anhanguera', 'A'], ['4103', 'rua.acacias', 'A'], ['4104', 'opus.medical', 'P']].forEach(([id, login, status]) => {
   logins.push({ id: `9${id}`, id_cliente: '1502', id_contrato: `8${id}`, login, online: 'S', ativo: 'S' });
@@ -139,7 +149,7 @@ const olts = [
   { id: '2', descricao: '6° OLT PIRITUBA', login: 'admin', senha: 'nao-pode-vazar' },
 ];
 
-const assuntos = [{ id: '12', assunto: 'Reparo - sem conexão' }, { id: '20', assunto: 'Visita técnica - Wi-Fi' }];
+const assuntos = [{ id: '12', assunto: 'Reparo - sem conexão' }, { id: '20', assunto: 'Visita técnica - Wi-Fi' }, { id: '133', assunto: 'Verificação de assinatura', tipo: 'A' }, { id: '134', assunto: 'Instalação fibra', tipo: 'A' }];
 
 const tabelas = {
   fh_onu_nao_autorizadas: onusPendentes,
@@ -210,12 +220,14 @@ async function listarPorGrid(tabela, grid) {
 }
 
 // Imita as três etapas da autorização, só na memória
+let proximoIdFibra = 34900;
 async function gravar(metodo, caminho, corpo) {
   if (caminho === 'fh_onu_nao_autorizadas_22396') {
     const o = onusPendentes.find((x) => x.id === corpo.get_id);
     if (!o) return { type: 'error', message: 'ONU não encontrada' };
-    fibra.push({ id: '34900', id_transmissor: o.id_olt, mac: o.mac, ponid: o.ponid, onu_tipo: o.onu_tipo, id_login: '0', onu_numero: '', comandos: '' });
-    return { type: 'success', message: 'Registro criado (simulado)', id: '34900' };
+    const id = String(proximoIdFibra++);
+    fibra.push({ id, id_transmissor: o.id_olt, mac: o.mac, ponid: o.ponid, onu_tipo: o.onu_tipo, id_login: '0', onu_numero: '', comandos: '' });
+    return { type: 'success', message: 'Registro criado (simulado)', id };
   }
   if (metodo === 'PUT') {
     Object.assign(fibra.find((x) => x.id === caminho.split('/')[1]), corpo);
@@ -240,7 +252,22 @@ async function lerPotencia(idFibra) {
   const f = fibra.find((x) => x.id === String(idFibra));
   Object.assign(f, { sinal_rx: '-19.40', sinal_tx: '-21.90', data_sinal: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ') });
   logins.find((l) => l.id === f.id_login).online = 'S';
-  return 'ONT optical information (simulado)';
+  return 'ONT optical information (simulado): Rx optical power(dBm) : -19.40; OLT Rx ONT optical power(dBm) : -21.90';
 }
 
-module.exports = { listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64 };
+function registrarOsSimulada(registro) {
+  if (!os.some((x) => String(x.id) === String(registro.id))) os.push({ ...registro });
+}
+
+function atualizarOsSimulada(id, campos) {
+  const registro = os.find((x) => String(x.id) === String(id));
+  if (registro) Object.assign(registro, campos);
+}
+
+function registrarAtendimentoSimulado(registro) {
+  const existente = tickets.find(t => String(t.id) === String(registro.id));
+  if (existente) Object.assign(existente, registro);
+  else tickets.push({ ...registro });
+}
+
+module.exports = { registrarAtendimentoSimulado, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, registrarOsSimulada, atualizarOsSimulada };

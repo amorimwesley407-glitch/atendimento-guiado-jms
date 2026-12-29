@@ -1,59 +1,30 @@
 // Atendimentos "em andamento": o cliente pediu para continuar em outro horário.
-// Ficam em dados/andamento.json até alguém finalizar. Ao finalizar, os dados do cliente saem do arquivo e
-// sobra em dados/atendimentos.jsonl só o que os gráficos usam (sem nome, documento, telefone nem relato).
+// Retornos e histórico ficam em dados/atendimentos.sqlite.
 // Nada disto é gravado no IXC.
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const config = require('./env');
-
-const PASTA = path.join(__dirname, '..', 'dados');
-const ARQUIVO = path.join(PASTA, 'andamento.json');
-const REGISTRO = path.join(PASTA, 'atendimentos.jsonl');
+const armazenamento = require('./armazenamento');
 const MOTIVOS = ['Cliente não está em casa', 'Cliente vai testar depois', 'Aguardando técnico', 'Promessa de pagamento', 'Outro'];
 const RESULTADOS = ['Resolvido', 'Virou OS', 'Cliente desistiu', 'Cliente não respondeu'];
 const DIAS_MAXIMO = 90;
 const VALIDADE_TRAVA = 60 * 60 * 1000; // "fulano está atendendo" esquecido (aba fechada) deixa de valer
 // O que o navegador precisa para voltar ao mesmo passo. Nada do IXC: é consultado de novo ao retomar
-const CAMPOS_DADOS = ['idAtendimento', 'tela', 'historico', 'selecao', 'checks', 'campos', 'busca', 'cliente', 'contratos', 'contrato',
+const CAMPOS_DADOS = ['idAtendimento', 'tela', 'historico', 'selecao', 'checks', 'campos',
   'identidadeValidada', 'relato', 'produto', 'situacao', 'motivoCancelamento', 'ativo', 'venda', 'credito', 'registro', 'resultado', 'inicio'];
 
 const recusar = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const texto = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const agora = () => new Date().toISOString();
 
-let itens = null;
-function lista() {
-  if (itens) return itens;
-  let lidos;
-  try { lidos = JSON.parse(fs.readFileSync(ARQUIVO, 'utf8')); } catch (e) {
-    if (e.code === 'ENOENT') lidos = [];
-    // Arquivo estragado: não sobrescreve, para não perder os retornos. O resto do painel continua funcionando
-    else throw recusar(`Não consegui ler dados/andamento.json: ${e.message}. Corrija ou restaure o backup.`, 500);
-  }
-  if (!Array.isArray(lidos)) throw recusar('dados/andamento.json está num formato inesperado. Corrija ou restaure o backup.', 500);
-  itens = lidos;
-  return itens;
-}
-
-// Grava num arquivo temporário e troca. Só passa a valer na memória se gravou no disco
-function salvar(nova) {
-  fs.mkdirSync(PASTA, { recursive: true });
-  const tmp = `${ARQUIVO}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(nova, null, 1));
-  fs.renameSync(tmp, ARQUIVO);
-  itens = nova;
-}
-
 // Retornos do modo simulado não aparecem com o IXC real, e vice-versa
-const doModo = () => lista().filter((x) => x.modo === config.modo);
+const doModo = () => armazenamento.listarRetornos(config.modo);
 function achar(id) {
   const x = doModo().find((y) => y.id === id);
   if (!x) throw recusar('Este atendimento já foi finalizado e não está mais na lista.', 404);
   return x;
 }
 function trocar(item) {
-  salvar(lista().map((x) => (x.id === item.id ? item : x)));
+  armazenamento.gravarRetorno(item);
   return publico(item);
 }
 
@@ -99,6 +70,8 @@ function agendar(corpo, u) {
   const dados = Object.fromEntries(CAMPOS_DADOS.filter((k) => k in recebidos).map((k) => [k, recebidos[k]]));
   if (typeof dados.tela !== 'string' || !Array.isArray(dados.historico)) throw recusar('Não consegui guardar o ponto do atendimento');
   const antigo = corpo.id ? achar(corpo.id) : null;
+  if (antigo) conferirTrava(antigo, u);
+  if (antigo?.idCliente && String(antigo.idCliente) !== String(corpo.idCliente)) throw recusar('O cliente do retorno não pode ser alterado. Crie um novo atendimento.', 409);
   const mudancas = {
     nome, telefone, motivo: corpo.motivo, observacao: texto(corpo.observacao, 500), quando: validarQuando(corpo.quando),
     contrato: texto(corpo.contrato, 20) || null, idCliente: texto(corpo.idCliente, 20) || null,
@@ -110,7 +83,7 @@ function agendar(corpo, u) {
     id: crypto.randomBytes(8).toString('hex'), modo: config.modo, criadoEm: agora(), criadoPor: u.usuario, criadoPorNome: u.nome,
     ...mudancas, tentativas: [], contatos: [], eventos: [evento(u, 'criou', mudancas.quando)],
   };
-  salvar([...lista(), item]);
+  armazenamento.gravarRetorno(item);
   return publico(item);
 }
 
@@ -130,7 +103,14 @@ function retomar(id, corpo, u) {
   conferirTrava(item, u, corpo.forcar === true);
   const novo = { ...item, atendendo: { usuario: u.usuario, nome: u.nome, em: agora() }, contatos: comContato(item), eventos: [...item.eventos, evento(u, 'retomou')] };
   trocar(novo);
-  return { ...publico(novo), dados: novo.dados };
+  const dados = Object.fromEntries(CAMPOS_DADOS.filter((k) => k in novo.dados).map((k) => [k, novo.dados[k]]));
+  return { ...publico(novo), dados };
+}
+
+function identificacaoRetorno(id, corpo, u) {
+  const item = achar(id);
+  conferirTrava(item, u, corpo.forcar === true);
+  return { idCliente: item.idCliente, contrato: item.contrato };
 }
 
 // Saiu do atendimento sem finalizar nem reagendar: continua na lista, no ponto guardado
@@ -142,7 +122,7 @@ function soltar(id, u) {
 function soltarDe(u) {
   if (!u) return;
   try {
-    if (lista().some((x) => x.atendendo?.usuario === u.usuario)) salvar(lista().map((x) => (x.atendendo?.usuario === u.usuario ? { ...x, atendendo: null } : x)));
+    for (const x of doModo()) if (x.atendendo?.usuario === u.usuario) armazenamento.gravarRetorno({ ...x, atendendo: null });
   } catch { /* não pode impedir a pessoa de sair */ }
 }
 
@@ -160,31 +140,16 @@ function remarcar(id, corpo, u) {
 
 function passar(id, para, u) {
   const item = achar(id);
+  conferirTrava(item, u);
   return trocar({ ...item, responsavel: para.usuario, responsavelNome: para.nome, eventos: [...item.eventos, evento(u, 'passou', para.usuario)] });
 }
 
 // ---------- registro para os gráficos ----------
-let registrados = null;
-function registrar(linha) {
-  if (!registrados) {
-    registrados = new Set();
-    let t = '';
-    try { t = fs.readFileSync(REGISTRO, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    for (const l of t.split('\n')) { try { registrados.add(JSON.parse(l).id); } catch { /* linha vazia ou cortada */ } }
-    if (t && !t.endsWith('\n')) fs.appendFileSync(REGISTRO, '\n'); // queda de energia no meio da última linha
-  }
-  if (registrados.has(linha.id)) return; // clique repetido ou nova tentativa depois de falha de rede
-  fs.mkdirSync(PASTA, { recursive: true });
-  fs.appendFileSync(REGISTRO, `${JSON.stringify(linha)}\n`);
-  registrados.add(linha.id);
-}
-
 const doRetorno = (item) => (item ? { criadoEm: item.criadoEm, motivo: item.motivo, tentativas: item.tentativas.length, contatos: item.contatos } : null);
 
-// Primeiro o registro, depois tira da lista: se algo falhar no meio, o cliente não some
+// Histórico e remoção do retorno fazem parte da mesma transação.
 function encerrar(item, linha) {
-  registrar(linha);
-  if (item) salvar(lista().filter((x) => x.id !== item.id));
+  armazenamento.encerrar(item, linha);
   return { ok: true };
 }
 
@@ -205,6 +170,12 @@ function concluir(corpo, u) {
   const resultado = texto(corpo.resultado, 80);
   if (!id || !resultado) throw recusar('Atendimento sem resultado');
   const item = corpo.id ? doModo().find((x) => x.id === corpo.id) : null;
+  if (item) {
+    conferirTrava(item, u);
+    const idOriginal = texto(item.dados.idAtendimento, 40);
+    if (idOriginal && idOriginal !== id) throw recusar('O identificador do atendimento não corresponde ao retorno.', 409);
+    if (item.idCliente && String(item.idCliente) !== String(corpo.idCliente)) throw recusar('O cliente não corresponde ao retorno.', 409);
+  }
   return encerrar(item, {
     id, quando: agora(), modo: config.modo, usuario: u.usuario, ...lerEstatistica(corpo.estatistica),
     resultado, contrato: texto(corpo.contrato, 20) || null, idCliente: texto(corpo.idCliente, 20) || null, retorno: doRetorno(item),
@@ -214,21 +185,60 @@ function concluir(corpo, u) {
 // Atendimentos já finalizados de um cliente, do mais novo para o mais antigo, e os retornos ainda abertos
 const HISTORICO_MAXIMO = 100;
 function historicoDoCliente(idCliente) {
-  let t = '';
-  try { t = fs.readFileSync(REGISTRO, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw recusar('Não consegui ler o histórico (dados/atendimentos.jsonl).', 500); }
   const id = String(idCliente);
-  const itens = [];
-  for (const l of t.split('\n')) {
-    let x;
-    try { x = JSON.parse(l); } catch { continue; } // linha vazia ou cortada
-    if (x && String(x.idCliente || '') === id && x.modo === config.modo) {
-      itens.push({ quando: x.quando, usuario: x.usuario, contrato: x.contrato, motivo: x.ligacao || x.motivo || '', ligacao: Boolean(x.ligacao), resultado: x.resultado, protocoloOpa: x.protocoloOpa || null, avaliacao: x.avaliacao || null });
-    }
-  }
-  itens.sort((a, b) => String(b.quando).localeCompare(String(a.quando)));
+  const registro = armazenamento.historico(config.modo, id, HISTORICO_MAXIMO);
+  const itens = registro.itens.map((x) => ({ quando: x.quando, usuario: x.usuario, contrato: x.contrato, motivo: x.ligacao || x.motivo || '', ligacao: Boolean(x.ligacao), resultado: x.resultado, protocoloOpa: x.protocoloOpa || null, avaliacao: x.avaliacao || null }));
   const abertos = doModo().filter((x) => String(x.idCliente || '') === id).sort((a, b) => a.quando.localeCompare(b.quando))
     .map(({ quando, motivo, contrato, responsavelNome }) => ({ quando, motivo, contrato, responsavelNome }));
-  return { total: itens.length, itens: itens.slice(0, HISTORICO_MAXIMO), abertos };
+  return { total: registro.total, itens, abertos };
 }
 
-module.exports = { historicoDoCliente, listar, agendar, retomar, soltar, soltarDe, remarcar, passar, finalizar, concluir };
+const fusoJms = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+const horaJms = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' });
+function diaJms(valor) {
+  const data = new Date(valor);
+  return Number.isNaN(data.getTime()) ? '' : fusoJms.format(data);
+}
+
+function indicadores({ inicio = diaJms(Date.now()), fim = inicio, usuario = '', agoraMs = Date.now() } = {}) {
+  const dataValida = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
+  if (!dataValida(inicio) || !dataValida(fim) || fim < inicio || Date.parse(fim) - Date.parse(inicio) > 365 * 86400000) throw recusar('Escolha um período válido de até 366 dias.');
+  const serie = new Map();
+  for (let dia = Date.parse(inicio); dia <= Date.parse(fim); dia += 86400000) serie.set(new Date(dia).toISOString().slice(0, 10), { dia: new Date(dia).toISOString().slice(0, 10), total: 0, resolvidos: 0 });
+  const horas = inicio === fim ? Array.from({ length: 24 }, (_, h) => ({ hora: h, total: 0, resolvidos: 0 })) : [];
+  const motivos = new Map();
+  const resultados = new Map();
+  const equipe = new Map();
+  let finalizados = 0, resolvidos = 0, duracaoMs = 0, amostraDuracao = 0;
+  const contar = (mapa, chave) => mapa.set(chave, (mapa.get(chave) || 0) + 1);
+  const vistos = new Set();
+  for (const x of armazenamento.registrosPeriodo(config.modo, inicio, fim, usuario)) {
+    if (usuario && x.usuario !== usuario) continue;
+    const dia = diaJms(x.quando);
+    const ponto = serie.get(dia);
+    if (!ponto || (x.id && vistos.has(x.id))) continue;
+    if (x.id) vistos.add(x.id);
+    const pontoHora = horas[Number(horaJms.format(new Date(x.quando)))];
+    finalizados++; ponto.total++;
+    if (pontoHora) pontoHora.total++;
+    if (['Resolvido', 'Resolvido e confirmado'].includes(x.resultado)) {
+      resolvidos++; ponto.resolvidos++;
+      if (pontoHora) pontoHora.resolvidos++;
+    }
+    contar(motivos, x.ligacao || x.motivo || 'Sem motivo registrado');
+    contar(resultados, x.resultado || 'Sem resultado registrado');
+    contar(equipe, x.usuario || 'Sem atendente');
+    const duracao = Date.parse(x.quando) - Date.parse(x.inicio);
+    if (!x.retorno && Number.isFinite(duracao) && duracao >= 0) { duracaoMs += duracao; amostraDuracao++; }
+  }
+  const retornos = doModo().filter((x) => !usuario || x.responsavel === usuario);
+  const ordenar = (mapa) => [...mapa].map(([label, total]) => ({ label, total })).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, 'pt-BR'));
+  return {
+    inicio, fim, usuario, finalizados, resolvidos, taxaResolucao: finalizados ? resolvidos / finalizados : null,
+    tempoMedioMin: amostraDuracao ? duracaoMs / amostraDuracao / 60000 : null, amostraDuracao,
+    retornosPendentes: retornos.length, retornosAtrasados: retornos.filter((x) => Date.parse(x.quando) < agoraMs).length,
+    serie: [...serie.values()], horas, motivos: ordenar(motivos), resultados: ordenar(resultados), equipe: ordenar(equipe),
+  };
+}
+
+module.exports = { RESULTADOS, historicoDoCliente, indicadores, listar, agendar, identificacaoRetorno, retomar, soltar, soltarDe, remarcar, passar, finalizar, concluir };

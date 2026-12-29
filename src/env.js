@@ -48,11 +48,24 @@ const config = {
   // Token separado para gravar (opcional); sem ele, usa o mesmo da leitura
   ixcTokenGravacao: process.env.IXC_TOKEN_GRAVACAO || '',
   // Autorização de ONU, sempre presa a um serial e um login:
-  // "tela" (padrão) = libera pela tela, uma ONU por vez | "teste" = fixa no .env | "desligada" = só leitura
+  // O padrão legado é "tela". Novas instalações usam GRAVACAO_ONU=desligada no .env.example.
+  // "tela" = libera por ONU e login | "teste" = fixa no .env | "desligada" = somente leitura.
   gravacaoOnu: {
-    modo: (process.env.GRAVACAO_ONU || 'tela').trim().toLowerCase(),
+    modo: (process.env.GRAVACAO_ONU ?? 'tela').trim().toLowerCase(),
     serial: (process.env.ONU_TESTE_SERIAL || '').trim().toUpperCase(),
     login: (process.env.ONU_TESTE_LOGIN || '').trim(),
+  },
+  os: {
+    agendamento: (process.env.IXC_OS_AGENDAMENTO || 'desligado').trim().toLowerCase(),
+    modo: (process.env.GRAVACAO_OS || 'desligada').trim().toLowerCase(),
+    token: (process.env.IXC_TOKEN_OS || '').trim(),
+    setor: (process.env.IXC_OS_SETOR || '').trim(),
+    filial: (process.env.IXC_OS_FILIAL || '').trim(),
+    origemEndereco: (process.env.IXC_OS_ORIGEM_ENDERECO || '').trim(),
+    prioridade: (process.env.IXC_OS_PRIORIDADE || '').trim(),
+    tipo: (process.env.IXC_OS_TIPO || '').trim(),
+    assuntos: (process.env.IXC_OS_ASSUNTOS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    tecnicos: (process.env.IXC_OS_TECNICOS || '').split(',').map((s) => s.trim()).filter(Boolean),
   },
   // Opa Suite: só para conferir o protocolo do atendimento (src/opa.js)
   opaUrl: (process.env.OPA_BASE_URL || '').trim().replace(/\/+$/, '').replace(/\/api\/v1$/i, ''),

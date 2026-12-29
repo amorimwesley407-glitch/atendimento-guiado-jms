@@ -39,9 +39,10 @@
     baixo: '<path d="m6 9 6 6 6-6"/>',
     agenda: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01"/>',
     relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    dashboard: '<path d="M4 4v16h16M8 15v-4m5 4V7m5 8V9"/>',
   };
   const icone = (nome, classe = '') => `<svg class="ico ${classe}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[nome] || ''}</svg>`;
-  const ICONE_TAREFA = { agenda: 'agenda', atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', atendimentos: 'fala', andamento: 'relogio', onus: 'onus', usuarios: 'usuarios' };
+  const ICONE_TAREFA = { agenda: 'agenda', atendimento: 'atendimento', consulta: 'consulta', boletos: 'boletos', os: 'os', atendimentos: 'fala', andamento: 'relogio', onus: 'onus', usuarios: 'usuarios', dashboard: 'dashboard', incidentes: 'onus' };
 
   // ---------- utilidades ----------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -93,6 +94,7 @@
   const primeiroNome = (n) => String(n || '').trim().split(/\s+/)[0] || '';
   const mascararDoc = (d) => {
     const x = String(d || '');
+    if (/^\*\*\*\.\d{3}\.\d{3}-\*\*$|^\*\*\.\*\*\*\.\d{3}\/\d{4}-\*\*$/.test(x)) return x;
     const dig = x.replace(/\D/g, '');
     if (dig.length === 11) return `***.${dig.slice(3, 6)}.${dig.slice(6, 9)}-**`;
     if (dig.length === 14) return `**.***.${dig.slice(5, 8)}/${dig.slice(8, 12)}-**`;
@@ -104,13 +106,31 @@
   };
 
   // Sessão vencida no meio do trabalho: pede a senha de novo e mantém a tela onde estava
-  async function pedir(caminho, opcoes) {
+  let revalidacao = null;
+  async function pedir(caminho, opcoes, tentarNovamente = true) {
     const r = await fetch(caminho, { credentials: 'same-origin', ...opcoes });
     const ixc = r.headers.get('X-Ixc'); // toda resposta do painel diz se o IXC está respondendo
     if (ixc && (ixc === 'sem-resposta') !== ixcFora) { ixcFora = !ixcFora; desenharAvisoIxc(); }
     const dados = await r.json().catch(() => ({}));
     if (r.status === 401 && dados.sessao === false && eu) { eu = null; entrada.erro = dados.erro; render(); }
     if (r.status === 403 && dados.trocarSenha && eu) { eu.trocarSenha = true; render(); }
+    if (r.status === 403 && dados.identificacaoNecessaria && tentarNovamente && st.identidadeValidada && st.cliente?.id) {
+      const pedido = st;
+      if (!revalidacao || revalidacao.estado !== pedido) {
+        const id = st.cliente.id;
+        const promessa = (async () => {
+          if (!confirm('A autorização de consulta terminou. Confirme novamente a identidade do cliente ou a consulta interna para continuar.')) return false;
+          const dadosCliente = await pedir(`/api/clientes/${id}/identificar`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Painel': '1' }, body: JSON.stringify({ confirmado: true, interna: pedido.tarefa === 'consulta' }) }, false);
+          if (st !== pedido || String(st.cliente?.id) !== String(id)) return false;
+          st.cliente = dadosCliente.cliente;
+          st.contratos = dadosCliente.contratos;
+          return true;
+        })();
+        revalidacao = { estado: pedido, promessa };
+        promessa.finally(() => { if (revalidacao?.promessa === promessa) revalidacao = null; }).catch(() => {});
+      }
+      if (await revalidacao.promessa && st === pedido) return pedir(caminho, opcoes, false);
+    }
     if (!r.ok) throw Object.assign(new Error(dados.erro || `Erro ${r.status}`), { status: r.status });
     return dados;
   }
@@ -143,7 +163,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, venda: null, credito: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, agenda: null, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, venda: null, credito: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, linhaTempoAberta: false, agenda: null, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -177,7 +197,9 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, opa, anteriores, agenda, clientes, lista, aut, carregando, erro, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
+    if (cliente) dados.cliente = { id: cliente.id, nome: mascararNome(cliente.nome), documento: mascararDoc(cliente.documento) };
+    if (contrato) dados.contrato = { id: contrato.id };
     try {
       sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({
         salvoEm: Date.now(), modo: modo.modo, usuario: eu?.usuario, versaoFluxo, tinhaResumo: !!resumo, dados,
@@ -185,7 +207,7 @@
     } catch (e) { /* sem armazenamento */ }
   }
 
-  function recuperarRascunho() {
+  async function recuperarRascunho() {
     let r = null;
     try { r = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO)); } catch (e) { /* inválido */ }
     if (!r) return;
@@ -193,9 +215,21 @@
       && Date.now() - r.salvoEm < VALIDADE_RASCUNHO && FLUXO[r.dados.tela];
     if (!valido) return apagarRascunho();
     st = { ...estadoInicial(), ...r.dados, tarefa: 'atendimento' };
-    if (st.cliente && !st.contratos) { st.cliente = null; st.identidadeValidada = false; } // recarregou no meio da busca
+    if (st.cliente && st.identidadeValidada) {
+      const idContrato = st.contrato?.id;
+      try {
+        const dados = await api(`/api/clientes/${st.cliente.id}/identificado`);
+        st.cliente = dados.cliente;
+        st.contratos = dados.contratos;
+        st.contrato = dados.contratos.find((c) => String(c.id) === String(idContrato)) || null;
+        if (idContrato && !st.contrato) throw new Error('O contrato anterior não está mais disponível. Escolha novamente.');
+      } catch (e) {
+        st.cliente = { id: st.cliente.id, nome: mascararNome(st.cliente.nome), documento: mascararDoc(st.cliente.documento) };
+        Object.assign(st, { tela: 's02', historico: ['s01'], identidadeValidada: false, contratos: null, contrato: null, resumo: null, finalizado: false, erro: e.message });
+      }
+    }
     recuperado = true;
-    if (r.tinhaResumo && !st.finalizado) carregarResumo(false);
+    if (r.tinhaResumo && st.contrato && !st.finalizado) carregarResumo(false);
   }
 
   const tela = () => FLUXO[st.tela];
@@ -211,10 +245,15 @@
   // As verificações podem ser da tela ou só da opção marcada
   const checksDe = (t) => t.checks || t.opcoes?.[st.selecao[st.tela]]?.checks;
   function checksObrigatorios(t) { return t.checksOpcionais ? [] : checksDe(t) || []; }
+  const opcaoDisponivel = (opcao) => opcao?.next !== 's48' || modo.gravacaoAtendimento?.habilitada === true;
 
   function podeAvancar() {
     const t = tela();
+    if (st.ticketCarregando) return [false, 'Aguarde o registro do atendimento…'];
+    if (t.tipo === 'assinaturaInstalacao' && !st.campos.ixc_ticket?.os?.some(o => o.tarefa === '16')) return [false, 'Confirme a verificação da assinatura.'];
+    if (st.tela === 's49' && (!st.campos.os_agendada || st.campos.os_numero !== st.campos.ixc_ticket?.os?.find(o => o.tarefa === '16')?.id)) return [false, 'Confirme o agendamento da OS de instalação.'];
     if (st.carregando) return [false, 'Aguarde a consulta…'];
+    if (st.osCarregando) return [false, 'Aguarde a preparação da OS…'];
     if (t.tipo === 'identificacao') {
       if (!st.cliente) return [false, 'Localize o cadastro do cliente.'];
       if (!st.identidadeValidada) return [false, 'Valide a identidade antes de exibir dados.'];
@@ -225,6 +264,7 @@
     if (t.tipo === 'motivo') {
       if (!st.relato.trim()) return [false, 'Descreva o relato do cliente.'];
       if (!st.produto) return [false, 'Selecione o produto relacionado.'];
+      if (!opcaoDisponivel(t.opcoes[st.selecao[st.tela]])) return [false, 'A instalação integrada está disponível apenas no modo simulado.'];
     }
     if (t.tipo === 'cancelamento') {
       if (!st.resumo) return [false, 'Aguarde a consulta do contrato.'];
@@ -239,6 +279,7 @@
       if (falta) return [false, falta];
     }
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
+    if (t.tipo === 'visita' && (!/^[1-9]\d*$/.test(String(st.campos.os_numero || '').trim()) || !String(st.campos.os_janela || '').trim())) return [false, 'Informe o número da OS e o período combinado.'];
     if (t.tipo === 'desbloqueio' && !usoDesbloqueio()) return [false, 'Informe quando o desbloqueio foi usado.'];
     if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
     if (t.tipo === 'acordo' && t.opcoes[st.selecao[st.tela]].agendar) {
@@ -313,15 +354,61 @@
       if (['aprovado', 'reprovado'].includes(t.opcoes[st.selecao[st.tela]].valor)) passo.escolha = t.opcoes[st.selecao[st.tela]].valor === 'aprovado' ? 'Instalação grátis' : `Taxa de ${brl(window.REGRAS_CANCELAMENTO.taxaComDesconto)}`;
     }
     if (t.tipo === 'segundaVia' && st.boletoId) passo.campos.push(`Boleto: ${st.boletoId}`);
+    if (t.tipo === 'encaminhamento' && st.campos.os_numero) passo.campos.push(`OS: ${st.campos.os_numero}`, `Período: ${st.campos.os_janela || 'a confirmar'}`);
     st.registro = st.registro.filter((p) => p.num !== t.num);
     st.registro.push(passo);
   }
 
-  function avancar() {
+  const categoriasTicket = { s05: 'suporte', s29: 'financeiro', pendente_contratos: 'alteracao', s42: 'cancelamento', s25: 'comercial', s45: 'informacoes', s48: 'instalacao' };
+
+  async function registrarTicket(categoria) {
+    if (!categoria || !st.identidadeValidada || !st.contrato) return true;
+    if (!modo.gravacaoAtendimento?.habilitada) {
+      if (categoria === 'instalacao') { st.ticketErro = modo.gravacaoAtendimento?.mensagem || 'Instalação indisponível.'; render(); return false; }
+      return true;
+    }
+    const pedido = st;
+    st.ticketCarregando = true; st.ticketErro = ''; render();
+    try {
+      st.campos.ixc_ticket = await apiGravar(`/api/contratos/${st.contrato.id}/atendimento/abrir`, { atendimento: st.idAtendimento, confirmado: true, categoria, relato: st.relato });
+      return st === pedido;
+    } catch (e) { pedido.ticketErro = e.message; return false; }
+    finally { pedido.ticketCarregando = false; if (st === pedido) render(); }
+  }
+
+  async function confirmarAssinatura() {
+    if (st.ticketCarregando || !confirm('Confirma a verificação da assinatura no processo simulado?')) return;
+    const pedido = st;
+    st.ticketCarregando = true; st.ticketErro = ''; render();
+    try {
+      const ticket = await apiGravar(`/api/contratos/${st.contrato.id}/atendimento/assinatura`, { atendimento: st.idAtendimento, confirmado: true });
+      if (st !== pedido) return;
+      st.campos.ixc_ticket = ticket;
+      const os = ticket.os.find(o => o.tarefa === '16');
+      if (os && st.campos.os_confirmado !== os.id) aplicarOs({ osId: os.id, estado: 'confirmada', agendada: false });
+    } catch (e) { pedido.ticketErro = e.message; }
+    finally { pedido.ticketCarregando = false; if (st === pedido) render(); }
+  }
+
+  function painelTicket() {
+    const t = st.campos.ixc_ticket;
+    return `${t ? `<div class="aviso sob"><b>Atendimento IXC simulado #${esc(t.id)}</b> · Protocolo ${esc(t.protocolo)}${t.processo ? ` · Processo ${esc(t.processo)}` : ''}</div>` : ''}${st.ticketErro ? `<p class="aviso" role="alert">${esc(st.ticketErro)}</p>` : ''}`;
+  }
+
+  function corpoAssinaturaInstalacao() {
+    const t = st.campos.ixc_ticket;
+    const assinatura = t?.os?.find(o => o.tarefa === '15');
+    const instalacao = t?.os?.find(o => o.tarefa === '16');
+    return `<div class="painel"><h3>Processo 4 — instalação simulada</h3><p>OS de verificação de assinatura #${esc(assinatura?.id || '—')} · ${assinatura?.status === 'F' ? 'Concluída' : 'Aguardando verificação'}</p>${instalacao ? `<p>OS de instalação #${esc(instalacao.id)} · pronta para agendamento.</p>` : `<button class="primario" data-acao="confirmar-assinatura" ${st.ticketCarregando ? 'disabled' : ''}>Confirmar verificação da assinatura</button>`}</div>`;
+  }
+
+  async function avancar() {
     const [ok] = podeAvancar();
     if (!ok) return;
     const t = tela();
     if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio }[t.tipo]();
+    const categoria = st.tela === 's04' ? categoriasTicket[t.opcoes[st.selecao.s04]?.next] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
+    if (categoria && !await registrarTicket(categoria)) return;
     registrarPasso();
     direcao = 1;
     const next = proximaTela();
@@ -347,6 +434,8 @@
   }
 
   function voltar() {
+    if (st.ticketCarregando) return;
+    if (st.campos.ixc_ticket && st.historico.at(-1) === 's02') { alert('O atendimento já está vinculado ao contrato. Para atender outro contrato, inicie um novo atendimento.'); return; }
     if (!st.historico.length) return irPara(null);
     const saiu = tela().num;
     st.tela = st.historico.pop();
@@ -388,6 +477,8 @@
     if (tarefa === 'os' || tarefa === 'atendimentos' || tarefa === 'onus') carregarLista(); // já desenha a tela
     else render();
     if (tarefa === 'usuarios') carregarUsuarios();
+    if (tarefa === 'dashboard') carregarDashboard();
+    if (tarefa === 'incidentes') carregarIncidentes();
     if (!tarefa || tarefa === 'andamento') carregarRetornos();
     window.scrollTo(0, 0);
   }
@@ -406,6 +497,7 @@
     ? `${st.retorno.nome} continua em “Em andamento”, no ponto em que estava antes. O que você fez agora não fica guardado.\n\nPara guardar, use “Agendar retorno”. Sair mesmo assim?`
     : 'Há um atendimento em andamento. Sair vai descartá-lo.' + (podeAgendar() ? '\n\nSe o cliente vai continuar depois, use “Agendar retorno”. Sair mesmo assim?' : ' Continuar?'));
   function sairPara(tarefa) {
+    if (st.ticketCarregando) return;
     if (!emAndamento() || confirm(perguntaSair())) irPara(tarefa);
   }
 
@@ -422,6 +514,8 @@
     try {
       const resumo = await api(`/api/contratos/${idContrato}/resumo`);
       if (mudou()) return descartar();
+      const anterior = FLUXO.s06.opcoes.findIndex((o) => o.valor === st.resumo?.diagnostico.sugestao);
+      if (st.selecao.s06 === anterior && anterior >= 0 && resumo.diagnostico.sugestao !== st.resumo.diagnostico.sugestao) delete st.selecao.s06;
       st.resumo = resumo;
       // pré-seleciona a sugestão do diagnóstico
       const idx = FLUXO.s06.opcoes.findIndex((o) => o.valor === st.resumo.diagnostico.sugestao);
@@ -499,29 +593,63 @@
     if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo)) carregarResumo(false);
   }
 
+  let numeroBusca = 0;
+  function limparDadosOs() {
+    if (st.campos.os_estado === 'confirmada' && st.checks.s45) st.checks.s45[0] = false;
+    for (const k of ['os_numero', 'os_janela', 'os_confirmado', 'os_estado', 'os_contrato', 'os_agendada', 'os_periodo_confirmado', 'os_dia']) delete st.campos[k];
+    st.osErro = ''; st.osCarregando = false; delete st.checks.s17;
+  }
   async function buscarCliente() {
     const termo = st.busca.trim();
     if (!termo) return;
-    Object.assign(st, { carregando: true, erro: null, clientes: null, cliente: null, contratos: null, contrato: null, identidadeValidada: false, resumo: null });
+    const pedido = st;
+    const numero = ++numeroBusca;
+    const mudou = () => st !== pedido || numero !== numeroBusca;
+    limparDadosOs();
+    Object.assign(st, { carregando: true, erro: null, clientes: null, cliente: null, contratos: null, contrato: null, identidadeValidada: false, resumo: null, anteriores: null, linhaTempoAberta: false, pix: {}, boletoId: null });
     render();
     try {
       const r = await api(`/api/clientes?busca=${encodeURIComponent(termo)}`);
+      if (mudou()) return;
       st.clientes = r.clientes;
-      if (r.clientes.length === 1) await selecionarCliente(0, false);
-    } catch (e) { st.erro = e.message; }
+      if (r.clientes.length === 1) selecionarCliente(0, false);
+    } catch (e) { if (mudou()) return; st.erro = e.message; }
     st.carregando = false; render();
   }
 
-  async function selecionarCliente(i, renderizar = true) {
+  function selecionarCliente(i, renderizar = true) {
     st.cliente = st.clientes[i];
     st.contratos = null; st.contrato = null; st.resumo = null; st.identidadeValidada = false;
-    if (renderizar) { st.carregando = true; render(); }
+    if (renderizar) render();
+  }
+
+  async function confirmarIdentidade(confirmado) {
+    if (!st.cliente) return;
+    if (!confirmado) {
+      limparDadosOs();
+      const { id, nome, documento } = st.cliente;
+      st.cliente = { id, nome: mascararNome(nome), documento: mascararDoc(documento) };
+      const pedido = st;
+      Object.assign(st, { identidadeValidada: false, contratos: null, contrato: null, resumo: null, anteriores: null, linhaTempoAberta: false, pix: {}, boletoId: null, carregando: true });
+      render();
+      try { await apiGravar(`/api/clientes/${id}/revogar`); } catch (e) { if (st === pedido && st.cliente?.id === id) st.erro = e.message; }
+      if (st === pedido && st.cliente?.id === id) { st.carregando = false; render(); }
+      return;
+    }
+    const pedido = st;
+    const cliente = st.cliente;
+    const mudou = () => st !== pedido || st.cliente !== cliente;
+    st.carregando = true; st.erro = null; render();
     try {
-      const r = await api(`/api/clientes/${st.cliente.id}/contratos`);
+      const r = await apiGravar(`/api/clientes/${cliente.id}/identificar`, { confirmado: true, interna: st.tarefa === 'consulta' });
+      if (mudou()) return;
+      st.cliente = r.cliente;
       st.contratos = r.contratos;
       if (r.contratos.length === 1) st.contrato = r.contratos[0];
-    } catch (e) { st.erro = e.message; }
-    if (renderizar) { st.carregando = false; render(); }
+      st.identidadeValidada = true;
+    } catch (e) { if (mudou()) return; st.erro = e.message; }
+    st.carregando = false; render();
+    carregarNaTarefa();
   }
 
   async function pegarPix(id, botao) {
@@ -547,9 +675,9 @@
     if (!t.opcoes) return '';
     return `<div class="painel"><h3>${esc(t.opcoesTitulo || 'Opções')}</h3><div class="opcoes ${t.opcoes.length > 6 ? 'duas' : ''}">
       ${t.opcoes.map((o, i) => (o.quando && o.quando !== situacaoDesbloqueio() ? '' : `
-        <button class="opcao ${st.selecao[chave] === i ? 'sel' : ''}" data-acao="opcao" data-i="${i}">
+        <button class="opcao ${st.selecao[chave] === i && opcaoDisponivel(o) ? 'sel' : ''}" data-acao="opcao" data-i="${i}" ${opcaoDisponivel(o) ? '' : 'disabled'}>
           <span class="radio"></span>
-          <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(o.desc || '')}</small></span>
+          <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(opcaoDisponivel(o) ? o.desc || '' : 'Disponível no modo simulado · integração com o IXC real em validação')}</small></span>
         </button>`)).join('')}
     </div></div>`;
   }
@@ -559,7 +687,7 @@
     if (!lista) return '';
     const m = st.checks[st.tela] || [];
     return `<div class="painel"><h3>${t.checksOpcionais ? 'Verificar e ajustar se necessário' : 'Verificações'}</h3>
-      ${lista.map((c, i) => `<label class="check"><input type="checkbox" data-acao="check" data-i="${i}" ${m[i] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}
+      ${lista.map((c, i) => `<label class="check"><input type="checkbox" data-acao="check" data-i="${i}" ${m[i] ? 'checked' : ''}> ${esc(t.tipo === 'finalizacao' && st.campos.ixc_ticket ? 'Resumo revisado e protocolo informado ao cliente' : c)}</label>`).join('')}
     </div>`;
   }
 
@@ -567,7 +695,7 @@
     if (!t.campos) return '';
     return `<div class="painel"><h3>Registro</h3>
       ${t.campos.map((c) => `<label class="campo"><span>${esc(c.label)}</span>
-        <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}"></label>`).join('')}
+        <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}" ${st.tela === 's49' ? 'readonly' : ''}></label>`).join('')}
     </div>`;
   }
 
@@ -591,8 +719,12 @@
 
   function avisosResumo() {
     const a = st.resumo?.avisos || [];
-    return a.length ? `<div class="aviso">Algumas consultas falharam e os dados podem estar incompletos:<br>${a.map(esc).join('<br>')}</div>` : '';
+    return window.avisoIncidentes(st.resumo, esc) + (a.length ? `<div class="aviso">Algumas consultas falharam e os dados podem estar incompletos:<br>${a.map(esc).join('<br>')}</div>` : '');
   }
+  const consultaIndisponivel = (chave) => st.resumo?.consultas?.[chave] === 'indisponivel';
+  const indisponivel = 'Consulta indisponível';
+  const estadoSessao = (login) => login?.online === true ? 'Online' : login?.online === false ? 'Offline' : 'Não informado';
+  const corSessao = (login) => login?.online === true ? 'bom' : login?.online === false ? 'ruim' : 'atencao';
 
   // ---------- painéis com dados do IXC ----------
   // O endereço pode ser do contrato ou do cadastro do cliente: a tela diz qual, para ninguém ir ao ponto errado
@@ -600,47 +732,33 @@
   const avisoEndereco = (x) => (x?.enderecoRepetido ? '<div class="aviso sob"><b>Confirme o endereço com o cliente.</b> Ele tem mais de um contrato usando o endereço do cadastro, e um deles pode ser de outro local.</div>' : '');
 
   // ---------- histórico do cliente ----------
-  // Só o que foi finalizado neste painel. Conversas ficam no Opa Suite e OS no IXC
-  const HISTORICO_INICIAL = 5;
+  // Linha do tempo do cliente e eventos de conexão do contrato selecionado.
   async function carregarAnteriores() {
     const pedido = st; const id = st.cliente.id;
-    const minha = st.anteriores = { id, dados: null, erro: '', todos: false };
-    try { minha.dados = await api(`/api/clientes/${encodeURIComponent(id)}/historico`); } catch (e) { minha.erro = e.message; }
+    const minha = st.anteriores = { id, dados: null, erro: '', todos: false, filtro: st.anteriores?.filtro || 'todos' };
+    try { minha.dados = await api(`/api/clientes/${encodeURIComponent(id)}/linha-tempo`); } catch (e) { minha.erro = e.message; }
     if (st === pedido && st.anteriores === minha) mostrarHistorico();
   }
   function mostrarHistorico() {
     const caixa = app.querySelector('#historico-cliente');
-    if (caixa) caixa.innerHTML = historicoHtml();
+    if (caixa && st.linhaTempoAberta) caixa.innerHTML = historicoHtml();
   }
 
   function historicoHtml() {
-    const { dados, erro, todos } = st.anteriores;
-    if (erro) return `<p class="dica">Não consegui abrir o histórico: ${esc(erro)} <button class="mini" data-acao="hist-recarregar">Tentar de novo</button></p>`;
-    if (!dados) return '<p class="dica"><span class="spin"></span> Abrindo o histórico…</p>';
-    const abertos = dados.abertos.map((x) => `<p class="hist-aberto"><b>Retorno em aberto</b> para ${esc(dataHoraBr(x.quando))} · ${esc(x.motivo)}${x.contrato ? ` · contrato ${esc(x.contrato)}` : ''} · com ${esc(x.responsavelNome)}</p>`).join('');
-    if (!dados.itens.length) return `${abertos}<p class="dica">Nenhum atendimento deste cliente foi finalizado neste painel.</p>`;
-    const lista = todos ? dados.itens : dados.itens.slice(0, HISTORICO_INICIAL);
-    const avaliacao = (a) => a && [a.funciona && `Internet ${a.funciona === 'sim' ? 'funcionando bem' : 'com problema'}`, ['bom', 'ruim'].includes(a.tecnico) && `técnico ${a.tecnico}`, a.os && `OS ${a.os}`].filter(Boolean).join(' · ');
-    return `${abertos}<ol class="hist">${lista.map((x) => `<li>
-        <span class="hist-quando">${esc(dataHoraBr(x.quando))}</span>
-        <div><b>${esc(x.motivo || 'Motivo não registrado')}</b>${x.ligacao ? ' <span class="hist-tipo">ligação da JMS</span>' : ''}<br>${esc(x.resultado || 'Sem resultado')}
-          ${avaliacao(x.avaliacao) ? `<br><small>${esc(avaliacao(x.avaliacao))}</small>` : ''}
-          <br><small>${x.contrato ? `Contrato ${esc(x.contrato)} · ` : ''}Atendente: ${esc(x.atendente || '—')}</small></div>
-        ${x.protocoloOpa ? `<button class="mini" data-acao="copiar-texto" data-texto="${esc(x.protocoloOpa)}" title="Copiar o protocolo do Opa Suite">${icone('copiar')} ${esc(x.protocoloOpa)}</button>` : ''}</li>`).join('')}</ol>
-      ${lista.length < dados.itens.length ? `<button class="mini" data-acao="hist-todos">Ver todos (${dados.itens.length})</button>` : dados.total > dados.itens.length ? `<p class="dica">Mostrando os ${dados.itens.length} mais recentes de ${dados.total}.</p>` : ''}`;
+    return window.renderLinhaTempo(st.anteriores, st.resumo, { esc, dataHoraBr });
   }
 
   function painelHistorico() {
     if (!st.cliente || !st.identidadeValidada) return '';
-    if (st.anteriores?.id !== st.cliente.id) carregarAnteriores();
-    return `<div class="painel painel-historico"><h3>Atendimentos anteriores</h3><div id="historico-cliente">${historicoHtml()}</div></div>`;
+    const aberta = st.linhaTempoAberta;
+    if (aberta && st.anteriores?.id !== st.cliente.id) carregarAnteriores();
+    return `<section class="painel painel-historico"><div class="timeline-cabecalho"><h3>Linha do tempo do cliente</h3><div class="timeline-acoes">${aberta ? `<button class="mini" data-acao="hist-recarregar">${icone('atualizar')} Atualizar</button>` : ''}<button class="mini" data-acao="hist-abrir" aria-expanded="${aberta}" aria-controls="historico-cliente">${aberta ? 'Recolher' : 'Consultar histórico'} <span class="timeline-seta ${aberta ? 'aberta' : ''}">${icone('baixo')}</span></button></div></div><div id="historico-cliente" ${aberta ? '' : 'hidden'}>${aberta ? historicoHtml() : ''}</div></section>`;
   }
 
   function painelContrato() {
     const r = st.resumo; const c = r.contrato;
     const login = r.conexao[0];
     const fin = r.financeiro;
-    const rx = login?.fibra?.rx;
     const corRx = login?.fibra?.status || '';
     return `
       <div class="painel"><h3>Resumo do contrato <button class="mini" data-acao="atualizar">${icone('atualizar')} Atualizar dados</button></h3>
@@ -652,35 +770,30 @@
           ['Endereço', textoEndereco(c)],
         ])}${avisoEndereco(c)}
       </div>
-      <div class="painel"><h3>Financeiro e conexão</h3>
-        ${linhas([
-          ['Boletos em aberto', `${fin.abertos.length}${fin.vencidos.length ? ` · <b>${fin.vencidos.length} vencido(s)</b>` : ''}`, fin.vencidos.length ? 'ruim' : 'bom'],
-          ['Últimos pagamentos', textoPagos(fin)],
-          ['Conexão / login', login ? `${login.online ? 'Online' : 'Offline'} · ${esc(login.login)}` : 'Sem login vinculado', login?.online ? 'bom' : 'ruim'],
+      <div class="painel painel-diagnostico">${window.renderDiagnostico(r.diagnostico, esc, { titulo: 'Financeiro e conexão', integrado: true, dados: linhas([
+          ['Boletos em aberto', semFinanceiro() ? indisponivel : `${fin.abertos.length}${fin.vencidos.length ? ` · <b>${fin.vencidos.length} vencido(s)</b>` : ''}`, semFinanceiro() ? 'atencao' : fin.vencidos.length ? 'ruim' : 'bom'],
+          ['Últimos pagamentos', semFinanceiro() ? indisponivel : textoPagos(fin)],
+          ['Conexão / login', consultaIndisponivel('conexao') ? indisponivel : login ? `${estadoSessao(login)} · ${esc(login.login)}` : 'Sem login vinculado', consultaIndisponivel('conexao') ? 'atencao' : corSessao(login)],
           ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra)), corRx],
           ['Data da leitura óptica', esc(login?.fibra?.dataLeitura ? dataHoraBr(login.fibra.dataLeitura) : 'Não informada pelo IXC')],
+          ['Causa da última queda (ONU)', esc(login?.fibra?.classificacaoQueda?.texto || 'Não informada pelo IXC')],
           ['Conexões nos últimos 30 dias', textoSessoes(login), login?.desconexoes30d > 20 ? 'ruim' : ''],
-          ['OS em andamento', r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', r.os.length ? 'atencao' : ''],
-        ])}
-      </div>`;
+          ['OS em andamento', consultaIndisponivel('os') ? indisponivel : r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', consultaIndisponivel('os') || r.os.length ? 'atencao' : ''],
+        ]) })}</div>`;
   }
 
   function painelConsultas() {
     const r = st.resumo; const login = r.conexao[0];
-    return `<div class="painel"><h3>Consultas automáticas <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>
-      ${linhas([
+    return `<div class="painel painel-diagnostico">${window.renderDiagnostico(r.diagnostico, esc, { titulo: 'Consultas automáticas', integrado: true, controles: `<button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button>`, dados: linhas([
         ['Ocorrência na região', 'Verificar no IXC (etapa 2)', 'atencao'],
-        ['Status financeiro', r.financeiro.vencidos.length ? `${r.financeiro.vencidos.length} vencido(s)` : 'Em dia', r.financeiro.vencidos.length ? 'ruim' : 'bom'],
+        ['Status financeiro', semFinanceiro() ? indisponivel : r.financeiro.vencidos.length ? `${r.financeiro.vencidos.length} vencido(s)` : 'Em dia', semFinanceiro() ? 'atencao' : r.financeiro.vencidos.length ? 'ruim' : 'bom'],
         ['Acesso', esc(r.contrato.statusInternetTexto), r.contrato.statusInternet === 'A' ? 'bom' : 'ruim'],
-        ['Sessão PPPoE', login ? (login.online ? 'Online' : 'Offline') : '—', login?.online ? 'bom' : 'ruim'],
+        ['Sessão PPPoE', consultaIndisponivel('conexao') ? indisponivel : login ? estadoSessao(login) : '—', corSessao(login)],
         ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra)), login?.fibra?.status || ''],
         ['Causa da última queda (ONU)', esc(login?.fibra?.classificacaoQueda?.texto || 'Não informada pelo IXC')],
         ['Conexões nos últimos 30 dias', textoSessoes(login)],
-        ['OS em andamento', r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', r.os.length ? 'atencao' : ''],
-      ])}
-      <p class="motivo-diag"><b>Leitura do sistema:</b> ${esc(r.diagnostico.motivo)}</p>
-      ${r.diagnostico.alertas.map((a) => `<p class="alerta">${esc(a)}</p>`).join('')}
-    </div>`;
+        ['OS em andamento', consultaIndisponivel('os') ? indisponivel : r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', consultaIndisponivel('os') || r.os.length ? 'atencao' : ''],
+      ]) })}</div>`;
   }
 
   function painelUltimoEvento() {
@@ -688,7 +801,7 @@
     const ev = login?.ultimosEventos?.[0];
     return `<div class="painel"><h3>Último evento detectado</h3>
       ${linhas([
-        ['Conexão', login ? (login.online ? 'Online' : 'Offline') : '—', login?.online ? 'bom' : 'ruim'],
+        ['Conexão', login ? estadoSessao(login) : '—', corSessao(login)],
         ['Última desconexão', esc(dataBr(login?.ultimaDesconexao || ev?.fim))],
         ['Motivo na ONU', esc(login?.fibra?.classificacaoQueda?.texto || 'Não informado pelo IXC'), login?.fibra?.classificacaoQueda ? 'ruim' : ''],
         ['Causa da sessão (RADIUS)', esc(ev?.causa || '—')],
@@ -714,6 +827,7 @@
 
   function tabelaBoletos(selecionavel, comRadio = selecionavel) {
     const fin = st.resumo.financeiro;
+    if (semFinanceiro()) return '<p class="aviso">Consulta financeira indisponível. Atualize os dados antes de orientar o cliente.</p>';
     if (!fin.abertos.length) return '<p class="dica">Nenhum boleto em aberto.</p>';
     return `<table class="tabela"><thead><tr>${comRadio ? '<th></th>' : ''}<th>Vencimento</th><th>Valor</th><th>Situação</th>${selecionavel ? '<th>Ações</th>' : ''}</tr></thead><tbody>
       ${fin.abertos.map((b) => `<tr class="${st.boletoId === b.id ? 'sel' : ''}">
@@ -734,7 +848,7 @@
     const antigo = fin.abertos[0];
     return `<div class="painel"><h3>Consulta financeira <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>
       ${linhas([
-        ['Boletos em aberto', String(fin.abertos.length), fin.vencidos.length ? 'ruim' : ''],
+        ['Boletos em aberto', semFinanceiro() ? indisponivel : String(fin.abertos.length), semFinanceiro() ? 'atencao' : fin.vencidos.length ? 'ruim' : ''],
         ['Fatura mais antiga', antigo ? `${dataBr(antigo.vencimento)} · ${brl(antigo.valorAberto)}` : '—'],
         ['Situação do serviço', esc(r.contrato.statusInternetTexto), r.contrato.statusInternet === 'A' ? 'bom' : 'ruim'],
       ])}
@@ -865,7 +979,7 @@
 
   // ---------- cobrança ----------
   // Só calcula e orienta: nada é gravado no IXC. Regras em window.REGRAS_COBRANCA (flows.js)
-  const semFinanceiro = () => (st.resumo?.avisos || []).some((a) => a.startsWith('Financeiro'));
+  const semFinanceiro = () => consultaIndisponivel('financeiro') || (st.resumo?.avisos || []).some((a) => a.startsWith('Financeiro'));
   const diasEntre = (a, b) => Math.round((b - a) / 86400000);
   const somarDias = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
   const hojeLocal = () => diaLocal(dataLocal(new Date()));
@@ -1183,14 +1297,14 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const feitas = [...(itens || [])].sort((a, b) => outroLogin(a) - outroLogin(b));
     const haDias = (iso) => { const d = diaLocal(iso); const n = d ? diasEntre(d, hojeLocal()) : null; return n == null ? '' : n > 0 ? ` (há ${emDias(n)})` : ' (hoje)'; };
     const quando = (o) => [outroLogin(o) && 'De outro login ou contrato do cliente', o.fechamento ? `Finalizada em ${dataBr(o.fechamento)}${haDias(o.fechamento)}` : 'Data de término não informada', o.descricao].filter(Boolean).join(' · ');
-    const alerta = r.diagnostico.sugestao !== 'conectado' ? r.diagnostico.motivo : r.diagnostico.alertas.find((a) => /RX|sessões/.test(a));
+    const alerta = r.diagnostico.sugestao && r.diagnostico.sugestao !== 'conectado' ? r.diagnostico.motivo : r.diagnostico.alertas.find((a) => /RX|sessões/.test(a));
     return `${avisosResumo()}${alerta ? `<div class="aviso">O sistema mostra um sinal de problema: ${esc(alerta)}. Pergunte com calma se está tudo funcionando.</div>` : ''}<div class="grade"><div>
       <div class="painel"><h3>Serviço avaliado</h3>
         ${erro ? `<p class="dica">Não consegui consultar as OS finalizadas: ${esc(erro)} <button class="mini" data-acao="pv-recarregar">Tentar de novo</button></p>` : !itens ? '<p class="dica"><span class="spin"></span> Consultando as OS finalizadas…</p>' : feitas.length ? '' : '<p class="dica">Nenhuma OS finalizada encontrada para este cliente.</p>'}
         <div class="opcoes">${feitas.map((o) => botaoPv('pv_os', String(o.id), `OS ${o.id} · ${o.assunto}`, quando(o))).join('')}${botaoPv('pv_os', 'outro', 'Outro serviço', 'Não está na lista. Descreva em “O que o cliente contou”')}</div></div>
       <div class="painel"><h3>Conexão agora</h3>${linhas([
     ['Contrato', esc(`${r.contrato.id} · ${r.contrato.plano}`)],
-    ['Conexão', login ? (login.online ? 'Online' : 'Offline') : 'Sem login vinculado', login?.online ? 'bom' : 'ruim'],
+    ['Conexão', login ? estadoSessao(login) : 'Sem login vinculado', corSessao(login)],
     ['RX (ONU) / TX (na OLT)', esc(textoPotencia(login?.fibra)), login?.fibra?.status || ''],
     ['OS em andamento', r.os.length ? r.os.map(textoOS).join('<br>') : 'Nenhuma', r.os.length ? 'atencao' : ''],
   ])}</div></div>
@@ -1199,7 +1313,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         ${camposHtml(t)}${opcoesHtml(t)}</div></div>`;
   }
 
-  // ---------- agenda dos técnicos (só leitura: a visita é marcada no IXC) ----------
+  // ---------- agenda dos técnicos ----------
 
   async function carregarAgenda(dia) {
     const pedido = st;
@@ -1288,7 +1402,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       ${com.length ? `<table class="tabela agenda"><thead><tr><th>Técnico</th><th>Manhã</th><th>Tarde</th></tr></thead><tbody>${linhasT}</tbody></table>` : ''}
       ${sem.length ? `<div class="agenda-sem"><b>Sem visita marcada</b><p>${sem.map((t) => `<span title="${esc(t.nome)}">${esc(t.curto)}</span>`).join(' · ')}</p>
       <small>Não quer dizer livre: folga, almoço e deslocamento não aparecem aqui.</small></div>` : ''}
-      <p class="dica">Combine o período com o cliente, não a hora exata. Consultado às ${esc(as)}. <button class="mini" data-acao="agenda-dia" data-n="0">Atualizar</button></p>`;
+      <p class="dica">Confira os compromissos antes de combinar o horário. Consultado às ${esc(as)}. <button class="mini" data-acao="agenda-dia" data-n="0">Atualizar</button></p>`;
   }
 
   // Tela do menu, sem atendimento aberto
@@ -1300,7 +1414,149 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   function corpoVisita(t) {
     if (!st.agenda) carregarAgenda(dataLocal(new Date()));
     return `${avisoHtml(t)}<div class="grade"><div class="painel painel-agenda"><h3>Agenda dos técnicos</h3><div id="agenda-tecnicos">${agendaHtml()}</div></div>
-      <div>${infoHtml(t)}${camposHtml(t)}${checksHtml(t)}</div></div>`;
+      <div>${painelAbrirOs()}${infoHtml(t)}${camposHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function encaminhamentoTecnico() {
+    return st.identidadeValidada && st.contrato && st.registro.some((p) => p.escolha === 'Suporte técnico' || /^0[5-9]$|^1[0-8]$/.test(p.num));
+  }
+
+  function painelAbrirOs() {
+    if (!st.identidadeValidada || !st.contrato) return '';
+    const situ = modo.gravacaoOs || {};
+    const numero = st.campos.os_numero;
+    const resultado = st.campos.os_confirmado === numero && numero ? st.campos.os_estado : '';
+    const agendada = Boolean(st.campos.os_agendada && resultado);
+    const podeAgendarExistente = /^[1-9]\d*$/.test(String(numero || '')) && !agendada && situ.agendaHabilitada;
+    return `<div class="painel painel-abrir-os"><h3>Ordem de serviço e agendamento</h3>
+      ${resultado ? `<div class="os-confirmada"><span>${icone('check')} ${agendada ? 'Visita agendada' : resultado === 'existente' ? 'OS já existente' : situ.simulada ? 'OS simulada criada' : 'OS criada no IXC'}</span><strong>#${esc(numero)}</strong><button class="mini" data-acao="copiar-texto" data-texto="${esc(numero)}">${icone('copiar')} Copiar número</button></div>${agendada ? `<div class="os-horario-confirmado"><b>${esc(st.campos.os_janela)}</b>${st.campos.responsavel ? `<small>${esc(st.campos.responsavel)}</small>` : ''}</div>` : '<p class="dica">A OS está registrada. Confirme a data e o horário da visita.</p>'}` : `<p class="dica">Prepare a OS e selecione um horário disponível na agenda.</p>${situ.habilitada === false ? `<p class="aviso">${esc(situ.mensagem)}</p>` : `<button class="primario" data-acao="os-preparar" ${st.osCarregando ? 'disabled' : ''}>${icone('mais')} ${st.osCarregando ? 'Consultando dados…' : 'Preparar abertura de OS'}</button>`}`}
+      ${podeAgendarExistente ? `<button class="${resultado ? 'primario' : 'secundario'}" data-acao="os-agendar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Agendar OS #${esc(numero)}</button>` : ''}
+      ${st.osErro ? `<p class="aviso" role="alert">${esc(st.osErro)}</p>` : ''}</div>`;
+  }
+
+  function relatoParaOs() {
+    const diagnostico = st.resumo?.diagnostico;
+    const testes = st.registro.filter((p) => /^0[5-9]$|^1[0-6]$|^18$/.test(p.num)).map((p) => [p.titulo, p.escolha, ...p.checks, ...p.campos].filter(Boolean).join(' · '));
+    return [st.relato && `Relato: ${st.relato}`, diagnostico && `Leitura automática: ${diagnostico.motivo}`, diagnostico?.alertas?.length && `Evidências: ${diagnostico.alertas.join('; ')}`, testes.length && `Testes e opções registradas:\n${testes.join('\n')}`, `Atendente: ${nomeAtendente()}`].filter(Boolean).join('\n').slice(0, 3500);
+  }
+
+  function aplicarOs(resultado, periodo, responsavel) {
+    st.campos.os_numero = String(resultado.osId);
+    st.campos.os_confirmado = st.campos.os_numero;
+    st.campos.os_estado = resultado.estado === 'incerta' ? (st.campos.os_estado || 'existente') : resultado.estado;
+    st.campos.os_contrato = String(st.contrato.id);
+    st.campos.os_janela = resultado.periodo || periodo || st.campos.os_janela || '';
+    st.campos.os_agendada = Boolean(resultado.agendada);
+    st.campos.os_periodo_confirmado = resultado.agendada ? resultado.periodo : '';
+    st.campos.os_dia = resultado.agendamento?.dia || '';
+    st.osErro = resultado.motivo || '';
+    if (resultado.estado === 'confirmada' || resultado.agendada) {
+      if (responsavel) st.campos.responsavel = responsavel;
+      const checks = st.checks[st.tela] || [];
+      // A abertura confirmada comprova apenas a existência da OS, não o acordo com o cliente.
+      if (st.tela === 's17') checks[1] = true;
+      if (st.tela === 's17' && resultado.agendada) checks[2] = true;
+      if (st.tela === 's49' && resultado.agendada) checks[1] = true;
+      if (st.tela === 's45') checks[0] = true;
+      st.checks[st.tela] = checks;
+    }
+    render();
+    if (resultado.agendada && resultado.agendamento?.dia && ['s17', 's49'].includes(st.tela)) carregarAgenda(resultado.agendamento.dia);
+  }
+
+  function camposAgendaOs(obrigatorio, dia = '') {
+    const r = obrigatorio ? 'required' : '';
+    return `<div class="os-agenda-form"><label class="campo"><span>Data da visita</span><input type="date" name="dia" min="${esc(dataLocal(new Date()))}" value="${esc(dia)}" ${r}></label><label class="campo"><span>Início</span><input type="time" name="horaInicio" ${r}></label><label class="campo"><span>Término</span><input type="time" name="horaFim" ${r}></label></div><div class="os-disponibilidade" role="status" data-os-disponibilidade>Escolha o técnico e a data para consultar os horários.</div>`;
+  }
+
+  function ligarConsultaAgenda(dialog, contrato, atendimento, osId = '') {
+    const alvo = dialog.querySelector('[data-os-disponibilidade]');
+    if (!alvo) return;
+    let versao = 0, timer;
+    async function consultar() {
+      const numero = ++versao;
+      const dados = Object.fromEntries(new FormData(dialog.querySelector('form')));
+      if (!dados.tecnico || !dados.dia) { alvo.textContent = 'Escolha o técnico e a data para consultar os horários.'; return; }
+      alvo.textContent = 'Consultando agenda…';
+      try {
+        const r = await apiGravar(`/api/contratos/${contrato}/os/disponibilidade`, { atendimento, osId, tecnico: dados.tecnico, dia: dados.dia, horaInicio: dados.horaInicio, horaFim: dados.horaFim });
+        if (numero !== versao || !dialog.isConnected) return;
+        const visitas = r.visitas.map((v) => `<li>${esc(v.inicio)}${v.fim ? `–${esc(v.fim)}` : ' · sem término informado'} · ${v.osId ? `OS #${esc(v.osId)}` : 'Aguardando conferência'}</li>`).join('');
+        alvo.innerHTML = `${r.conflitos.length ? '<b class="ruim">Horário em conflito. Escolha outro período.</b>' : r.intervaloValido ? '<b class="bom">Sem conflito no intervalo consultado.</b>' : '<b>Compromissos do técnico neste dia</b>'}${visitas ? `<ul>${visitas}</ul>` : '<p class="dica">Nenhuma OS marcada neste dia.</p>'}`;
+      } catch (e) { if (numero === versao && dialog.isConnected) alvo.textContent = e.message; }
+    }
+    dialog.addEventListener('change', (e) => {
+      if (['tecnico', 'dia', 'horaInicio', 'horaFim'].includes(e.target.name)) { versao++; clearTimeout(timer); timer = setTimeout(consultar, 150); }
+    });
+    consultar();
+  }
+
+  async function abrirAgendamentoOs() {
+    const pedido = st;
+    const contrato = String(st.contrato?.id || '');
+    const numero = String(st.campos.os_numero || '').trim();
+    if (!contrato || !/^[1-9]\d*$/.test(numero) || st.osCarregando) return;
+    st.osCarregando = true; st.osErro = ''; render();
+    try {
+      const dados = await api(`/api/contratos/${contrato}/os/preparar?atendimento=${encodeURIComponent(st.idAtendimento)}`);
+      if (st !== pedido || String(st.contrato?.id) !== contrato) { if (st === pedido) { st.osCarregando = false; render(); } return; }
+      st.osCarregando = false;
+      const ordem = dados.abertas.find((o) => o.id === numero && o.doContrato);
+      if (!ordem || !dados.agendaHabilitada) { st.osErro = 'Confira se a OS pertence ao contrato e se o agendamento está liberado.'; return render(); }
+      if (ordem.agendamento) return aplicarOs({ estado: 'existente', osId: numero, agendada: true, agendamento: ordem.agendamento, periodo: ordem.agendamento.periodo }, '', dados.tecnicos.find((t) => t.id === ordem.idTecnico)?.nome);
+      const opcoes = dados.tecnicos.map((t) => `<option value="${esc(t.id)}" ${t.id === ordem.idTecnico ? 'selected' : ''}>${esc(t.nome)}</option>`).join('');
+      render();
+      const dialog = abrirJanela(`Agendar OS #${numero}`, `<p class="dica">${esc(ordem.assunto)} · contrato ${esc(contrato)}</p><label class="campo"><span>Técnico responsável</span><select name="tecnico" required><option value="">Selecione…</option>${opcoes}</select></label>${camposAgendaOs(true, st.agenda?.dia || dataLocal(new Date()))}<label class="check sob"><input type="checkbox" name="confirmado" required> Conferi o horário e confirmei a visita com o cliente.</label>`, 'Confirmar agendamento', async (d) => {
+        if (st !== pedido || String(st.contrato?.id) !== contrato) throw new Error('O atendimento mudou.');
+        const resultado = await apiGravar(`/api/contratos/${contrato}/os/agendar`, { ...d, osId: numero, atendimento: st.idAtendimento, confirmado: d.confirmado === 'on' });
+        aplicarOs(resultado, '', dados.tecnicos.find((t) => t.id === (resultado.idTecnico || d.tecnico))?.nome);
+      }, 'os-popup');
+      ligarConsultaAgenda(dialog, contrato, st.idAtendimento, numero);
+    } catch (e) { if (st === pedido) { st.osCarregando = false; st.osErro = e.message; render(); } }
+  }
+
+  async function prepararOs() {
+    const pedido = st;
+    const telaInicial = st.tela;
+    const contrato = String(st.contrato?.id || '');
+    if (!contrato || !st.identidadeValidada || st.osCarregando) return;
+    st.osCarregando = true; st.osErro = ''; render();
+    try {
+      const dados = await api(`/api/contratos/${contrato}/os/preparar?atendimento=${encodeURIComponent(st.idAtendimento)}`);
+      if (st !== pedido || String(st.contrato?.id) !== contrato || st.tela !== telaInicial) { if (st === pedido) { st.osCarregando = false; render(); } return; }
+      st.osCarregando = false;
+      if (dados.registro?.estado === 'confirmada') return aplicarOs(dados.registro, dados.registro.periodo, dados.tecnicos.find((x) => x.id === dados.registro.idTecnico)?.nome);
+      if (['pendente', 'incerta'].includes(dados.registro?.estado)) {
+        st.osErro = dados.registro.motivo || 'Já existe uma tentativa de abertura em andamento. Confira no IXC antes de informar o número manualmente.';
+        return render();
+      }
+      if (!dados.habilitada || !dados.ativo) { st.osErro = dados.mensagem || 'O contrato precisa estar ativo.'; return render(); }
+      if (!dados.logins.length || !dados.assuntos.length || !dados.tecnicos.length) { st.osErro = 'Não encontrei login, assunto ou responsável elegível. Confira os dados no IXC.'; return render(); }
+      const sugestoes = dados.assuntos.filter((a) => /reparo|sem conex|fibra|sinal/i.test(a.nome));
+      const opcoes = (lista, escolhido) => `<option value="">Selecione…</option>${lista.map((x) => `<option value="${esc(x.id)}" ${x.id === escolhido ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}`;
+      const existentes = dados.abertas.filter((o) => o.doContrato);
+      const periodo = st.campos.os_janela || st.campos.proxima_acao || '';
+      render();
+      const querAgendar = telaInicial === 's17' && dados.agendaHabilitada;
+      const dialog = abrirJanela(dados.simulada ? 'Conferir abertura e agendamento' : 'Conferir ordem de serviço', `<div class="os-conferencia">${linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(`${contrato} · ${st.contrato.plano || ''}`)], ['Endereço', esc(st.resumo?.contrato?.endereco || st.contrato.endereco || 'Confirme no IXC')]])}</div>
+        ${existentes.length ? `<div class="aviso">Já existem OS em aberto neste contrato:<br>${existentes.map((o) => `#${esc(o.id)} · ${esc(o.assunto)}`).join('<br>')}</div>` : ''}
+        <div class="form-linha os-form"><label class="campo"><span>Login</span><select name="login" required>${opcoes(dados.logins, dados.logins.length === 1 ? dados.logins[0].id : '')}</select></label>
+        <label class="campo"><span>Assunto da OS</span><select name="assunto" required>${opcoes(dados.assuntos, sugestoes.length === 1 ? sugestoes[0].id : '')}</select></label>
+        <label class="campo"><span>Técnico responsável</span><select name="tecnico" required>${opcoes(dados.tecnicos, dados.tecnicos.find((t) => t.nome === st.campos.responsavel)?.id)}</select></label></div>
+        ${dados.agendaHabilitada ? camposAgendaOs(querAgendar, querAgendar ? st.agenda?.dia || dataLocal(new Date()) : '') : ''}
+        ${!querAgendar ? `<label class="campo"><span>${dados.agendaHabilitada ? 'Período ou prazo, se abrir sem agendamento' : 'Período combinado'}</span><input name="periodo" value="${esc(periodo)}" maxlength="120" ${dados.agendaHabilitada ? '' : 'required'} placeholder="Ex.: retorno amanhã"></label>` : ''}
+        <label class="campo"><span>Relato, diagnóstico e testes</span><textarea name="relato" required maxlength="3500" rows="5">${esc(relatoParaOs())}</textarea></label>
+        <p class="dica sob">${dados.agendaHabilitada ? 'Se houver uma OS aberta para o mesmo assunto e login, o painel reaproveitará o registro. Confira a data e o horário com o cliente.' : 'A OS será aberta com o período registrado. O agendamento precisa ser confirmado no IXC.'}</p>
+        <label class="check"><input type="checkbox" name="confirmado" required> Conferi os dados e autorizo ${querAgendar ? 'a abertura e o agendamento' : 'a operação'} da OS.</label>`, querAgendar ? 'Abrir e agendar OS' : 'Confirmar abertura', async (d) => {
+        if (st !== pedido || String(st.contrato?.id) !== contrato || st.tela !== telaInicial) throw new Error('O atendimento mudou. Abra a conferência novamente.');
+        const resultado = await apiGravar(`/api/contratos/${contrato}/os/abrir`, { ...d, confirmado: d.confirmado === 'on', atendimento: st.idAtendimento });
+        if (st !== pedido || String(st.contrato?.id) !== contrato) return;
+        if (resultado.estado === 'recusada') throw new Error(resultado.motivo);
+        if (!resultado.osId) { st.osErro = resultado.motivo || 'A abertura ainda não foi confirmada. Verifique as OS do cliente.'; render(); return; }
+        aplicarOs(resultado, d.periodo, dados.tecnicos.find((x) => x.id === (resultado.idTecnico || d.tecnico))?.nome);
+      }, 'os-popup');
+      ligarConsultaAgenda(dialog, contrato, st.idAtendimento);
+    } catch (e) { if (st === pedido) { st.osCarregando = false; st.osErro = e.message; render(); } }
   }
 
   // ---------- comercial (nada é gravado: cadastro, contrato e OS são feitos no IXC) ----------
@@ -1510,6 +1766,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'identificacao': return corpoIdentificacao();
       case 'resumo': return `${avisosResumo()}<div class="grade">${painelContrato()}</div>${painelHistorico()}`;
       case 'motivo': return corpoMotivo(t);
+      case 'assinaturaInstalacao': return corpoAssinaturaInstalacao();
       case 'diagnostico': return `${avisosResumo()}<div class="grade">${painelConsultas()}${opcoesHtml(t, st.tela, st.resumo.diagnostico.sugestao)}</div>`;
       case 'semConexao': return `<div class="grade">${painelUltimoEvento()}${opcoesHtml(t)}</div>`;
       case 'quedas': return `<div class="grade">${painelQuedas()}${opcoesHtml(t)}</div>`;
@@ -1524,6 +1781,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'acordo': return corpoAcordo(t);
       case 'desbloqueio': return corpoDesbloqueio(t);
       case 'visita': return corpoVisita(t);
+      case 'encaminhamento': return `${encaminhamentoTecnico() ? painelAbrirOs() : ''}<div class="grade"><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
       case 'uso': return corpoUso();
       case 'planos': return corpoPlanos(t);
       case 'credito': return corpoCredito(t);
@@ -1551,7 +1809,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (st.carregando && !st.cliente) html += carregandoHtml();
     if (st.clientes && !st.clientes.length) html += '<p class="dica">Nenhum cadastro encontrado. Confira o documento ou tente o número do contrato.</p>';
     if (st.clientes && st.clientes.length > 1 && !st.cliente) {
-      html += `<div class="opcoes">${st.clientes.map((c, i) => `<button class="opcao" data-acao="cliente" data-i="${i}"><span class="radio"></span><span><b>${esc(mascararNome(c.nome))}</b><small>${esc(mascararDoc(c.documento))}</small></span></button>`).join('')}</div>`;
+      html += `<div class="opcoes">${st.clientes.map((c, i) => `<button class="opcao" data-acao="cliente" data-i="${i}"><span class="radio"></span><span><b>${esc(c.nome)}</b><small>${esc(c.documento)}</small></span></button>`).join('')}</div>`;
     }
     if (st.cliente) {
       const c = st.cliente;
@@ -1561,7 +1819,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         ['Telefone', esc(val ? c.telefone || '—' : '•••••')],
         ['Endereço', esc(val ? `${c.endereco}${c.bairro ? ' — ' + c.bairro : ''}` : '•••••')],
       ]);
-      html += `<label class="check destaque"><input type="checkbox" data-acao="validar" ${val ? 'checked' : ''}> ${st.tarefa === 'consulta' ? 'Identidade validada com o cliente, ou consulta interna sem cliente na linha' : 'Identidade do solicitante validada (nome + documento conferidos com o cliente)'}</label>`;
+      html += `<label class="check destaque"><input type="checkbox" data-acao="validar" ${val ? 'checked' : ''} ${st.carregando ? 'disabled' : ''}> ${st.tarefa === 'consulta' ? 'Identidade validada com o cliente, ou consulta interna sem cliente na linha' : 'Identidade do solicitante validada (nome + documento conferidos com o cliente)'}</label>`;
     }
     html += '</div>';
 
@@ -1640,6 +1898,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (st.cliente) linhasTxt.push(`Cliente: ${st.cliente.nome} (${st.cliente.documento}) · ID ${st.cliente.id}`);
     if (st.contrato) linhasTxt.push(`Contrato: ${st.contrato.id} · ${st.contrato.plano}`);
     if (protocoloOpa()) linhasTxt.push(`Protocolo Opa Suite: ${protocoloOpa()}`);
+    if (st.campos.ixc_ticket) linhasTxt.push(`Protocolo IXC: ${st.campos.ixc_ticket.protocolo}`);
     const d = st.resumo?.diagnostico;
     if (d) linhasTxt.push(`Leitura automática: ${d.motivo}${d.alertas.length ? ' · ' + d.alertas.join(' · ') : ''}`);
     linhasTxt.push('', 'Etapas:');
@@ -1656,7 +1915,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   function corpoFinalizacao(t) {
     return `<div class="grade"><div class="painel"><h3>Resumo do atendimento <button class="mini" data-acao="copiar-resumo">${icone('copiar')} Copiar resumo</button></h3>
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
-        <p class="dica">Copie e cole no Opa Suite e no IXC. O resumo não é enviado sozinho.</p>
+        <p class="dica">${st.campos.ixc_ticket ? 'O resumo será registrado automaticamente no atendimento IXC simulado. Copie para o Opa Suite.' : 'Copie e cole no Opa Suite e no IXC.'}</p>
       </div><div><div class="painel"><h3>Atendimento no Opa Suite</h3>
         <label class="campo"><span>Protocolo do atendimento (opcional)</span><input type="text" data-acao="campo" data-id="opa_protocolo" maxlength="40" value="${esc(st.campos.opa_protocolo || '')}" placeholder="Copie do Opa Suite" autocomplete="off"></label>
         ${modo.opa ? `<button type="button" class="mini" data-acao="opa-conferir" ${protocoloOpa().length < 3 || !protocoloValido() ? 'disabled' : ''}>Conferir no Opa</button><div id="opa-resultado" role="status">${resultadoOpa()}</div>` : ''}</div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
@@ -2274,7 +2533,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   const igual = (x, y) => String(x || '').trim().toLowerCase() === String(y || '').trim().toLowerCase();
   function liberadaAqui() {
     const g = modo.gravacaoOnu || {};
-    return g.ativa && igual(onuDoProcesso().serial, g.serial) && igual(st.aut.login.login, g.login);
+    return g.ativa && igual(onuDoProcesso().serial, g.serial) && igual(st.aut.login.login, g.login) && (g.motivo === 'teste' || (g.processo === st.aut.processo && g.tentativa === st.aut.tentativa));
   }
 
   function passoConferir() {
@@ -2567,7 +2826,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
 
   function telaTarefa() {
     const m = [...MENU, MENU_USUARIOS].find((x) => x.tarefa === st.tarefa);
-    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, atendimentos: corpoAtendimentos, andamento: corpoAndamento, agenda: corpoAgenda, onus: corpoOnus, usuarios: corpoUsuarios }[st.tarefa]();
+    const corpoT = { consulta: corpoTarefaCliente, boletos: corpoTarefaCliente, os: corpoOs, atendimentos: corpoAtendimentos, andamento: corpoAndamento, agenda: corpoAgenda, onus: corpoOnus, usuarios: corpoUsuarios, dashboard: corpoDashboard, incidentes: corpoIncidentes }[st.tarefa]();
     // Dentro de um processo, o título é o nome dele e a seta volta um nível. Para o menu, só o botão do topo
     const dentro = st.aut ? [PROCESSOS_ONU[st.aut.processo].nome, 'fechar-autorizar'] : st.hist ? ['Histórico de autorizações', 'fechar-historico'] : null;
     return `<main class="conteudo">${avisosGerais()}
@@ -2575,8 +2834,81 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       <div class="titulo"><h1>${esc(dentro ? dentro[0] : m?.label || '')}</h1></div>${corpoT}</main>`;
   }
 
+  // ---------- dashboard operacional ----------
+  function periodoDashboard(dias = 1) {
+    const fim = new Date();
+    const inicio = new Date(fim);
+    inicio.setDate(inicio.getDate() - dias + 1);
+    return { inicio: dataLocal(inicio), fim: dataLocal(fim) };
+  }
+
+  async function carregarDashboard(filtros = {}, automatico = false) {
+    const pedido = st;
+    const anterior = st.dashboard;
+    const dashboard = st.dashboard = { ...periodoDashboard(), usuario: '', ...anterior, ...filtros, carregando: true, erro: '' };
+    if (!automatico) render();
+    try {
+      const q = new URLSearchParams({ inicio: dashboard.inicio, fim: dashboard.fim, usuario: dashboard.usuario });
+      dashboard.dados = await api(`/api/dashboard?${q}`);
+    } catch (e) { dashboard.erro = e.message; }
+    dashboard.carregando = false;
+    if (st !== pedido || st.dashboard !== dashboard) return;
+    if (!anterior?.dados || !automatico) render();
+    else {
+      const alvo = app.querySelector('#dashboard-resultados');
+      if (alvo) alvo.innerHTML = resultadosDashboard(dashboard);
+    }
+  }
+
+  const visualDashboard = window.criarVisualDashboard({ esc, periodoDashboard, icone, carregandoHtml, dataHoraBr });
+  const resultadosDashboard = visualDashboard.resultadosDashboard;
+  function corpoDashboard() {
+    return visualDashboard.corpoDashboard(st.dashboard || { ...periodoDashboard(), usuario: '', carregando: true });
+  }
+
+  // ---------- incidentes coletivos ----------
+  async function carregarIncidentes(atualizar = false) {
+    const pedido = st;
+    const estado = st.incidentes = { ...st.incidentes, carregando: true, erro: '' };
+    render();
+    try {
+      estado.dados = atualizar ? await apiGravar('/api/incidentes/atualizar') : await api('/api/incidentes');
+      if (!atualizar && !estado.dados.atualizada && st === pedido && st.incidentes === estado) {
+        estado.dados = await apiGravar('/api/incidentes/atualizar');
+      }
+    } catch (e) { estado.erro = e.message; }
+    estado.carregando = false;
+    if (st === pedido && st.incidentes === estado) render();
+  }
+
+  function corpoIncidentes() {
+    return window.renderIncidentes(st.incidentes, { esc, icone, dataHoraBr });
+  }
+
+  function registrarIncidente(chave) {
+    const grupo = st.incidentes?.dados?.analise?.itens.find((x) => x.chave === chave);
+    if (!grupo) return;
+    abrirJanela('Confirmar incidente coletivo', `<p><b>${esc(grupo.nome)}</b> · ${grupo.offline} de ${grupo.total} sessões offline.</p><p class="dica">Confirme somente depois de verificar a ocorrência. O aviso será compartilhado com a equipe.</p><label class="campo"><span>Observação (opcional)</span><textarea name="observacao" maxlength="300" rows="3" placeholder="Ex.: NOC confirmou perda de sinal na PON"></textarea></label>`, 'Confirmar incidente', async (d) => {
+      await apiGravar('/api/incidentes/confirmar', { chave, ...d });
+      await carregarIncidentes();
+    });
+  }
+
+  function encerrarIncidente(id) {
+    const item = st.incidentes?.dados?.registrados.find((x) => x.id === id);
+    if (!item) return;
+    abrirJanela('Encerrar incidente', `<p><b>${esc(item.nome)}</b></p><label class="campo"><span>Como o incidente foi resolvido?</span><textarea name="observacao" required maxlength="300" rows="3"></textarea></label>`, 'Encerrar incidente', async (d) => {
+      await apiGravar(`/api/incidentes/${id}/encerrar`, d);
+      await carregarIncidentes();
+    });
+  }
+
+  setInterval(() => {
+    if (eu && st.tarefa === 'dashboard' && !st.dashboard?.carregando) carregarDashboard({}, true);
+  }, 60000);
+
   // ---------- em andamento: retornos combinados com o cliente ----------
-  // Guardados no servidor (dados/andamento.json) e vistos por toda a equipe, até alguém finalizar
+  // Guardados no SQLite e vistos por toda a equipe, até alguém finalizar
   const retornos = { itens: null, motivos: [], resultados: [], equipe: [], erro: '', meus: false, sucesso: '', aviso: null, avisados: new Set() };
   const horaDe = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const doisDigitos = (n) => String(n).padStart(2, '0');
@@ -2661,10 +2993,10 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   // ---------- janela com formulário (fora do #app, para não perder o que foi digitado) ----------
   let janela = null;
   function fecharJanela() { if (janela) { const j = janela; janela = null; j.close(); j.remove(); } }
-  function abrirJanela(titulo, campos, botao, enviar) {
+  function abrirJanela(titulo, campos, botao, enviar, classe = '') {
     fecharJanela();
     const d = document.createElement('dialog');
-    d.className = 'popup pequena entra';
+    d.className = `popup pequena entra ${classe}`;
     d.setAttribute('aria-label', titulo);
     d.innerHTML = `<div class="popup-topo"><h3>${esc(titulo)}</h3><button class="mini claro" type="button" data-fechar="1" aria-label="Fechar">${icone('x')}</button></div>
       <form>${campos}<div class="erro" role="alert" hidden></div>
@@ -2684,6 +3016,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       } catch (e) { erro.textContent = e.message; erro.hidden = false; b.disabled = false; }
     });
     d.showModal();
+    return d;
   }
 
   const opcoesDe = (l, atual) => `<option value="">Escolha…</option>${l.map((x) => `<option ${x === atual ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
@@ -2770,7 +3103,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     st = { ...estadoInicial(), ...dados, tarefa: 'atendimento', retorno: { id: item.id, nome: item.nome, telefone: item.telefone, quando: item.quando, motivo: item.motivo, observacao: item.observacao, tentativas: item.tentativas.length } };
     // O roteiro mudou desde então: as opções são guardadas pela posição. Volta ao começo da análise, com o cliente já escolhido
     if (item.versaoFluxo !== versaoFluxo || !FLUXO[st.tela]) {
-      const vendaNova = st.tela === 'pendente_comercial' || st.venda === 'novo'; // quem quer contratar não tem cadastro para localizar
+      const vendaNova = st.tela === 's19' || st.tela === 'pendente_comercial' || st.venda === 'novo'; // quem quer contratar não tem cadastro para localizar
       const ini = vendaNova ? 's19' : st.contrato ? Object.keys(FLUXO).find((k) => FLUXO[k].tipo === 'resumo') : 's02';
       Object.assign(st, { tela: ini, historico: ['s01'], selecao: {}, checks: {}, resultado: null });
       st.retorno.roteiroMudou = true;
@@ -2794,11 +3127,16 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   // Registra o resultado para os gráficos e, se era um retorno, tira da lista
   async function concluirAtendimento() {
     const pedido = st;
+    if (st.envio === 'enviando') return;
     st.envio = 'enviando'; render();
     try {
+      if (st.campos.ixc_ticket) {
+        const resumo = st.registro.filter(p => !['01', '02', '03', '46'].includes(p.num)).map(p => [p.titulo, p.escolha, ...p.campos, ...p.checks].filter(Boolean).join(' · ')).join('\n');
+        st.campos.ixc_ticket = await apiGravar(`/api/contratos/${st.contrato.id}/atendimento/concluir`, { atendimento: st.idAtendimento, resultado: st.resultado, resumo: resumo.slice(0, 6000) });
+      }
       await apiGravar('/api/andamento/concluir', {
         id: st.retorno?.id, idAtendimento: st.idAtendimento, resultado: st.resultado, estatistica: estatistica(),
-        contrato: st.contrato?.id, idCliente: st.cliente?.id,
+        contrato: st.identidadeValidada ? st.contrato?.id : null, idCliente: st.identidadeValidada ? st.cliente?.id : null,
       });
       pedido.envio = 'ok';
     } catch (e) { pedido.envio = e.message; }
@@ -2943,7 +3281,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (anterior && anterior !== usuario.usuario) { st = estadoInicial(); apagarRascunho(); }
     if (eu.trocarSenha) return render();
     await carregarStatus();
-    if (!podeSalvar) { recuperarRascunho(); podeSalvar = true; }
+    if (!podeSalvar) { await recuperarRascunho(); podeSalvar = true; }
     render();
     carregarRetornos();
   }
@@ -3140,9 +3478,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       app.innerHTML = `${cabecalho()}<main class="conteudo"><div class="final">
         <span class="selo-ok">${icone('check', 'desenha')}</span>
         <h1>Atendimento finalizado</h1><p>Resultado: <b>${esc(st.resultado)}</b></p>
-        ${avisoEnvio()}
+        ${painelTicket()}${avisoEnvio()}
         <pre class="resumo-txt">${esc(textoResumo())}</pre>
-        <p class="dica">Copie o resumo e cole no Opa Suite e no IXC antes de sair. Ele não é enviado sozinho.</p>
+        <p class="dica">${st.campos.ixc_ticket?.concluido ? 'Resumo registrado no IXC simulado. Copie para o Opa Suite.' : 'Copie o resumo para registrar nos sistemas necessários.'}</p>
         <div class="acoes-final"><button class="mini" data-acao="copiar-resumo">${icone('copiar')} Copiar resumo</button>
         <button class="mini" data-acao="menu">Menu</button>
         <button class="primario" data-acao="novo">Novo atendimento</button></div></div></main>`;
@@ -3155,7 +3493,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       ${cabecalho()}
       ${stepper(t)}
       <main class="conteudo">
-        ${avisosGerais()}${avisoRetomado()}
+        ${avisosGerais()}${avisoRetomado()}${painelTicket()}
         <div class="titulo"><h1>${esc(t.titulo)}</h1>
           <span class="ref">${st.contrato ? `Contrato ${esc(st.contrato.id)}${st.cliente ? ' · ' + esc(primeiroNome(st.cliente.nome)) : ''}` : ''}</span></div>
         <div class="fala"><span class="aspas">${icone('fala')}</span><div><small>Fala sugerida</small><p>${esc(falaDe(t))}</p></div>
@@ -3286,9 +3624,11 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const el = ev.target.closest('[data-acao]');
     if (!el) return;
     const acao = el.dataset.acao;
+    if (st.ticketCarregando) return;
     const t = tela();
     switch (acao) {
       case 'opcao': {
+        if (!opcaoDisponivel(t.opcoes?.[Number(el.dataset.i)])) break;
         const antes = checksDe(t);
         st.selecao[st.tela] = Number(el.dataset.i);
         if (checksDe(t) !== antes) delete st.checks[st.tela]; // as verificações são da outra opção
@@ -3307,6 +3647,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'copiar-cadastro': copiar(textoCadastro(), el); break;
       case 'copiar-mensagem': copiar(app.querySelector('#mensagem-cliente').textContent, el); break;
       case 'avancar': recuperado = false; avancar(); break;
+      case 'confirmar-assinatura': confirmarAssinatura(); break;
       case 'voltar': voltar(); break;
       case 'agendar-retorno': abrirAgendar(); break;
       case 'reenviar-conclusao': concluirAtendimento(); break;
@@ -3318,6 +3659,13 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'novo': if (podeSairDaOnu()) sairPara('atendimento'); break;
       case 'menu': if (podeSairDaOnu()) sairPara(null); break;
       case 'tarefa': irPara(el.dataset.t); break;
+      case 'dash-periodo': carregarDashboard(periodoDashboard(Number(el.dataset.dias))); break;
+      case 'dash-atualizar': carregarDashboard(); break;
+      case 'inc-atualizar': carregarIncidentes(true); break;
+      case 'inc-confirmar': registrarIncidente(el.dataset.id); break;
+      case 'inc-encerrar': encerrarIncidente(el.dataset.id); break;
+      case 'os-preparar': prepararOs(); break;
+      case 'os-agendar': abrirAgendamentoOs(); break;
       case 'iniciar-guiado': iniciarGuiado(); break;
       case 'autorizar': {
         const onu = st.lista.dados?.onus.find((o) => String(o.id) === el.dataset.id);
@@ -3357,14 +3705,18 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'consultar-olts': atualizarOnus(true); break;
       case 'pagina': carregarLista({ pagina: Number(el.dataset.p) }); break;
       case 'cliente': selecionarCliente(Number(el.dataset.i)); break;
-      case 'contrato': st.contrato = st.contratos.find((c) => c.id === el.dataset.id); st.resumo = null; render(); carregarNaTarefa(); break;
+      case 'contrato':
+        if (st.contrato?.id !== el.dataset.id) limparDadosOs();
+        st.contrato = st.contratos.find((c) => c.id === el.dataset.id); st.resumo = null; render(); carregarNaTarefa(); break;
       case 'pv-resposta':
         st.campos[el.dataset.id] = el.dataset.v;
         if (el.dataset.id === 'pv_os') st.campos.pv_os_texto = el.dataset.texto;
         render(); break;
       case 'pv-recarregar': st.osFeitas = null; render(); break;
       case 'hist-recarregar': carregarAnteriores(); mostrarHistorico(); break;
+      case 'hist-abrir': st.linhaTempoAberta = !st.linhaTempoAberta; render(); app.querySelector('[data-acao="hist-abrir"]')?.focus({ preventScroll: true }); break;
       case 'hist-todos': st.anteriores.todos = true; mostrarHistorico(); break;
+      case 'timeline-filtro': st.anteriores.filtro = el.dataset.v; st.anteriores.todos = false; mostrarHistorico(); break;
       case 'agenda-ir': carregarAgenda(dataLocal(somarDias(diaLocal(dataLocal(new Date())), Number(el.dataset.n)))); break;
       case 'agenda-visita': st.agenda.aberta = st.agenda.aberta === el.dataset.n ? '' : el.dataset.n; mostrarAgenda(); break;
       case 'agenda-dia': carregarAgenda(dataLocal(somarDias(diaLocal(st.agenda.dia), Number(el.dataset.n)))); break;
@@ -3403,10 +3755,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       st.checks[st.tela] = arr;
       render();
     } else if (acao === 'validar') {
-      st.identidadeValidada = el.checked;
-      if (!el.checked) { st.contrato = null; st.resumo = null; }
-      render();
-      carregarNaTarefa();
+      confirmarIdentidade(el.checked);
     } else if (acao === 'aut-campo') {
       st.aut[el.dataset.id] = el.value.trim();
       render();
@@ -3422,6 +3771,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       passarRetorno(el.dataset.id, el.value);
     } else if (acao === 'ret-meus') {
       retornos.meus = el.checked; desenharRetornos();
+    } else if (acao === 'inc-todos') {
+      st.incidentes.todos = el.checked; render();
     } else if (acao === 'neg-fatura') {
       const ids = new Set(st.campos.neg_ids); ids[el.checked ? 'add' : 'delete'](el.dataset.id);
       st.campos.neg_ids = [...ids]; atualizarAcordo('neg_ids');
@@ -3438,6 +3789,18 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const acao = el.dataset.acao;
     if (acao === 'campo') {
       st.campos[el.dataset.id] = el.value;
+      if (el.dataset.id === 'os_numero') {
+        if (st.campos.os_confirmado && st.campos.os_confirmado !== el.value) { delete st.campos.os_confirmado; delete st.campos.os_estado; delete st.campos.os_contrato; delete st.campos.os_agendada; delete st.campos.os_periodo_confirmado; if (st.checks.s17) { st.checks.s17[2] = false; const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false; } }
+        const painel = app.querySelector('.painel-abrir-os');
+        if (painel) painel.outerHTML = painelAbrirOs();
+      }
+      if (el.dataset.id === 'os_janela' && st.campos.os_agendada && st.campos.os_periodo_confirmado !== el.value) {
+        st.campos.os_agendada = false; delete st.campos.os_periodo_confirmado;
+        if (st.checks.s17) st.checks.s17[2] = false;
+        const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false;
+        const painel = app.querySelector('.painel-abrir-os');
+        if (painel) painel.outerHTML = painelAbrirOs();
+      }
       if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
       if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
       if (el.dataset.id.startsWith('neg_')) atualizarAcordo(el.dataset.id);
@@ -3500,6 +3863,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (['entrar', 'primeiro-acesso', 'nova-senha'].includes(ev.target.dataset.acao)) { if (!entrada.enviando) enviarEntrada(ev.target); }
     else if (ev.target.dataset.acao === 'novo-usuario') criarUsuario(ev.target);
     else if (ev.target.dataset.acao === 'buscar') buscarCliente();
+    else if (ev.target.dataset.acao === 'dash-filtrar') carregarDashboard(Object.fromEntries(new FormData(ev.target)));
     else if (ev.target.dataset.acao === 'buscar-login') { if (st.aut.textoLogin.trim()) buscarLogin(st.aut.textoLogin.trim()); }
     else if (ev.target.dataset.acao === 'liberar-onu') liberarOnu();
     else if (ev.target.dataset.acao === 'buscar-caixa') digitarCaixa(st.aut.textoCaixa.trim());

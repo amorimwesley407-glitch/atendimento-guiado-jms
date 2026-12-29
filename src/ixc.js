@@ -57,7 +57,7 @@ function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo 
       res.on('end', () => {
         const texto = Buffer.concat(partes).toString('utf8');
         if (res.statusCode >= 400) {
-          return reject(new Error(`IXC respondeu HTTP ${res.statusCode}: ${texto.slice(0, 300)}`));
+          return reject(new Error(`IXC respondeu HTTP ${res.statusCode}`));
         }
         try {
           resolve(JSON.parse(texto));
@@ -106,6 +106,7 @@ function limparCelula(v) {
 
 function lerLista(r) {
   if (r && r.type === 'error') throw new Error(`IXC: ${r.message || 'erro na consulta'}`);
+  if (!r || typeof r !== 'object' || Array.isArray(r) || (!('registros' in r) && !('rows' in r) && !('total' in r))) throw new Error('O IXC devolveu uma resposta de listagem inválida.');
   // "registros" costuma ser lista, mas pode vir como objeto ({"1": {...}, "2": {...}})
   const bruto = r?.registros;
   const registros = (Array.isArray(bruto) ? bruto : Object.values(bruto && typeof bruto === 'object' ? bruto : {}))
@@ -117,8 +118,9 @@ function lerLista(r) {
       else if (linha?.cell && typeof linha.cell === 'object') registros.push({ ...linha.cell, id: linha.id ?? linha.cell.id });
     }
   }
-  const total = Number(r?.total || 0);
-  return { total, registros, formato: total && !registros.length ? descreverFormato(r) : null };
+  const total = r.total == null ? registros.length : Number(r.total);
+  if (!Number.isFinite(total) || total < 0) throw new Error('O IXC devolveu um total de registros inválido.');
+  return { total, totalInformado: r.total != null, registros, formato: total && !registros.length ? descreverFormato(r) : null };
 }
 
 // Descreve a resposta sem mostrar nenhum valor: só nomes de campos e tipos
