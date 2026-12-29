@@ -15,11 +15,17 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
     radusuarios: [{ id: '30', id_cliente: '1', id_contrato: '10', login: 'teste', ativo: 'S' }],
     su_oss_assunto: [{ id: '5', assunto: 'Reparo' }], funcionarios: [{ id: '7', funcionario: 'Técnico' }], su_oss_chamado: os_,
   };
+  // Como o IXC real: lê a data pela posição dd/mm/aaaa, venha como vier, e guarda aaaa-mm-dd
+  const lerData = (s) => { const [d, h] = s.split(' '); const [a, m, x] = `${d.slice(6, 10)}-${d.slice(3, 5)}-${d.slice(0, 2)}`.split('-').filter(Boolean).map(Number); return `${String(a).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(x).padStart(2, '0')}${h ? ` ${h}` : ''}`; };
+  let enviado; let rota; const comoIxc = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, /^data_/.test(k) && v && !v.startsWith('0000') ? lerData(v) : v]));
   const ixc = http.createServer(async (req, res) => {
     let corpo = ''; for await (const c of req) corpo += c;
     const tabela = req.url.split('/')[3];
     const pedido = JSON.parse(corpo);
-    if (req.method !== 'GET') { const [status, r] = aoGravar(pedido); res.writeHead(status); return res.end(JSON.stringify(r)); }
+    if (req.method !== 'GET') { enviado = pedido; rota = `${req.method} ${tabela}`;
+      // O comando reagendar é o único que muda o horário de uma OS que já existe
+      const { id_chamado: _, data_agendamento, data_agendamento_final, mensagem, ...resto } = comoIxc(pedido);
+      const [status, r] = aoGravar(tabela === 'su_oss_chamado_reagendar' ? { ...resto, data_agenda: data_agendamento, data_agenda_final: data_agendamento_final } : comoIxc(pedido)); res.writeHead(status); return res.end(JSON.stringify(r)); }
     let registros = tabelas[tabela] || [];
     if (pedido.oper === '=') registros = registros.filter((x) => String(x[pedido.qtype.split('.')[1]]) === pedido.query);
     if (/data_agenda/.test(pedido.grid_param || '')) registros = [];
@@ -85,10 +91,13 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   limparTentativas(); os_.length = 0;
   aoGravar = (p) => { os_.push({ ...p, id: '902' }); return [200, { type: 'success', id: '902' }]; };
   assert.equal((await abrir('a7')).estado, 'confirmada');
+  assert.match(enviado.data_abertura, /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}$/);
+  assert.match(os_[0].data_abertura, /^\d{4}-\d{2}-\d{2} /);
   assert.equal(falhas.listar().length, 7, 'OS que deu certo não gera falha');
 
   // Remarcar: só com o horário que a pessoa viu, e conferindo o que ficou gravado
-  Object.assign(os_[0], { status: 'AG', data_agenda: `${dia} 09:00:00`, data_agenda_final: `${dia} 09:30:00` });
+  Object.assign(os_[0], { status: 'AG', data_agenda: `${dia} 09:00:00`, data_agenda_final: `${dia} 09:30:00`, data_prazo_limite: '2027-01-20 18:00:00', data_fechamento: '0000-00-00 00:00:00', data_reservada: '2026-12-28' });
+  const abertura = os_[0].data_abertura;
   let gravacoes = 0;
   aoGravar = (p) => { gravacoes++; Object.assign(os_[0], p); return [200, { type: 'success' }]; };
   const remarcar = (extra) => ordens.agendarOs('10', { ...corpo('a8'), dia, horaInicio: '14:00', horaFim: '14:30', osId: '902', ...extra }, usuario, token);
@@ -97,4 +106,20 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   assert.equal(gravacoes, 0);
   const nova = await remarcar({ remarcarDe: `${dia} 09:00:00` });
   assert.deepEqual([nova.estado, nova.agendamento.inicio, os_[0].data_agenda, gravacoes], ['confirmada', '14:00', `${dia} 14:00:00`, 1]);
+  const br = `${dia.slice(8)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
+  assert.equal(rota, 'POST su_oss_chamado_reagendar');
+  assert.deepEqual(enviado, { id_chamado: '902', id_tecnico: '7', data_agendamento: `${br} 14:00:00`, data_agendamento_final: `${br} 14:30:00`, status: 'AG', mensagem: 'Remarcado pelo painel de atendimento por Ana.' });
+  assert.deepEqual([os_[0].data_abertura, os_[0].data_prazo_limite, os_[0].data_reservada], [abertura, '2027-01-20 18:00:00', '2026-12-28'], 'as outras datas da OS ficam iguais');
+
+  // OS aberta sem horário usa o mesmo comando
+  limparTentativas(); Object.assign(os_[0], { status: 'A', data_agenda: '0000-00-00 00:00:00', data_agenda_final: '0000-00-00 00:00:00' });
+  assert.equal((await remarcar({})).estado, 'confirmada');
+  assert.deepEqual([rota, enviado.mensagem, os_[0].status], ['POST su_oss_chamado_reagendar', 'Agendado pelo painel de atendimento por Ana.', 'AG']);
+
+  // Data estragada: não confirma e para todo mundo
+  aoGravar = (p) => { Object.assign(os_[0], p, { data_prazo_limite: '0007-02-20 18:00:00' }); return [200, { type: 'success' }]; };
+  assert.equal((await remarcar({ remarcarDe: `${dia} 14:00:00`, horaInicio: '15:00', horaFim: '15:30' })).estado, 'incerta');
+  assert.match(falhas.listar()[0].causa, /mudou outras datas da OS: data_prazo_limite/);
+  await assert.rejects(remarcar({ remarcarDe: `${dia} 15:00:00` }), /pausada/);
+  await assert.rejects(abrir('a9'), /pausada/);
 });

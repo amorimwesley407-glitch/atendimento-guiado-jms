@@ -5,6 +5,7 @@ const servicos = require('./servicos');
 const usuarios = require('./usuarios');
 const { abrir } = require('./armazenamento');
 const falhasOs = require('./falhas-os');
+const { datasParaGravar } = require('./ixc');
 
 const erro = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const emCurso = new Set();
@@ -152,12 +153,6 @@ async function conferir(contrato, corpo, token) {
     faltam: faltasDoCadastro(ctx), outros: ctx.outros, podeDesfazer: Boolean(paraDesfazer(contrato, ctx)), gravacao: situacao(ctx.idCliente, ctx.tabela),
   };
 }
-
-// O IXC devolve aaaa-mm-dd, mas só entende dd/mm/aaaa na gravação: reenviar como veio estraga a data (visto no cadastro de teste em 2026-12-28)
-const datasParaGravar = (registro) => Object.fromEntries(Object.entries(registro).map(([k, v]) => {
-  const d = !k.includes('senha') && /^(\d{4})-(\d{2})-(\d{2})( \d{2}:\d{2}:\d{2})?$/.exec(String(v ?? ''));
-  return [k, d && d[1] !== '0000' ? `${d[3]}/${d[2]}/${d[1]}${d[4] || ''}` : v];
-}));
 
 /** Grava só os campos do endereço e relê para provar que nada mais mudou */
 async function gravar(ctx, campos, anotar) {

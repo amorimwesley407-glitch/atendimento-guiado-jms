@@ -157,4 +157,10 @@ function gravar(metodo, caminho, corpo) {
 // Botão "Potência/Resumo ONU": só lê, mas consulta a OLT na hora e pode demorar
 const lerPotencia = (idFibra) => requisicao('botao_rel_22991', { id: String(idFibra) }, { timeoutMs: 60000, dependeDaOlt: true });
 
-module.exports = { semResposta, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, requisicao };
+// O IXC devolve aaaa-mm-dd, mas só entende dd/mm/aaaa (com ou sem hora) na gravação: reenviar como veio estraga a data (visto no cadastro de teste em 2026-12-28)
+const datasParaGravar = (registro) => Object.fromEntries(Object.entries(registro).map(([k, v]) => {
+  const d = !k.includes('senha') && /^(\d{4})-(\d{2})-(\d{2})( \d{2}:\d{2}:\d{2})?$/.exec(String(v ?? ''));
+  return [k, d && d[1] !== '0000' ? `${d[3]}/${d[2]}/${d[1]}${d[4] || ''}` : v];
+}));
+
+module.exports = { datasParaGravar, semResposta, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, requisicao };
