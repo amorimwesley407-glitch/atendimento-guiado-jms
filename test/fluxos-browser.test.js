@@ -100,10 +100,16 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await vd(id, cep); await clicar('form[data-acao="cobertura-cep"] button');
     await aguardar(async () => esperado.test(await avaliar('document.querySelector("#cobertura-resultado")?.textContent || ""')), String(esperado));
   };
-  const trocarEndereco = async (conferencia) => {
+  const trocarEndereco = async (conferencia, faltas) => {
     await clicar('[data-acao="end-trocar"]');
     await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'janela do endereço');
     assert.match(await avaliar('document.querySelector("dialog").textContent'), conferencia);
+    assert.equal(await existe('dialog [name="genero"]'), Boolean(faltas));
+    if (faltas) {
+      assert.equal(await avaliar('document.querySelector("dialog [name=whatsapp]").value'), faltas.whatsapp, 'sugere o celular');
+      assert.equal(await avaliar('document.querySelector("dialog form").checkValidity()'), false, 'exige o gênero');
+      await avaliar(`document.querySelector('dialog [name=genero]').value='${faltas.genero}'`);
+    }
     await avaliar('document.querySelectorAll("dialog [type=checkbox]").forEach(e=>e.checked=true)'); await clicar('dialog button[type="submit"]');
     await aguardar(() => avaliar('!document.querySelector("dialog") && /já está no cadastro/.test(document.querySelector("#mudanca-endereco")?.textContent)'), 'endereço trocado');
   };
@@ -297,9 +303,18 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(0); await avancar('Endereço novo');
   await coberturaCep('me_cep', '06020-000', /Tem cobertura/);
   await vd('me_endereco', 'Rua Nova'); await vd('me_numero', '60'); await vd('me_bairro', 'Jardim'); await vd('me_cidade', 'Osasco');
-  await opcao(0); await avancar('Explicar as condições'); await opcao(0); await marcar(2); await avancar('Combinar a visita');
+  // Cidade errada para aqui, e não na troca do endereço; com o estado junto é aceita
+  const digitar = (valor) => avaliar(`(()=>{const e=document.querySelector('[data-id="me_cidade"]');e.value='${valor}';e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+  await opcao(0); await digitar('Xique'); await clicar('[data-acao="avancar"]');
+  await aguardar(async () => /Não encontrei essa cidade/.test(await texto('#erro-cidade'))
+    && await avaliar('!document.querySelector("#erro-cidade").hidden'), 'cidade não encontrada');
+  await titulo('Endereço novo'); assert.equal(await travado(), true, 'cidade errada não avança');
+  await digitar('osasco - sp'); assert.equal(await avaliar('document.querySelector("#erro-cidade").hidden'), true, 'corrigiu: o aviso some');
+  await avaliar("document.querySelector('[data-id=\"me_cidade\"]').dispatchEvent(new Event('change',{bubbles:true}))");
+  await aguardar(async () => await avaliar("document.querySelector('[data-id=\"me_cidade\"]').value") === 'Osasco', 'nome certo da cidade');
+  await avancar('Explicar as condições'); await opcao(0); await marcar(2); await avancar('Combinar a visita');
   await vd('me_dia', amanha); await vd('me_hora', '09:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000');
-  await trocarEndereco(/SaiAv\. Brasil, 900[\s\S]*EntraRua Nova, 60/);
+  await trocarEndereco(/SaiAv\. Brasil, 900[\s\S]*EntraRua Nova, 60/, { genero: 'M', whatsapp: '(11) 97777-1111' });
   assert.match(await texto('#mudanca-os'), /Rua Nova, 60[\s\S]*a partir das 09:00/);
   assert.equal(await avaliar("Boolean(document.querySelector('[data-acao=\"os-preparar\"]'))"), false);
   await vd('os_numero', '900100'); await marcar(2); await opcao(1); await avancar('Encerrar o atendimento');

@@ -48,13 +48,33 @@ async function contexto(contrato, token) {
   return { tabela: 'cliente', registro, idCliente, outros };
 }
 
-async function acharCidade(nome, ufAtual) {
-  const buscar = async (oper) => (await servicos.fonte.listar('cidade', { qtype: 'cidade.nome', query: nome, oper, rp: 50 })).registros.filter((x) => normal(x.nome) === normal(nome));
-  let achadas = await buscar('=');
-  if (!achadas.length) achadas = await buscar('L');
-  if (achadas.length > 1) achadas = achadas.filter((x) => String(x.uf) === String(ufAtual));
-  if (achadas.length !== 1) throw erro(achadas.length ? 'Há mais de uma cidade com esse nome. Confira com o responsável.' : 'Não encontrei essa cidade no IXC. Confira o nome, sem o estado.');
-  return { id: String(achadas[0].id), uf: String(achadas[0].uf ?? ''), nome: achadas[0].nome };
+// Aceita "Osasco", "Osasco SP", "Osasco - SP" e "Osasco/SP". O nome inteiro vem primeiro: há cidade que termina com duas letras
+async function acharCidade(texto, ufAtual) {
+  const buscar = async (nome) => {
+    const por = async (oper) => (await servicos.fonte.listar('cidade', { qtype: 'cidade.nome', query: nome, oper, rp: 50 })).registros.filter((x) => normal(x.nome) === normal(nome));
+    const exatas = await por('=');
+    return exatas.length ? exatas : por('L');
+  };
+  let todas = await buscar(texto); let achadas = todas; let sigla = '';
+  const partes = /^(.*?[^\s,/(-])[\s,/(-]+([a-z]{2})\)?$/i.exec(texto);
+  if (!todas.length && partes) {
+    sigla = partes[2].toUpperCase();
+    const [cidades, estados] = await Promise.all([buscar(partes[1]), servicos.fonte.listar('uf', { qtype: 'uf.sigla', query: sigla, oper: '=', rp: 10 })]);
+    const ids = estados.registros.filter((x) => normal(x.sigla) === sigla).map((x) => String(x.id));
+    todas = cidades; achadas = cidades.filter((x) => ids.includes(String(x.uf)));
+  } else if (todas.length > 1) achadas = todas.filter((x) => String(x.uf) === String(ufAtual));
+  if (achadas.length !== 1) throw erro(todas.length > 1 ? 'Há mais de uma cidade com esse nome. Escreva também o estado, como “Osasco - SP”.' : 'Não encontrei essa cidade no IXC. Confira o nome.');
+  const [x] = achadas;
+  // Só leva o estado no nome quando sem ele a cidade seria outra
+  return { id: String(x.id), uf: String(x.uf ?? ''), nome: x.nome, escrita: todas.length > 1 && String(x.uf) !== String(ufAtual) ? `${x.nome} - ${sigla}` : x.nome };
+}
+
+/** Confere a cidade já na tela do endereço, antes de combinar a visita */
+async function conferirCidade(contrato, corpo, token) {
+  const nome = limpo(corpo?.cidade, 80);
+  if (!nome) throw erro('Informe a cidade.');
+  const { registro } = await contexto(contrato, token);
+  return { cidade: (await acharCidade(nome, registro.uf)).escrita };
 }
 
 async function lerNovo(corpo, registro) {
@@ -76,7 +96,7 @@ async function lerNovo(corpo, registro) {
 const semValor = (v) => ['', '0', '0.0', '0.000000', 'null', 'undefined'].includes(String(v ?? '').trim());
 function mesmoValor(campo, a, b) {
   if (semValor(a) && semValor(b)) return true;
-  if (campo === 'cep') return digitos(a) === digitos(b);
+  if (['cep', 'whatsapp'].includes(campo)) return digitos(a) === digitos(b);
   if (['latitude', 'longitude'].includes(campo)) return !semValor(a) && !semValor(b) && Math.abs(Number(a) - Number(b)) < 0.00001;
   return normal(a) === normal(b);
 }
@@ -103,13 +123,33 @@ const paraDesfazer = (contrato, ctx) => {
   return t && t.tabela === ctx.tabela && t.alvo === String(ctx.registro.id) && confere(ctx.registro, t.novo) ? t : null;
 };
 
+// O IXC recusa editar o cadastro sem estes dados. Empresa não tem gênero.
+const faltasDoCadastro = ({ tabela, registro }) => ({
+  genero: tabela === 'cliente' && registro.tipo_pessoa !== 'J' && !String(registro.Sexo || '').trim(),
+  whatsapp: tabela === 'cliente' && !digitos(registro.whatsapp),
+});
+// Só o que está vazio: dado que já existe no cadastro nunca é trocado por aqui
+function completarCadastro(ctx, corpo) {
+  const faltam = faltasDoCadastro(ctx); const dados = corpo.completar || {}; const campos = {};
+  if (faltam.genero) {
+    if (!['M', 'F'].includes(dados.genero)) throw erro('Falta o gênero no cadastro. Pergunte ao cliente e escolha.');
+    campos.Sexo = dados.genero;
+  }
+  if (faltam.whatsapp) {
+    const [, ddd, meio, fim] = /^([1-9]{2})(9?\d{4})(\d{4})$/.exec(digitos(dados.whatsapp)) || [];
+    if (!ddd) throw erro('Confira o WhatsApp: DDD e número, como (11) 98888-7777.');
+    campos.whatsapp = `(${ddd}) ${meio}-${fim}`;
+  }
+  return campos;
+}
+
 async function conferir(contrato, corpo, token) {
   const ctx = await contexto(contrato, token);
   const novo = await lerNovo(corpo, ctx.registro);
   return {
     noContrato: ctx.tabela === 'cliente_contrato', atual: await legivel(ctx.registro), novo: await legivel({ ...novo.campos, cidade: novo.nomeCidade }),
     confere: confere(ctx.registro, novo.campos), igual: !diferentes(ctx.registro, daTabela(novo.campos, ctx.registro)).length,
-    outros: ctx.outros, podeDesfazer: Boolean(paraDesfazer(contrato, ctx)), gravacao: situacao(ctx.idCliente, ctx.tabela),
+    faltam: faltasDoCadastro(ctx), outros: ctx.outros, podeDesfazer: Boolean(paraDesfazer(contrato, ctx)), gravacao: situacao(ctx.idCliente, ctx.tabela),
   };
 }
 
@@ -124,7 +164,7 @@ async function gravar(ctx, campos, anotar) {
   const { tabela } = ctx; const chave = String(ctx.registro.id);
   if (!config.usarIxc) { servicos.fonte.atualizarEnderecoSimulado(tabela, chave, campos); return { estado: 'confirmada' }; }
   const antes = await um(tabela, chave);
-  if (!antes || diferentes(antes, Object.fromEntries(CAMPOS.filter((k) => k in ctx.registro).map((k) => [k, ctx.registro[k]]))).length) throw erro('O cadastro mudou no IXC agora há pouco. Confira o endereço e tente de novo.', 409);
+  if (!antes || diferentes(antes, Object.fromEntries([...CAMPOS, 'Sexo', 'whatsapp'].filter((k) => k in ctx.registro).map((k) => [k, ctx.registro[k]]))).length) throw erro('O cadastro mudou no IXC agora há pouco. Confira o endereço e tente de novo.', 409);
   try {
     const { id: _, ...cadastro } = antes;
     const resposta = await servicos.fonte.requisicao(`${tabela}/${chave}`, { ...datasParaGravar(cadastro), ...campos }, { metodo: 'PUT', token: config.endereco.token });
@@ -170,13 +210,14 @@ async function trocar(contrato, corpo, usuario, token) {
     const atual = await legivel(ctx.registro);
     if (corpo.atual !== atual) throw erro('O endereço do cadastro mudou enquanto a janela estava aberta. Confira e tente de novo.', 409);
     if (!diferentes(ctx.registro, campos).length) return { estado: 'confirmada', anterior: atual };
+    const completar = completarCadastro(ctx, corpo);
     usuarios.exigirConsulta(token, 'contrato', contrato, ctx.idCliente);
     // Corrigiu o endereço no mesmo atendimento: "voltar" continua sendo para a casa antiga
     const previa = paraDesfazer(contrato, ctx);
     const mesma = previa?.atendimento === corpo.atendimento ? previa : null;
     const anterior = mesma?.anterior || Object.fromEntries(Object.keys(campos).map((k) => [k, ctx.registro[k] ?? '']));
     const troca = salvar({ contrato, estado: 'pendente', tabela: ctx.tabela, alvo: String(ctx.registro.id), atendimento: corpo.atendimento, usuario: usuario.usuario, quando: new Date().toISOString(), anterior, novo: campos });
-    const r = await gravar(ctx, campos, (estado, causa) => falhasOs.registrar({ acao: 'trocar endereço', estado, contrato, usuario: usuario.usuario, causa }));
+    const r = await gravar(ctx, { ...campos, ...completar }, (estado, causa) => falhasOs.registrar({ acao: 'trocar endereço', estado, contrato, usuario: usuario.usuario, causa }));
     salvar({ ...troca, estado: r.estado });
     if (mesma && r.estado === 'confirmada') salvar({ ...mesma, estado: 'substituida' });
     return { ...r, anterior: await legivel(anterior) };
@@ -201,4 +242,4 @@ function restaurarSimuladas() {
   }
 }
 
-module.exports = { situacao, conferir, trocar, desfazer, restaurarSimuladas };
+module.exports = { situacao, conferirCidade, conferir, trocar, desfazer, restaurarSimuladas };

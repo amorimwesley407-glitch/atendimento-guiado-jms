@@ -286,7 +286,7 @@
     }
     if (TELAS_MUDANCA.includes(t.tipo)) {
       prepararMudanca(t);
-      const falta = (t.tipo === 'mudancaVisita' && faltaEndereco()) || faltaMudanca(t);
+      const falta = (t.tipo === 'mudancaVisita' && faltaEndereco()) || faltaMudanca(t) || (precisaCidade(t) && erroCidade());
       if (falta) return [false, falta];
       if (t.tipo === 'mudancaConferencia' && t.opcoes[st.selecao[st.tela]]?.valor === 'desistiu' && (st.endCarregando || !st.campos.me_end || st.campos.me_end.podeDesfazer)) return [false, 'Volte o endereço antigo antes de finalizar.'];
     }
@@ -425,6 +425,11 @@
     const [ok] = podeAvancar();
     if (!ok) return;
     const t = tela();
+    if (precisaCidade(t)) {
+      const pedido = st; const escolha = st.selecao[st.tela];
+      const certa = await conferirCidade();
+      if (!certa || st !== pedido || tela() !== t || st.selecao[st.tela] !== escolha || !podeAvancar()[0]) return;
+    }
     if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca }[t.tipo]();
     const categoria = st.tela === 's04' ? categoriasTicket[t.opcoes[st.selecao.s04]?.next] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
     if (categoria && !await registrarTicket(categoria)) return;
@@ -724,7 +729,7 @@
     if (!campos.length) return '';
     return `<div class="painel"><h3>${esc(t.camposTitulo || 'Registro')}</h3>
       ${campos.map((c) => `<label class="campo"><span>${esc(c.label)}</span>
-        <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}" ${st.tela === 's49' ? 'readonly' : ''}></label>`).join('')}
+        <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}" ${st.tela === 's49' ? 'readonly' : ''}></label>${c.id === 'me_cidade' ? `<p class="erro" id="erro-cidade" role="alert" ${erroCidade() ? '' : 'hidden'}>${esc(erroCidade())}</p>` : ''}`).join('')}
     </div>`;
   }
 
@@ -1929,6 +1934,42 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   const DIAS_MUDANCA = 60;
   const enderecoNovo = () => [['me_endereco', 'me_numero'].map(valorCampo).filter(Boolean).join(', '), ...['me_bairro', 'me_cidade', 'me_cep', 'me_complemento'].map(valorCampo)].filter(Boolean).join(' · ');
 
+  // A cidade é conferida ao sair do campo e ao avançar: errada, a troca do endereço pararia duas telas depois
+  let cidade = {};
+  const cidadeAtual = () => cidade.st === st && cidade.contrato === String(st.contrato?.id || '') && cidade.texto === valorCampo('me_cidade');
+  const erroCidade = () => (cidadeAtual() && cidade.erro) || '';
+  const precisaCidade = (t) => t.tipo === 'mudancaEndereco' && t.opcoes[st.selecao[st.tela]]?.cobertura === 'tem';
+  function mostrarCidade() {
+    const aviso = app.querySelector('#erro-cidade');
+    if (!aviso) return;
+    aviso.textContent = erroCidade(); aviso.hidden = !aviso.textContent;
+    atualizarRodape();
+  }
+  function conferirCidade() {
+    const texto = valorCampo('me_cidade');
+    if (!texto) return Promise.resolve(true);
+    if (cidadeAtual() && !cidade.falhou) return cidade.promessa;
+    const c = { st, contrato: String(st.contrato?.id || ''), texto };
+    cidade = c;
+    c.promessa = (async () => {
+      try {
+        const r = await apiGravar(`/api/contratos/${c.contrato}/endereco/cidade`, { cidade: texto });
+        if (cidade !== c || !cidadeAtual()) return false; // digitou outra enquanto conferia
+        c.texto = r.cidade; st.campos.me_cidade = r.cidade;
+        const campo = app.querySelector('[data-id="me_cidade"]');
+        if (campo) campo.value = r.cidade;
+        salvarRascunho();
+        return true;
+      } catch (e) {
+        // IXC fora do ar não segura o atendimento: a troca do endereço confere de novo
+        if (!(e.status < 500)) { c.falhou = true; return true; }
+        c.erro = e.message;
+        return false;
+      } finally { if (cidade === c && st === c.st) mostrarCidade(); }
+    })();
+    return c.promessa;
+  }
+
   function lerVisitaMudanca() {
     const d = diaLocal(st.campos.me_dia); const hora = valorCampo('me_hora'); const dias = d ? diasEntre(hojeLocal(), d) : null;
     if (!d) return { falta: 'Informe o dia da visita.' };
@@ -2031,7 +2072,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const acao = e.confere
       ? `${st.tela === 's53' ? '' : '<div class="aviso novidade sob" role="status"><b>Endereço novo já está no cadastro</b><br>A OS sai com ele.</div>'}${e.podeDesfazer ? `<button class="mini" data-acao="end-desfazer" ${e.gravacao.habilitada ? travado : 'disabled'}>Voltar o endereço antigo</button>` : ''}`
       : st.tela === 's53' ? '<p class="dica">O cadastro não está com o endereço novo.</p>'
-        : e.gravacao.habilitada ? `<button class="primario" data-acao="end-trocar" ${travado}>Trocar o endereço no cadastro</button>`
+        : e.gravacao.habilitada ? `${nomesFaltas(e) ? `<p class="dica">Pergunte também ${nomesFaltas(e)} do cliente: está vazio no cadastro.</p>` : ''}<button class="primario" data-acao="end-trocar" ${travado}>Trocar o endereço no cadastro</button>`
           : `<p class="aviso sob">${esc(e.gravacao.mensagem)} Depois que o endereço for trocado, confira de novo.</p><button class="mini" data-acao="copiar-texto" data-texto="${esc(e.novo)}">${icone('copiar')} Copiar endereço novo</button> <button class="mini" data-acao="end-conferir" ${travado}>${icone('atualizar')} Conferir de novo</button>`;
     return `<div class="painel"><h3>Endereço no cadastro</h3>${linhas([['Hoje no IXC', esc(e.atual || '—')], ...(e.confere ? [] : [['Endereço novo', esc(e.novo)]])])}${e.confere ? '' : outros}${alerta}${acao}</div>`;
   }
@@ -2056,14 +2097,24 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     }
   }
 
+  // Sem estes dados o IXC recusa a troca: a janela pede só o que está vazio no cadastro
+  const nomesFaltas = (e) => [e.faltam?.genero && 'o gênero', e.faltam?.whatsapp && 'o WhatsApp'].filter(Boolean).join(' e ');
+  function camposFaltas(e) {
+    if (!nomesFaltas(e)) return '';
+    const celular = String(st.cliente.telefone || ''); const sugerido = celular.replace(/\D/g, '').length === 11 ? celular : '';
+    return `<p class="dica">Falta no cadastro ${nomesFaltas(e)}. Pergunte ao cliente: o IXC só grava com ${e.faltam.genero && e.faltam.whatsapp ? 'esses dados' : 'esse dado'}.</p><div class="form-linha">
+      ${e.faltam.genero ? '<label class="campo"><span>Gênero</span><select name="genero" required><option value="">Escolha…</option><option value="F">Feminino</option><option value="M">Masculino</option></select></label>' : ''}
+      ${e.faltam.whatsapp ? `<label class="campo"><span>WhatsApp com DDD</span><input type="tel" name="whatsapp" required maxlength="20" value="${esc(sugerido)}">${sugerido ? '<small>É o celular do cadastro. Confirme se tem WhatsApp.</small>' : ''}</label>` : ''}</div>`;
+  }
+
   async function mudarEnderecoNoCadastro(voltar) {
     const pedido = st; const contrato = String(st.contrato?.id || ''); const e = st.campos.me_end;
     if (!e || st.endCarregando) return;
     const confirmaOutros = e.outros.length ? `<label class="check sob"><input type="checkbox" name="outros" required> Sei que o contrato ${esc(e.outros.map((x) => x.id).join(', '))} também muda de endereço.</label>` : '';
     const conferencia = voltar ? `<p>O cadastro volta para o endereço que estava antes da mudança.</p>${linhas([['Hoje no IXC', esc(e.atual)], ...(st.campos.me_antigo ? [['Volta para', esc(st.campos.me_antigo)]] : [])])}`
       : linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(contrato)], ['Sai', esc(e.atual || '—')], ['Entra', esc(e.novo)]]);
-    abrirJanela(voltar ? 'Voltar o endereço antigo' : 'Trocar o endereço no cadastro', `<div class="os-conferencia">${conferencia}</div>${confirmaOutros}<label class="check sob"><input type="checkbox" name="confirmado" required> ${voltar ? 'Confirmo que a mudança foi cancelada.' : 'Conferi o endereço novo com o cliente.'}</label>`, voltar ? 'Voltar endereço' : 'Trocar endereço', async (d) => {
-      const r = await apiGravar(`/api/contratos/${contrato}/endereco/${voltar ? 'desfazer' : 'trocar'}`, { atendimento: st.idAtendimento, novo: novoEndereco(), atual: e.atual, confirmado: d.confirmado === 'on', outrosConfirmados: d.outros === 'on' });
+    abrirJanela(voltar ? 'Voltar o endereço antigo' : 'Trocar o endereço no cadastro', `<div class="os-conferencia">${conferencia}</div>${voltar ? '' : camposFaltas(e)}${confirmaOutros}<label class="check sob"><input type="checkbox" name="confirmado" required> ${voltar ? 'Confirmo que a mudança foi cancelada.' : nomesFaltas(e) ? 'Conferi o endereço novo e estes dados com o cliente.' : 'Conferi o endereço novo com o cliente.'}</label>`, voltar ? 'Voltar endereço' : 'Trocar endereço', async (d) => {
+      const r = await apiGravar(`/api/contratos/${contrato}/endereco/${voltar ? 'desfazer' : 'trocar'}`, { atendimento: st.idAtendimento, novo: novoEndereco(), atual: e.atual, confirmado: d.confirmado === 'on', outrosConfirmados: d.outros === 'on', completar: { genero: d.genero, whatsapp: d.whatsapp } });
       if (st !== pedido || String(st.contrato?.id) !== contrato) return;
       if (r.estado !== 'confirmada') { delete st.campos.me_end; await conferirEndereco(); st.endErro = r.motivo; desenharEndereco(); return; }
       if (voltar) delete st.campos.me_antigo; else st.campos.me_antigo = r.anterior;
@@ -4114,7 +4165,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   app.addEventListener('change', (ev) => {
     const el = ev.target;
     const acao = el.dataset.acao;
-    if (acao === 'agenda-data') {
+    if (acao === 'campo' && el.dataset.id === 'me_cidade' && tela().tipo === 'mudancaEndereco') {
+      conferirCidade();
+    } else if (acao === 'agenda-data') {
       if (el.value && el.value >= el.min) carregarAgenda(el.value); else mostrarAgenda();
     } else if (acao === 'check') {
       const arr = st.checks[st.tela] || [];
@@ -4174,6 +4227,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (el.dataset.id.startsWith('neg_')) atualizarAcordo(el.dataset.id);
       if (['me_cep', 'vd_cep', 'me_mapa', 'vd_mapa'].includes(el.dataset.id)) limparCobertura(el.dataset.id);
       if (el.dataset.id.startsWith('vd_')) atualizarVenda();
+      if (el.dataset.id === 'me_cidade') mostrarCidade();
       if (el.dataset.id.startsWith('me_')) atualizarMudanca();
       if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }
     }

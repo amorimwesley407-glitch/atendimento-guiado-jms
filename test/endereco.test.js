@@ -25,7 +25,8 @@ test('simulado: troca no cadastro ou no contrato, corrige, avisa outros contrato
   const ler = async (tabela, id) => (await mock.listar(tabela, { query: id, oper: '=' })).registros[0];
   await assert.rejects(endereco.conferir('2001', { novo }, token), /identidade/);
   usuarios.registrarConsulta(token, '1502', [{ id: '2001' }]); usuarios.registrarConsulta(token, '1501', [{ id: '1234' }]);
-  const pedido = (extra) => ({ atendimento: 'a1', confirmado: true, novo, ...extra });
+  const completar = { genero: 'M', whatsapp: '11977771111' };
+  const pedido = (extra) => ({ atendimento: 'a1', confirmado: true, novo, completar, ...extra });
 
   const c = await endereco.conferir('2001', { novo }, token);
   assert.deepEqual([c.noContrato, c.confere, c.podeDesfazer, c.outros.length], [false, false, false, 0]);
@@ -35,22 +36,45 @@ test('simulado: troca no cadastro ou no contrato, corrige, avisa outros contrato
   await assert.rejects(endereco.conferir('2001', { novo: { ...novo, cidade: 'Xique' } }, token), /Não encontrei essa cidade/);
   await assert.rejects(endereco.conferir('2001', { novo: { ...novo, numero: '' } }, token), /número/);
 
-  assert.equal((await endereco.trocar('2001', pedido({ atual: c.atual }), usuario, token)).estado, 'confirmada');
+  // Gênero e WhatsApp vazios no cadastro: sem eles o IXC recusa
+  assert.deepEqual(c.faltam, { genero: true, whatsapp: true });
+  await assert.rejects(endereco.trocar('2001', pedido({ atual: c.atual, completar: undefined }), usuario, token), /gênero/);
+  for (const whatsapp of ['', '977771111', '01977771111', '119777711112']) await assert.rejects(endereco.trocar('2001', pedido({ atual: c.atual, completar: { genero: 'M', whatsapp } }), usuario, token), /WhatsApp/);
+  assert.equal((await ler('cliente', '1502')).endereco, 'Av. Brasil');
+  // Cidade com o estado junto, e cidades de mesmo nome
+  const cidade = async (nome, contrato = '2001') => (await endereco.conferirCidade(contrato, { cidade: nome }, token)).cidade;
+  for (const nome of ['Osasco', 'osasco sp', 'Osasco - SP', 'Osasco/SP', 'Osasco, sp', 'Osasco (SP)', 'OSASCO-SP']) assert.equal(await cidade(nome), 'Osasco', nome);
+  assert.equal(await cidade('sao paulo sp'), 'São Paulo');
+  for (const nome of ['Osasco MG', 'Osasco XX', 'Xique', 'SP', '- SP']) await assert.rejects(cidade(nome), /Não encontrei essa cidade/, nome);
+  await assert.rejects(cidade(' '), /Informe/);
+  await assert.rejects(cidade('Osasco', '9999'), /identidade/);
+  const cidades = (await mock.listar('cidade', { query: '0', oper: '!=' })).registros;
+  const outra = cidades.find((x) => x.nome === 'Barueri'); const guardada = { ...outra };
+  Object.assign(outra, { nome: 'Osasco', uf: '17' });
+  assert.deepEqual([await cidade('Osasco'), await cidade('Osasco SP'), await cidade('Osasco MG'), await cidade('Osasco - MG')], ['Osasco', 'Osasco', 'Osasco - MG', 'Osasco - MG']);
+  Object.assign(outra, guardada);
+
+  assert.equal((await endereco.trocar('2001', pedido({ atual: c.atual, novo: { ...novo, cidade: 'Osasco - SP' } }), usuario, token)).estado, 'confirmada');
   const cl = await ler('cliente', '1502');
   assert.deepEqual([cl.endereco, cl.numero, cl.cep, cl.cidade, cl.razao], ['Rua Nova', '50', '06030-000', '3653', 'Carlos Pereira']);
   // Corrige o número no mesmo atendimento: voltar ainda leva à casa antiga
   const certo = { ...novo, numero: '55' };
   const d = await endereco.conferir('2001', { novo: certo }, token);
+  assert.deepEqual(d.faltam, { genero: false, whatsapp: false });
   assert.deepEqual([d.confere, d.podeDesfazer], [false, true]);
-  await endereco.trocar('2001', { ...pedido({ atual: d.atual }), novo: certo }, usuario, token);
+  await endereco.trocar('2001', { ...pedido({ atual: d.atual, completar: { genero: 'F', whatsapp: '11900000000' } }), novo: certo }, usuario, token);
+  const completo = await ler('cliente', '1502');
+  assert.deepEqual([completo.Sexo, completo.whatsapp], ['M', '(11) 97777-1111'], 'o que já existe não é trocado');
   assert.equal((await ler('cliente', '1502')).numero, '55');
   await endereco.desfazer('2001', pedido(), usuario, token);
   assert.deepEqual([(await ler('cliente', '1502')).endereco, (await ler('cliente', '1502')).complemento], ['Av. Brasil', 'Ap 12']);
+  assert.equal((await ler('cliente', '1502')).Sexo, 'M', 'voltar o endereço não apaga o que foi completado');
   await assert.rejects(endereco.desfazer('2001', pedido(), usuario, token), /Não há troca/);
 
   // Contrato com endereço próprio: o cadastro do cliente fica como está
   const e = await endereco.conferir('1234', { novo }, token);
   assert.equal(e.noContrato, true);
+  assert.deepEqual(e.faltam, { genero: false, whatsapp: false }, 'troca no contrato não mexe no cadastro');
   await endereco.trocar('1234', pedido({ atual: e.atual }), usuario, token);
   assert.deepEqual([(await ler('cliente_contrato', '1234')).endereco, (await ler('cliente', '1501')).endereco], ['Rua Nova', 'Rua das Flores']);
 
@@ -62,7 +86,7 @@ test('simulado: troca no cadastro ou no contrato, corrige, avisa outros contrato
 });
 
 test('IXC: preserva o resto do cadastro, relê e pausa se algo a mais mudar', async (t) => {
-  const cliente = { id: '1', razao: 'Teste', senha: 'segredo', endereco: 'Rua Velha', numero: '1', bairro: 'Centro', cidade: '3653', uf: '4', cep: '06010-000', complemento: '', referencia: 'ao lado', bloco: '', apartamento: '', id_condominio: '0', latitude: '-23.5', longitude: '-46.7', endereco_cob: 'Cobrança', data_nascimento: '1990-05-17', crm_data_novo: '2025-03-07', data_admissao: '0000-00-00', ultima_atualizacao: '1' };
+  const cliente = { id: '1', razao: 'Teste', tipo_pessoa: 'F', Sexo: '', whatsapp: '', senha: 'segredo', endereco: 'Rua Velha', numero: '1', bairro: 'Centro', cidade: '3653', uf: '4', cep: '06010-000', complemento: '', referencia: 'ao lado', bloco: '', apartamento: '', id_condominio: '0', latitude: '-23.5', longitude: '-46.7', endereco_cob: 'Cobrança', data_nascimento: '1990-05-17', crm_data_novo: '2025-03-07', data_admissao: '0000-00-00', ultima_atualizacao: '1' };
   // Como o IXC real: lê a data pela posição dd/mm/aaaa, venha como vier
   const lerData = (s) => { const [a, m, d] = `${s.slice(6, 10)}-${s.slice(3, 5)}-${s.slice(0, 2)}`.split('-').filter(Boolean).map(Number); return `${String(a).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
   const comoIxc = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, /data_/.test(k) && !v.startsWith('0000') ? lerData(v) : v]));
@@ -81,7 +105,7 @@ test('IXC: preserva o resto do cadastro, relê e pausa se algo a mais mudar', as
   const { m, usuarios, token, usuario, endereco } = copia(t, ['MODO=ixc', `IXC_URL=http://127.0.0.1:${ixc.address().port}`, 'IXC_TOKEN=1:x']);
   const config = m('env');
   usuarios.registrarConsulta(token, '1', [{ id: '10' }]);
-  const trocar = async (n = novo) => endereco.trocar('10', { atendimento: 'a1', confirmado: true, novo: n, atual: (await endereco.conferir('10', { novo: n }, token)).atual }, usuario, token);
+  const trocar = async (n = novo) => endereco.trocar('10', { atendimento: 'a1', confirmado: true, novo: n, completar: { genero: 'F', whatsapp: '(11) 98888-7777' }, atual: (await endereco.conferir('10', { novo: n }, token)).atual }, usuario, token);
 
   // Desligado por padrão: confere, mas não grava
   assert.equal((await endereco.conferir('10', { novo }, token)).gravacao.habilitada, false);
@@ -104,9 +128,13 @@ test('IXC: preserva o resto do cadastro, relê e pausa se algo a mais mudar', as
   const [metodo, url, credencial, enviado] = gravacoes.at(-1);
   assert.deepEqual([metodo, url], ['PUT', '/webservice/v1/cliente/1']);
   assert.equal(credencial, `Basic ${Buffer.from('1:y').toString('base64')}`);
+  assert.deepEqual([enviado.Sexo, enviado.whatsapp], ['F', '(11) 98888-7777']);
   assert.deepEqual([enviado.razao, enviado.endereco_cob, enviado.referencia, enviado.latitude], ['Teste', 'Cobrança', '', '']);
   assert.deepEqual([enviado.data_nascimento, enviado.data_admissao], ['17/05/1990', '0000-00-00']);
   assert.deepEqual([cliente.data_nascimento, cliente.crm_data_novo, cliente.senha], ['1990-05-17', '2025-03-07', 'segredo']);
+  Object.assign(cliente, { Sexo: '', tipo_pessoa: 'J' });
+  assert.equal((await endereco.conferir('10', { novo }, token)).faltam.genero, false, 'empresa não tem gênero');
+  Object.assign(cliente, { Sexo: 'F', tipo_pessoa: 'F' });
   assert.equal((await endereco.desfazer('10', { confirmado: true }, usuario, token)).estado, 'confirmada');
   assert.deepEqual([cliente.endereco, cliente.referencia, cliente.latitude], ['Rua Velha', 'ao lado', '-23.5']);
 

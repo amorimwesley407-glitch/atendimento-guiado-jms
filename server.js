@@ -160,6 +160,7 @@ const rotas = [
   ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/abrir$/, async (c, m, u, token) => ticketsGuiados.criar(m[1], c, u, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/assinatura$/, async (c, m, u, token) => ticketsGuiados.confirmarAssinatura(m[1], c, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/atendimento\/concluir$/, async (c, m, u, token) => ticketsGuiados.concluir(m[1], c, token)],
+  ['POST', /^\/api\/contratos\/(\d+)\/endereco\/cidade$/, async (corpo, m, u, token) => endereco.conferirCidade(m[1], corpo, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/endereco\/conferir$/, async (corpo, m, u, token) => endereco.conferir(m[1], corpo, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/endereco\/trocar$/, async (corpo, m, u, token) => endereco.trocar(m[1], corpo, u, token)],
   ['POST', /^\/api\/contratos\/(\d+)\/endereco\/desfazer$/, async (corpo, m, u, token) => endereco.desfazer(m[1], corpo, u, token)],

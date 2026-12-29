@@ -236,7 +236,8 @@ e digita o número.
 
 A OS sai com o endereço do cadastro, então ele é trocado **antes** de abrir a OS, pelo botão **Trocar o endereço
 no cadastro**. Se o contrato tem endereço próprio, a troca é no contrato. O painel avisa quando outro contrato muda
-junto, guarda o endereço antigo (tabela `trocas_endereco`) e tem o botão **Voltar o endereço antigo**. O endereço de
+junto, guarda o endereço antigo (tabela `trocas_endereco`) e tem o botão **Voltar o endereço antigo**. O IXC recusa a edição sem gênero e
+WhatsApp: quando estão vazios no cadastro, a janela da troca pede os dois (gênero só de pessoa física). O endereço de
 cobrança e o endereço próprio do login não são alterados.
 
 No IXC real vem desligado. Para liberar: `IXC_TOKEN_ENDERECO` com permissão de editar cliente e contrato e

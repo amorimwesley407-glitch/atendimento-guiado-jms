@@ -11,14 +11,14 @@ const dataHora = (n, h = '20:15:00') => `${dia(n)} ${h}`;
 
 const clientes = [
   {
-    id: '1501', razao: 'Mariana Souza', fantasia: '', cnpj_cpf: '123.456.789-00', tipo_pessoa: 'F',
+    id: '1501', razao: 'Mariana Souza', fantasia: '', cnpj_cpf: '123.456.789-00', tipo_pessoa: 'F', Sexo: 'F',
     fone: '(11) 3333-4444', telefone_celular: '(11) 98888-7777', whatsapp: '(11) 98888-7777',
     email: 'mariana@example.com', endereco: 'Rua das Flores', numero: '120', complemento: '',
     bairro: 'Centro', cep: '06010-000', cidade: '3653', uf: '4', ativo: 'S',
   },
   {
-    id: '1502', razao: 'Carlos Pereira', fantasia: '', cnpj_cpf: '987.654.321-00', tipo_pessoa: 'F',
-    fone: '', telefone_celular: '(11) 97777-1111', whatsapp: '(11) 97777-1111',
+    id: '1502', razao: 'Carlos Pereira', fantasia: '', cnpj_cpf: '987.654.321-00', tipo_pessoa: 'F', Sexo: '', // sem gênero e WhatsApp: a troca de endereço pede os dois
+    fone: '', telefone_celular: '(11) 97777-1111', whatsapp: '',
     email: 'carlos@example.com', endereco: 'Av. Brasil', numero: '900', complemento: 'Ap 12',
     bairro: 'Km 18', cep: '06190-000', cidade: '3653', uf: '4', ativo: 'S',
   },
@@ -174,7 +174,8 @@ const tabelas = {
   rad_caixa_ftth: caixas,
   df_projeto: projetos,
   su_oss_assunto: assuntos,
-  cidade: [{ id: '3653', nome: 'Osasco', uf: '4' }, { id: '3500', nome: 'Barueri', uf: '4' }],
+  uf: [{ id: '4', sigla: 'SP', nome: 'São Paulo' }, { id: '17', sigla: 'MG', nome: 'Minas Gerais' }],
+  cidade: [{ id: '3653', nome: 'Osasco', uf: '4' }, { id: '3500', nome: 'Barueri', uf: '4' }, { id: '3828', nome: 'São Paulo', uf: '4' }, { id: '3387', nome: 'Carapicuíba', uf: '4' }],
   cliente: clientes,
   cliente_contrato: contratos,
   radusuarios: logins,
@@ -186,6 +187,7 @@ const tabelas = {
   su_ticket: tickets,
 };
 
+const semAcento = (v) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function comparar(valor, oper, alvo) {
   const v = String(valor ?? '');
   const a = String(alvo ?? '');
@@ -196,7 +198,7 @@ function comparar(valor, oper, alvo) {
     case '<=': return v <= a;
     case '>': return v > a;
     case '<': return v < a;
-    case 'L': return v.toLowerCase().includes(a.toLowerCase());
+    case 'L': return semAcento(v).includes(semAcento(a)); // o IXC também ignora acento
     default: return v === a;
   }
 }
