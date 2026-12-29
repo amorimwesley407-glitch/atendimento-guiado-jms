@@ -104,13 +104,15 @@ test('IXC: preserva o resto do cadastro, relê e pausa se algo a mais mudar', as
   t.after(() => { ixc.close(); ixc.closeAllConnections(); });
   const { m, usuarios, token, usuario, endereco } = copia(t, ['MODO=ixc', `IXC_URL=http://127.0.0.1:${ixc.address().port}`, 'IXC_TOKEN=1:x']);
   const config = m('env');
+  const comoAna = (fazer) => m('acesso-ixc').comToken('1:y', fazer);
+  for (const nome of ['conferir', 'trocar', 'desfazer', 'conferirCidade']) { const original = endereco[nome]; endereco[nome] = (...a) => comoAna(() => original(...a)); }
   usuarios.registrarConsulta(token, '1', [{ id: '10' }]);
   const trocar = async (n = novo) => endereco.trocar('10', { atendimento: 'a1', confirmado: true, novo: n, completar: { genero: 'F', whatsapp: '(11) 98888-7777' }, atual: (await endereco.conferir('10', { novo: n }, token)).atual }, usuario, token);
 
   // Desligado por padrão: confere, mas não grava
   assert.equal((await endereco.conferir('10', { novo }, token)).gravacao.habilitada, false);
   await assert.rejects(trocar(), /não foi liberada/);
-  Object.assign(config.endereco, { modo: 'teste', token: '1:y', clienteTeste: '2' });
+  Object.assign(config.endereco, { modo: 'teste', clienteTeste: '2' });
   await assert.rejects(trocar(), /só para um cliente/);
   assert.equal(gravacoes.length, 0);
   config.endereco.clienteTeste = '1';

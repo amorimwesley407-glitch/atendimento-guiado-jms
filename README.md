@@ -19,21 +19,26 @@ para testar as telas sem tocar no IXC. Para testar, busque por:
 
 ## Ligar no IXC de verdade
 
-1. No IXC, crie um **usuário de API** com permissão **somente de leitura** nas
-   tabelas abaixo e gere o token.
+1. No IXC, gere o token de **cada pessoa** que vai usar o painel. O usuário dela precisa ver as
+   tabelas abaixo e ter permissão para o que vai gravar (OS, cliente, ONU).
 2. Abra o arquivo **`.env`** (criado pelo `iniciar.bat` na primeira execução, a partir do `.env.example`) e preencha:
    ```
    MODO=ixc
    IXC_URL=https://seu-ixc.com.br
-   IXC_TOKEN=ID:TOKEN      (ou só o token, com o ID em IXC_USUARIO_ID)
    ```
 3. Reinicie o `iniciar.bat`.
-4. Abra http://localhost:3000/api/teste-conexao — deve responder `"ok": true`.
+4. Entre como administrador, clique no seu nome e abra **Usuários**. O painel mostra a linha `CHAVE_TOKENS=…`:
+   copie para o `.env` e reinicie.
+5. Em **Usuários**, cadastre o seu token e o de cada pessoa. O painel testa antes de guardar e avisa o que está sem permissão.
+
+Tudo o que a pessoa consulta ou grava sai no IXC com o token dela. Quem não tem token entra no painel, mas não
+consulta nem grava. Os tokens ficam criptografados em `dados/usuarios.json` e não voltam para a tela. `IXC_TOKEN`,
+`IXC_TOKEN_GRAVACAO`, `IXC_TOKEN_OS` e `IXC_TOKEN_ENDERECO` não são mais usados: apague do `.env`.
 
 Se o IXC só aceitar acesso de IPs liberados, libere o IP desta máquina.
 
-**Aproveitando o projeto `mcp-isp`:** o `.env` aceita os mesmos valores
-`IXC_BASE_URL` e `IXC_TOKEN` (formato `ID:TOKEN`) usados lá. Também foram
+**Aproveitando o projeto `mcp-isp`:** o `.env` aceita também o nome
+`IXC_BASE_URL`, usado lá. Também foram
 reaproveitadas daquele projeto as regras já validadas no IXC da JMS: listagem
 via GET com `ixcsoft: listar`, os campos alternativos de RX/TX e de causa da
 queda na tabela de fibra, a regra de "0 dBm = sem leitura", a validade da leitura óptica (48 h, porque o IXC coleta o sinal 1x por dia) e o padrão de RX entre -17 e -25 dBm.
@@ -240,8 +245,8 @@ junto, guarda o endereço antigo (tabela `trocas_endereco`) e tem o botão **Vol
 WhatsApp: quando estão vazios no cadastro, a janela da troca pede os dois (gênero só de pessoa física). O endereço de
 cobrança e o endereço próprio do login não são alterados.
 
-No IXC real vem desligado. Para liberar: `IXC_TOKEN_ENDERECO` com permissão de editar cliente e contrato e
-`GRAVACAO_ENDERECO=teste` com `ENDERECO_TESTE_CLIENTE`; depois do teste, `GRAVACAO_ENDERECO=tela`. Depois de gravar, o
+No IXC real vem desligado. Para liberar: permissão de editar cliente e contrato no
+IXC para quem vai usar e `GRAVACAO_ENDERECO=teste` com `ENDERECO_TESTE_CLIENTE`; depois do teste, `GRAVACAO_ENDERECO=tela`. Depois de gravar, o
 painel relê o cadastro inteiro: se o IXC mudou qualquer outro dado, a troca é pausada para todos até o administrador
 conferir e reiniciar o painel. Desligada, o painel só confere se o endereço novo já está no cadastro.
 
@@ -312,7 +317,7 @@ e o contrato já escolhidos. As ações de autorização de ONU e abertura de OS
 
 Na etapa **Agendar visita técnica (17)**, escolha **Preparar abertura de OS**. Em um encaminhamento (45) que veio do suporte técnico, a mesma opção aparece se o contrato estiver identificado. O painel prepara login, assunto, responsável e relato técnico. Selecione a data, o início e o término da visita. O formulário apresenta os compromissos registrados do técnico e verifica conflitos antes de confirmar. O número e o horário da visita são preenchidos automaticamente no roteiro. Uma OS em aberto do mesmo login e assunto pode ser reaproveitada; uma OS que já tem agendamento apresenta o horário registrado. O painel também permite agendar uma OS existente informada no roteiro, desde que pertença ao contrato.
 
-No modo simulado, a OS criada e os agendamentos são persistidos no SQLite e aparecem nas consultas de OS, agenda e linha do tempo após reiniciar o painel. No IXC real, mantenha `GRAVACAO_OS=desligada` até validar os campos da instalação. Para habilitar, use `GRAVACAO_OS=tela`, um token exclusivo com permissão de inclusão e os valores verificados de setor, filial (fallback), origem do endereço, prioridade e tipo, além das listas de IDs de assuntos e responsáveis permitidos (veja `.env.example`). O agendamento real tem uma habilitação adicional, `IXC_OS_AGENDAMENTO=campos`, a ser usada somente após validar que a instalação aceita a criação com `status=AG`, `data_agenda` e `data_agenda_final` e o comando `su_oss_chamado_reagendar`, usado para agendar ou remarcar uma OS que já existe (o mesmo efeito de arrastar em **Agendamento de serviço**). O painel envia datas como `dd/mm/aaaa hh:mm:ss`, relê os campos após a gravação e só confirma quando os horários e o técnico coincidem. Se o IXC mudar outra data da OS, a gravação é pausada para todos até o administrador conferir e reiniciar o painel. A documentação oficial descreve a ação de agendamento e o vínculo do responsável ao setor. [Documentação de cadastro de OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-sistema/suporte/ordens-de-servicos/cadastro-de-ordem-de-servico.html) · [Agendar OS](https://wiki-erp.ixcsoft.com.br/documentacao/guias-tutoriais/estoque-e-ordem-de-servico/acoes-em-ordens-de-servicos) · [Campos da OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-ferramentas/ferramentas/query-builder/query-builder---formularios-pivot-e-campos-parte-4).
+No modo simulado, a OS criada e os agendamentos são persistidos no SQLite e aparecem nas consultas de OS, agenda e linha do tempo após reiniciar o painel. No IXC real, mantenha `GRAVACAO_OS=desligada` até validar os campos da instalação. Para habilitar, use `GRAVACAO_OS=tela`, permissão de incluir OS no IXC para quem vai usar e os valores verificados de setor, filial (fallback), origem do endereço, prioridade e tipo, além das listas de IDs de assuntos e responsáveis permitidos (veja `.env.example`). O agendamento real tem uma habilitação adicional, `IXC_OS_AGENDAMENTO=campos`, a ser usada somente após validar que a instalação aceita a criação com `status=AG`, `data_agenda` e `data_agenda_final` e o comando `su_oss_chamado_reagendar`, usado para agendar ou remarcar uma OS que já existe (o mesmo efeito de arrastar em **Agendamento de serviço**). O painel envia datas como `dd/mm/aaaa hh:mm:ss`, relê os campos após a gravação e só confirma quando os horários e o técnico coincidem. Se o IXC mudar outra data da OS, a gravação é pausada para todos até o administrador conferir e reiniciar o painel. A documentação oficial descreve a ação de agendamento e o vínculo do responsável ao setor. [Documentação de cadastro de OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-sistema/suporte/ordens-de-servicos/cadastro-de-ordem-de-servico.html) · [Agendar OS](https://wiki-erp.ixcsoft.com.br/documentacao/guias-tutoriais/estoque-e-ordem-de-servico/acoes-em-ordens-de-servicos) · [Campos da OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-ferramentas/ferramentas/query-builder/query-builder---formularios-pivot-e-campos-parte-4).
 
 Cada tentativa real é registrada no SQLite antes do envio e só é confirmada após reler o cadastro. Se o resultado for incerto, confira a OS no IXC e informe seu número manualmente. O painel evita repetir a gravação automaticamente. O relato completo da OS real fica no IXC; a auditoria local guarda identificadores, responsável, período e estado da tentativa.
 

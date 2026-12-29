@@ -54,6 +54,8 @@ test('a API protege consultas, mantém sessões isoladas e agrega indicadores', 
   const cadastro = await pedir('/api/primeiro-acesso', { usuario: 'teste', nome: 'Teste', senha: 'senha-simulada-123' });
   assert.equal(cadastro.status, 200);
   cookie = cadastro.headers.get('set-cookie').split(';')[0];
+  assert.equal((await (await pedir(busca)).json()).semToken, true, 'sem token do IXC não consulta');
+  assert.equal((await pedir('/api/usuarios/teste/token', { token: `10:${'a'.repeat(64)}` })).status, 200);
   const resposta = await pedir(busca);
   assert.equal(resposta.status, 200);
   const { clientes } = await resposta.json();

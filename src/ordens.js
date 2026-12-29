@@ -25,7 +25,7 @@ function situacao() {
   if (!config.usarIxc) return { habilitada: true, agendaHabilitada: true, simulada: true };
   const c = config.os;
   if (travada) return { habilitada: false, agendaHabilitada: false, simulada: false, mensagem: travada };
-  const habilitada = c.modo === 'tela' && Boolean(c.token && id(c.setor) && c.origemEndereco && c.prioridade && c.tipo && c.assuntos.length && c.tecnicos.length);
+  const habilitada = c.modo === 'tela' && Boolean(id(c.setor) && c.origemEndereco && c.prioridade && c.tipo && c.assuntos.length && c.tecnicos.length);
   return { habilitada, agendaHabilitada: habilitada && c.agendamento === 'campos', simulada: false, mensagem: habilitada ? '' : 'A abertura no IXC precisa ser configurada pelo administrador. Você pode registrar o número da OS criada manualmente.' };
 }
 
@@ -199,7 +199,7 @@ async function agendarOs(contrato, corpo, usuario, token) {
     try {
       // Mesmo efeito de arrastar na tela "Agendamento de serviço". Editar a OS (PUT) responde sucesso e não muda o horário (OS 142828, 2026-12-29)
       const pedido = { id_chamado: osId, id_tecnico: tecnico.id, data_agendamento: agenda.dataInicio, data_agendamento_final: agenda.dataFim, status: 'AG', mensagem: `${remarcar ? 'Remarcado' : 'Agendado'} pelo painel de atendimento por ${usuario.nome || usuario.usuario}.` };
-      const resposta = await servicos.fonte.requisicao('su_oss_chamado_reagendar', datasParaGravar(pedido), { metodo: 'POST', token: config.os.token });
+      const resposta = await servicos.fonte.requisicao('su_oss_chamado_reagendar', datasParaGravar(pedido), { metodo: 'POST' });
       if (resposta?.type === 'error') { salvarAgenda({ ...registro, estado: 'recusada' }); anotar('recusada', resposta.message); throw erro('O IXC recusou o agendamento. Confira os dados.'); }
       const leitura = (await servicos.fonte.listar('su_oss_chamado', { query: osId, oper: '=', rp: 1 })).registros[0];
       if (!leitura || String(leitura.id) !== osId || String(leitura.id_cliente) !== dados.idCliente || !agendaOs.confere(leitura, agenda, tecnico.id)) throw new Error(leitura ? `O IXC não guardou o agendamento como pedido. ${divergencias(leitura, { id: osId, id_cliente: dados.idCliente, ...campos })}` : 'A OS não foi encontrada na releitura');
@@ -271,7 +271,7 @@ async function abrirOs(contrato, corpo, usuario, token) {
     let osId = '';
     try {
       const c = config.os;
-      const resposta = await servicos.fonte.requisicao('su_oss_chamado', datasParaGravar({ ...payload, id_filial: dados.filial, setor: c.setor, origem_endereco: c.origemEndereco, prioridade: c.prioridade, tipo: c.tipo }), { metodo: 'POST', token: c.token });
+      const resposta = await servicos.fonte.requisicao('su_oss_chamado', datasParaGravar({ ...payload, id_filial: dados.filial, setor: c.setor, origem_endereco: c.origemEndereco, prioridade: c.prioridade, tipo: c.tipo }), { metodo: 'POST' });
       if (resposta?.type === 'error') {
         const recusada = { ...registro, estado: 'recusada', motivo: 'O IXC recusou a OS. Confira o assunto e a configuração antes de tentar novamente.' };
         salvar(recusada); anotar('recusada', resposta.message); return publico(recusada);

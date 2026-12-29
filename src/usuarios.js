@@ -1,9 +1,10 @@
 // Usuários, perfis e sessões do painel.
-// Os usuários ficam em dados/usuarios.json (senha só como hash scrypt). As sessões ficam só na memória:
+// Os usuários ficam em dados/usuarios.json (senha só como hash scrypt, token do IXC criptografado). As sessões ficam só na memória:
 // reiniciar o painel pede login de novo a todos.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const acesso = require('./acesso-ixc');
 
 const ARQUIVO = path.join(__dirname, '..', 'dados', 'usuarios.json');
 const FOTOS = path.join(__dirname, '..', 'dados', 'fotos');
@@ -61,7 +62,8 @@ function senhaTemporaria() {
 
 const normalizar = (u) => String(u || '').trim().toLowerCase();
 const achar = (usuario) => usuarios.find((u) => u.usuario === normalizar(usuario));
-const publico = (u) => ({ usuario: u.usuario, nome: u.nome, perfil: u.perfil, perfilNome: PERFIS[u.perfil], ativo: u.ativo, trocarSenha: Boolean(u.trocarSenha), foto: u.foto || null, criadoEm: u.criadoEm, ultimoAcesso: u.ultimoAcesso || null });
+const tokenDe = (u) => (u?.tokenIxc ? acesso.decifrar(u.tokenIxc, u.usuario) : '');
+const publico = (u) => ({ usuario: u.usuario, nome: u.nome, perfil: u.perfil, perfilNome: PERFIS[u.perfil], ativo: u.ativo, trocarSenha: Boolean(u.trocarSenha), foto: u.foto || null, criadoEm: u.criadoEm, ultimoAcesso: u.ultimoAcesso || null, temToken: Boolean(tokenDe(u)) });
 const pode = (u, acao) => Boolean(u && PODE[acao]?.includes(u.perfil));
 
 function validarUsuario(usuario) {
@@ -221,7 +223,8 @@ function fotoDe(usuario) {
 }
 
 // ---------- administração ----------
-const listar = () => usuarios.map(publico).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+// O número do usuário no IXC ajuda a ver se o token é da pessoa certa. O token em si nunca sai daqui
+const listar = () => usuarios.map((u) => ({ ...publico(u), idIxc: tokenDe(u).split(':')[0], tokenIlegivel: Boolean(u.tokenIxc && !tokenDe(u)) })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
 function criar(dados) {
   const senha = senhaTemporaria();
@@ -230,6 +233,24 @@ function criar(dados) {
   salvar();
   return { usuario: publico(u), senhaTemporaria: senha };
 }
+
+// Confere o que dá sem o IXC. Um usuário do IXC por pessoa: é o que faz o histórico sair no nome certo
+function validarToken(token, usuario) {
+  const t = String(token || '').trim();
+  if (!acesso.chavePronta()) throw recusar('Falta a CHAVE_TOKENS no .env. Veja o aviso no alto da tela de usuários.', 409);
+  if (!acesso.FORMATO.test(t)) throw recusar('Token do IXC inválido. Copie inteiro, com o número e os dois-pontos, como 76:a1b2c3…');
+  const dono = usuarios.find((x) => x.usuario !== normalizar(usuario) && tokenDe(x).split(':')[0] === t.split(':')[0]);
+  if (dono) throw recusar(`Este token é do mesmo usuário do IXC já cadastrado para ${dono.nome}. Cada pessoa precisa do próprio.`);
+  return t;
+}
+function guardarToken(alvo, token) {
+  const u = achar(alvo);
+  if (!u) throw recusar('Usuário não encontrado', 404);
+  if (token === null) delete u.tokenIxc; else u.tokenIxc = acesso.cifrar(validarToken(token, u.usuario), u.usuario);
+  salvar();
+  return publico(u);
+}
+const tokenIxc = (usuario) => tokenDe(achar(usuario));
 
 function alterar(quem, alvo, mudancas) {
   const u = achar(alvo);
@@ -269,4 +290,4 @@ if (require.main === module) {
   console.log('Abra o painel e entre com ela. A senha será trocada no primeiro acesso.');
 }
 
-module.exports = { PERFIS, pode, existeAlgum, criarPrimeiro, entrar, sair, daSessao, registrarConsulta, exigirConsulta, registrarBoletos, revogarConsulta, trocarSenha, mudarPerfil, fotoDe, listar, criar, alterar };
+module.exports = { PERFIS, pode, existeAlgum, criarPrimeiro, entrar, sair, daSessao, registrarConsulta, exigirConsulta, registrarBoletos, revogarConsulta, trocarSenha, mudarPerfil, fotoDe, listar, criar, alterar, validarToken, guardarToken, tokenIxc };

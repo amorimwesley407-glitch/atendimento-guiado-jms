@@ -8,7 +8,7 @@
   const MENU = window.MENU || [];
   const VLANS = window.VLANS || [];
   const TECNICOS = window.TECNICOS || [];
-  const MENU_USUARIOS = { tarefa: 'usuarios', label: 'Usuários', desc: 'Equipe, perfis, senhas e pausa da gravação de ONU' }; // só para o administrador, na lista que abre no nome
+  const MENU_USUARIOS = { tarefa: 'usuarios', label: 'Usuários', desc: 'Equipe, perfis, senhas, tokens do IXC e pausa da gravação de ONU' }; // só para o administrador, na lista que abre no nome
   const app = document.getElementById('app');
   if (!FLUXO || !ETAPAS || !PROCESSOS_ONU) {
     app.innerHTML = '<main class="conteudo"><div class="erro"><b>O arquivo public/flows.js está com erro e não abriu.</b> Veja a linha indicada na janela preta do painel, corrija e recarregue a página.</div></main>';
@@ -113,6 +113,7 @@
     if (ixc && (ixc === 'sem-resposta') !== ixcFora) { ixcFora = !ixcFora; desenharAvisoIxc(); }
     const dados = await r.json().catch(() => ({}));
     if (r.status === 401 && dados.sessao === false && eu) { eu = null; entrada.erro = dados.erro; render(); }
+    if (dados.semToken && eu?.temToken) { eu.temToken = false; render(); }
     if (r.status === 403 && dados.trocarSenha && eu) { eu.trocarSenha = true; render(); }
     if (r.status === 403 && dados.identificacaoNecessaria && tentarNovamente && st.identidadeValidada && st.cliente?.id) {
       const pedido = st;
@@ -3663,7 +3664,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
 
   async function carregarStatus() {
-    try { modo = await api('/api/status'); } catch (e) { /* o aviso aparece na própria tarefa */ }
+    try { modo = await api('/api/status'); if (eu && modo.usuario) eu.temToken = modo.usuario.temToken; } catch (e) { /* o aviso aparece na própria tarefa */ }
   }
 
   // Depois de entrar: outra pessoa na mesma aba não herda o atendimento de quem saiu
@@ -3718,7 +3719,10 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   // ---------- usuários (administrador) ----------
   async function carregarUsuarios() {
     const u = st.usr || (st.usr = { dados: null, erro: '', aviso: null });
-    try { u.dados = await api('/api/usuarios'); u.erro = ''; } catch (e) { u.erro = e.message; }
+    try {
+      u.dados = await api('/api/usuarios'); u.erro = '';
+      eu.temToken = Boolean(u.dados.usuarios.find((x) => x.usuario === eu.usuario)?.temToken);
+    } catch (e) { u.erro = e.message; }
     if (st.usr === u) render();
   }
 
@@ -3733,13 +3737,48 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     carregarUsuarios();
   }
 
+  // O token vai direto para o servidor: não fica guardado na página nem volta para a tela
+  function abrirToken(usuario) {
+    const x = st.usr.dados.usuarios.find((y) => y.usuario === usuario);
+    abrirJanela(`Token do IXC de ${x.nome}`, `<p class="dica">Use o token do usuário do IXC de ${esc(x.nome)}. Tudo o que esta pessoa fizer no painel sai com esse acesso.</p>
+      <label class="campo"><span>Token do IXC</span><input type="password" name="token" required maxlength="220" autocomplete="new-password" placeholder="ex.: 76:a1b2c3…"></label>
+      <p class="dica">O painel testa o token antes de guardar. Pode levar alguns segundos.</p>`, 'Testar e guardar', async (d) => {
+      const r = await apiGravar(`/api/usuarios/${encodeURIComponent(usuario)}/token`, { token: d.token });
+      Object.assign(st.usr, { token: { nome: x.nome, ...r.teste }, aviso: null, erroAcao: '' });
+      carregarUsuarios();
+    });
+  }
+
+  async function testarToken(usuario) {
+    const u = st.usr; const x = u.dados.usuarios.find((y) => y.usuario === usuario);
+    try { u.token = { nome: x.nome, jaTinha: true, ...(await apiGravar(`/api/usuarios/${encodeURIComponent(usuario)}/testar-token`)).teste }; u.erroAcao = ''; } catch (e) { u.token = null; u.erroAcao = `${x.nome}: ${e.message}`; }
+    if (st.usr === u) render();
+  }
+
+  async function removerToken(usuario) {
+    const u = st.usr; const x = u.dados.usuarios.find((y) => y.usuario === usuario);
+    if (!confirm(`Remover o token do IXC de ${x.nome}?\n\nSem token, a pessoa entra no painel, mas não consulta nem grava no IXC.`)) return;
+    try { await apiGravar(`/api/usuarios/${encodeURIComponent(usuario)}/token`, { remover: true }); Object.assign(u, { token: null, erroAcao: '' }); } catch (e) { u.erroAcao = e.message; }
+    carregarUsuarios();
+  }
+
+  function avisoToken(t) {
+    if (!t) return '';
+    const falta = t.semPermissao?.length ? `<br>Sem permissão para ver: <b>${esc(t.semPermissao.join(', '))}</b>. Libere no IXC e clique em Testar.` : '';
+    const fora = t.semResposta?.length ? `<br>Não deu para testar agora: ${esc(t.semResposta.join(', '))}.` : '';
+    return `<div class="aviso ${falta || fora ? '' : 'novidade'}" role="status"><b>Token de ${esc(t.nome)} ${t.jaTinha ? 'testado' : 'guardado'}.</b>${falta || fora ? falta + fora : ' Consegue consultar tudo o que o painel usa.'}
+      <br><small>A permissão para gravar (OS, endereço, ONU) só aparece no uso.</small></div>`;
+  }
+
   async function criarUsuario(form) {
     const u = st.usr;
     const d = Object.fromEntries(new FormData(form));
-    u.form = d;
+    const { tokenIxc, ...resto } = d;
+    u.form = resto; // o token não fica na página
+    const botao = form.querySelector('[type="submit"]'); botao.disabled = true;
     try {
       const r = await apiGravar('/api/usuarios', d);
-      Object.assign(u, { aviso: { usuario: r.usuario.usuario, senha: r.senhaTemporaria, novo: true }, form: null, erroForm: '' });
+      Object.assign(u, { token: r.teste && { nome: r.usuario.nome, ...r.teste }, aviso: { usuario: r.usuario.usuario, senha: r.senhaTemporaria, novo: true }, form: null, erroForm: '' });
     } catch (e) { u.erroForm = e.message; }
     carregarUsuarios();
   }
@@ -3786,7 +3825,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   function corpoUsuarios() {
     const u = st.usr;
     if (!u?.dados) return u?.erro ? `<div class="erro">${esc(u.erro)}</div>` : '<p class="carregando"><span class="spin"></span> Abrindo…</p>';
-    const { usuarios, perfis, gravacao, backup, falhasOs } = u.dados;
+    const { usuarios, perfis, gravacao, backup, falhasOs, linhaChave } = u.dados;
     const f = u.form || {};
     const opcoesPerfil = (atual) => Object.entries(perfis).map(([k, v]) => `<option value="${k}" ${k === atual ? 'selected' : ''}>${esc(v)}</option>`).join('');
     const av = u.aviso;
@@ -3794,20 +3833,26 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       ${av ? `<div class="aviso" role="status">${av.novo ? `Usuário <b>${esc(av.usuario)}</b> criado.` : `Senha de <b>${esc(av.usuario)}</b> redefinida.`}
         Senha temporária: <b class="senha-temp">${esc(av.senha)}</b> <button class="mini" data-acao="copiar-texto" data-texto="${esc(av.senha)}">Copiar</button>
         <br><small>Passe para a pessoa. Ela cria a própria senha ao entrar. Esta senha não aparece de novo.</small></div>` : ''}
+      ${avisoToken(u.token)}
+      ${linhaChave ? `<div class="aviso"><b>Falta a chave que protege os tokens do IXC.</b><br>Copie esta linha, cole no arquivo .env do painel, salve e reinicie: <code>${esc(linhaChave)}</code> <button class="mini" data-acao="copiar-texto" data-texto="${esc(linhaChave)}">Copiar</button>
+        <br><small>Faça uma vez só. Guarde uma cópia do .env: sem a chave, será preciso cadastrar os tokens de novo.</small></div>` : ''}
       ${u.erroAcao ? `<div class="erro">${esc(u.erroAcao)}</div>` : ''}
       ${u.erro ? `<div class="erro">${esc(u.erro)}</div>` : ''}
       ${painelGravacaoAdmin(gravacao)}
       ${backup ? painelBackup(backup) : ''}
       ${painelFalhasOs(falhasOs || [])}
       <div class="painel"><h3>Equipe <small>${usuarios.filter((x) => x.ativo).length} ativo(s)</small></h3>
-        <div class="rolagem"><table class="tabela"><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
+        <div class="rolagem"><table class="tabela"><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Token do IXC</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
         ${usuarios.map((x) => {
     const proprio = x.usuario === eu.usuario;
     return `<tr class="${x.ativo ? '' : 'inativo'}"><td><b>${esc(x.nome)}</b>${proprio ? ' <small>(você)</small>' : ''}</td><td>${esc(x.usuario)}</td>
           <td><select data-acao="usr-perfil" data-id="${esc(x.usuario)}" aria-label="Perfil de ${esc(x.nome)}" ${proprio ? 'disabled' : ''}>${opcoesPerfil(x.perfil)}</select></td>
+          <td>${x.temToken ? `<span class="situacao vaga">Cadastrado</span><br><small>usuário nº ${esc(x.idIxc)} do IXC</small>` : `<span class="situacao ocupada">${x.tokenIlegivel ? 'Cadastre de novo' : 'Falta'}</span>`}</td>
           <td>${x.ativo ? (x.trocarSenha ? '<span class="situacao propria">Aguardando 1º acesso</span>' : '<span class="situacao vaga">Ativo</span>') : '<span class="situacao ocupada">Desativado</span>'}</td>
           <td>${esc(x.ultimoAcesso ? dataHoraBr(x.ultimoAcesso) : '—')}</td>
-          <td class="acoes">${proprio ? '' : `<button class="mini" data-acao="usr-senha" data-id="${esc(x.usuario)}">Redefinir senha</button>
+          <td class="acoes"><button class="mini" data-acao="usr-token" data-id="${esc(x.usuario)}">${x.temToken ? 'Trocar token' : 'Cadastrar token'}</button>
+            ${x.temToken ? `<button class="mini" data-acao="usr-token-testar" data-id="${esc(x.usuario)}">Testar</button> <button class="mini" data-acao="usr-token-remover" data-id="${esc(x.usuario)}">Remover token</button>` : ''}
+            ${proprio ? '' : `<button class="mini" data-acao="usr-senha" data-id="${esc(x.usuario)}">Redefinir senha</button>
             <button class="mini" data-acao="usr-ativo" data-id="${esc(x.usuario)}" data-v="${x.ativo ? 'false' : 'true'}">${x.ativo ? 'Desativar' : 'Reativar'}</button>`}</td></tr>`;
   }).join('')}</tbody></table></div>
         <p class="dica">Atendente: atendimento e consultas, vê a lista de ONUs mas não grava. Suporte/NOC: também libera e grava ONU. Administrador: tudo, mais esta tela e o histórico de todos.</p></div>
@@ -3816,16 +3861,18 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
           <label class="campo"><span>Nome</span><input name="nome" required maxlength="60" value="${esc(f.nome || '')}" placeholder="ex.: Maria Souza"></label>
           <label class="campo"><span>Usuário</span><input name="usuario" required maxlength="30" autocapitalize="none" spellcheck="false" value="${esc(f.usuario || '')}" placeholder="ex.: maria.souza"></label>
           <label class="campo"><span>Perfil</span><select name="perfil">${opcoesPerfil(f.perfil || 'atendente')}</select></label>
+          <label class="campo"><span>Token do IXC</span><input type="password" name="tokenIxc" maxlength="220" autocomplete="new-password" placeholder="ex.: 76:a1b2c3…"></label>
         </div>
         ${u.erroForm ? `<div class="erro">${esc(u.erroForm)}</div>` : ''}
         <button class="primario" type="submit">Criar usuário</button>
-        <p class="dica">O painel gera uma senha temporária para você passar à pessoa.</p></form></div>`;
+        <p class="dica">Use o token do usuário do IXC da própria pessoa. Dá para cadastrar depois, mas sem ele a pessoa não atende. O painel gera uma senha temporária para você passar.</p></form></div>`;
   }
 
   // ---------- render ----------
   function avisosGerais() {
     const erros = modo.fluxo?.erros || [];
     return (erros.length ? `<div class="erro"><b>O arquivo flows.js tem ${erros.length} erro(s):</b><br>${erros.map(esc).join('<br>')}</div>` : '')
+      + (eu && !eu.temToken ? `<div class="aviso" id="falta-token"><b>Falta o seu token do IXC.</b> Sem ele o painel não consulta nem grava nada no IXC.<br>${eu.perfil === 'admin' ? '<button class="mini" data-acao="tarefa" data-t="usuarios">Abrir Usuários e cadastrar</button>' : 'Peça ao administrador para cadastrar. <button class="mini" data-acao="recarregar">Já foi cadastrado</button>'}</div>` : '')
       + (recuperado ? '<div class="aviso">Atendimento recuperado após recarregar a página. Para descartar, clique em “Novo atendimento”.</div>' : '');
   }
 
@@ -4155,6 +4202,10 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'meu-perfil': abrirConta(false); abrirPerfil(); break;
       case 'abrir-usuarios': abrirConta(false); if (podeSairDaOnu()) sairPara('usuarios'); break;
       case 'cancelar-senha': trocandoSenha = false; entrada.erro = ''; render(); break;
+      case 'recarregar': location.reload(); break;
+      case 'usr-token': abrirToken(el.dataset.id); break;
+      case 'usr-token-testar': el.disabled = true; testarToken(el.dataset.id); break;
+      case 'usr-token-remover': removerToken(el.dataset.id); break;
       case 'usr-senha': mudarUsuario(el.dataset.id, { redefinirSenha: true }, `Redefinir a senha de ${el.dataset.id}?\n\nA senha atual deixa de valer e a pessoa sai de todos os computadores.`); break;
       case 'usr-ativo': mudarUsuario(el.dataset.id, { ativo: el.dataset.v === 'true' }, el.dataset.v === 'true' ? null : `Desativar ${el.dataset.id}?\n\nA pessoa sai na hora e não consegue mais entrar. Dá para reativar depois.`); break;
       case 'gravacao-pausa': pausarGravacao(el.dataset.v === 'true'); break;

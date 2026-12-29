@@ -42,11 +42,9 @@ const config = {
   porta: Number(process.env.PORTA || 3000),
   // Aceita IXC_URL ou IXC_BASE_URL (mesmo nome do projeto mcp-isp), com ou sem /webservice/v1
   ixcUrl: (process.env.IXC_URL || process.env.IXC_BASE_URL || '').replace(/\/+$/, '').replace(/\/webservice\/v1$/i, ''),
-  ixcUsuarioId: process.env.IXC_USUARIO_ID || '',
-  ixcToken: process.env.IXC_TOKEN || '',
+  // Protege os tokens do IXC guardados em dados/usuarios.json (src/acesso-ixc.js). Cada usuário tem o próprio token
+  chaveTokens: (process.env.CHAVE_TOKENS || '').trim(),
   ixcIgnorarSsl: (process.env.IXC_IGNORAR_SSL || 'false').toLowerCase() === 'true',
-  // Token separado para gravar (opcional); sem ele, usa o mesmo da leitura
-  ixcTokenGravacao: process.env.IXC_TOKEN_GRAVACAO || '',
   // Autorização de ONU, sempre presa a um serial e um login:
   // O padrão legado é "tela". Novas instalações usam GRAVACAO_ONU=desligada no .env.example.
   // "tela" = libera por ONU e login | "teste" = fixa no .env | "desligada" = somente leitura.
@@ -61,13 +59,11 @@ const config = {
   // Troca do endereço na mudança: "tela" = todos | "teste" = só o cliente ENDERECO_TESTE_CLIENTE | "desligada" = só confere
   endereco: {
     modo: (process.env.GRAVACAO_ENDERECO || 'desligada').trim().toLowerCase(),
-    token: (process.env.IXC_TOKEN_ENDERECO || '').trim(),
     clienteTeste: (process.env.ENDERECO_TESTE_CLIENTE || '').trim(),
   },
   os: {
     agendamento: (process.env.IXC_OS_AGENDAMENTO || 'desligado').trim().toLowerCase(),
     modo: (process.env.GRAVACAO_OS || 'desligada').trim().toLowerCase(),
-    token: (process.env.IXC_TOKEN_OS || '').trim(),
     setor: (process.env.IXC_OS_SETOR || '').trim(),
     filial: (process.env.IXC_OS_FILIAL || '').trim(),
     origemEndereco: (process.env.IXC_OS_ORIGEM_ENDERECO || '').trim(),
@@ -101,8 +97,12 @@ const config = {
   alertaDesconexoes30d: Number(process.env.ALERTA_DESCONEXOES_30D || 20),
 };
 
-config.ixcConfigurado = Boolean(config.ixcUrl && config.ixcToken);
+config.ixcConfigurado = Boolean(config.ixcUrl);
 config.usarIxc = config.modo === 'ixc';
+// No modo simulado os tokens são de mentira: não precisa de chave no .env
+if (!config.usarIxc && !config.chaveTokens) config.chaveTokens = 'chave-so-para-dados-simulados-do-painel';
+// Eram do acesso único, antes de cada usuário ter o seu
+config.tokensAntigos = ['IXC_TOKEN', 'IXC_TOKEN_GRAVACAO', 'IXC_TOKEN_OS', 'IXC_TOKEN_ENDERECO'].filter((k) => infoEnv.chavesLidas.includes(k) && process.env[k]);
 config.infoEnv = infoEnv;
 
 module.exports = config;

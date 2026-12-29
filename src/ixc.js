@@ -2,12 +2,7 @@
 const https = require('https');
 const http = require('http');
 const config = require('./env');
-
-function credencial(token = config.ixcToken) {
-  // O token pode vir no formato "ID:HASH" ou só o HASH (com IXC_USUARIO_ID separado).
-  const t = token.includes(':') ? token : `${config.ixcUsuarioId}:${token}`;
-  return 'Basic ' + Buffer.from(t).toString('base64');
-}
+const { tokenAtual } = require('./acesso-ixc');
 
 // O IXC está respondendo? Vale a última consulta. Recusa ou "não encontrado" também é resposta;
 // só conta como falha não conectar, demorar demais ou dar erro interno (HTTP 5xx).
@@ -18,19 +13,22 @@ const falhou = (inicio) => { if (saude.ultimaResposta < inicio) { saude.fora = t
 
 /** Diz se o IXC está sem resposta. Só nesse caso, tenta uma leitura pequena por minuto para saber se voltou. */
 function semResposta() {
-  if (saude.fora && Date.now() - saude.ultimaConferencia > 55000) {
+  if (saude.fora && tokenAtual() && Date.now() - saude.ultimaConferencia > 55000) {
     saude.ultimaConferencia = Date.now();
     listar('cliente', { query: '0', oper: '>', rp: 1 }).catch(() => {});
   }
   return saude.fora;
 }
 
-function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo = 'POST', token, dependeDaOlt = false } = {}) {
+function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo = 'POST', dependeDaOlt = false } = {}) {
   // Listagens usam GET com corpo JSON + header ixcsoft:listar (forma já validada no IXC da JMS pelo mcp-isp)
   return new Promise((resolve, reject) => {
     if (!config.ixcConfigurado) {
-      return reject(new Error('IXC não configurado: preencha IXC_URL e IXC_TOKEN no arquivo .env'));
+      return reject(new Error('IXC não configurado: preencha IXC_URL no arquivo .env'));
     }
+    // Sempre o token de quem fez o pedido. Nunca o de outra pessoa
+    const token = tokenAtual();
+    if (!token) return reject(Object.assign(new Error('Falta o seu token do IXC. Peça ao administrador para cadastrar.'), { status: 403, semToken: true }));
     const url = new URL(`${config.ixcUrl}/webservice/v1/${caminho}`);
     const dados = JSON.stringify(corpo || {});
     const lib = url.protocol === 'http:' ? http : https;
@@ -40,7 +38,7 @@ function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo 
       port: url.port || undefined,
       path: url.pathname + url.search,
       headers: {
-        Authorization: credencial(token),
+        Authorization: `Basic ${Buffer.from(token).toString('base64')}`,
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(dados),
         ...(listar ? { ixcsoft: 'listar' } : {}),
@@ -57,7 +55,8 @@ function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo 
       res.on('end', () => {
         const texto = Buffer.concat(partes).toString('utf8');
         if (res.statusCode >= 400) {
-          return reject(Object.assign(new Error(`IXC respondeu HTTP ${res.statusCode}`), { detalhe: texto.slice(0, 2000) })); // detalhe: só para o registro de falhas
+          const recusado = [401, 403].includes(res.statusCode) ? '. O seu token do IXC pode estar errado, vencido ou sem permissão: fale com o administrador' : '';
+          return reject(Object.assign(new Error(`IXC respondeu HTTP ${res.statusCode}${recusado}`), { ixcStatus: res.statusCode, detalhe: texto.slice(0, 2000) })); // detalhe: só para o registro de falhas
         }
         try {
           resolve(JSON.parse(texto));
@@ -151,7 +150,7 @@ async function getBoletoBase64(idAreceber) {
 
 // Gravar na OLT demora: espera até 2 minutos
 function gravar(metodo, caminho, corpo) {
-  return requisicao(caminho, corpo, { metodo, timeoutMs: 120000, token: config.ixcTokenGravacao || undefined, dependeDaOlt: true });
+  return requisicao(caminho, corpo, { metodo, timeoutMs: 120000, dependeDaOlt: true });
 }
 
 // Botão "Potência/Resumo ONU": só lê, mas consulta a OLT na hora e pode demorar

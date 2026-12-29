@@ -121,6 +121,16 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await campo('input[name="senha"]', 'senha-teste-1234');
   await campo('input[name="confirma"]', 'senha-teste-1234');
   await clicar('form[data-acao="primeiro-acesso"] button[type="submit"]');
+  // Sem token do IXC: avisa, e o administrador cadastra na tela de usuários
+  await clicar('#falta-token [data-t="usuarios"]');
+  await clicar('[data-acao="usr-token"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'janela do token');
+  await campo('dialog [name="token"]', 'token-errado'); await clicar('dialog button[type="submit"]');
+  await aguardar(() => avaliar('/inválido/.test(document.querySelector("dialog .erro").textContent)'), 'token inválido');
+  await campo('dialog [name="token"]', `10:${'a'.repeat(64)}`); await clicar('dialog button[type="submit"]');
+  await aguardar(() => avaliar('/Cadastrado[\\s\\S]*usuário nº 10/.test(document.querySelector("main").textContent) && !document.querySelector("#falta-token")'), 'token cadastrado');
+  await clicar('[data-acao="usr-token-testar"]'); await aguardar(() => avaliar('/testado/.test(document.querySelector("main").textContent)'), 'token testado');
+  assert.equal(await avaliar('document.documentElement.innerHTML.includes("a".repeat(64))'), false, 'o token não volta para a página');
+  await clicar('[data-acao="menu"]');
   await clicar('[data-acao="tarefa"][data-t="atendimento"]');
   await opcao(1);
   await avancar('Consultar a cobertura');

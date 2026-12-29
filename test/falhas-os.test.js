@@ -33,10 +33,12 @@ test('falhas de OS no IXC guardam a causa sem dados do cliente nem travar o aten
   });
   ixc.listen(0, '127.0.0.1'); await once(ixc, 'listening');
   fs.cpSync(path.join(__dirname, '../src'), path.join(raiz, 'src'), { recursive: true });
-  fs.writeFileSync(path.join(raiz, '.env'), ['MODO=ixc', `IXC_URL=http://127.0.0.1:${ixc.address().port}`, 'IXC_TOKEN=1:x', 'GRAVACAO_OS=tela', 'IXC_OS_AGENDAMENTO=campos', 'IXC_TOKEN_OS=1:y',
+  fs.writeFileSync(path.join(raiz, '.env'), ['MODO=ixc', `IXC_URL=http://127.0.0.1:${ixc.address().port}`, 'IXC_TOKEN=1:x', 'GRAVACAO_OS=tela', 'IXC_OS_AGENDAMENTO=campos',
     'IXC_OS_SETOR=1', 'IXC_OS_FILIAL=1', 'IXC_OS_ORIGEM_ENDERECO=C', 'IXC_OS_PRIORIDADE=N', 'IXC_OS_TIPO=C', 'IXC_OS_ASSUNTOS=5', 'IXC_OS_TECNICOS=7'].join('\n'));
   const usuarios = require(path.join(raiz, 'src/usuarios.js'));
   const ordens = require(path.join(raiz, 'src/ordens.js'));
+  const { comToken } = require(path.join(raiz, 'src/acesso-ixc.js'));
+  for (const nome of ['abrirOs', 'agendarOs']) { const original = ordens[nome]; ordens[nome] = (...a) => comToken('1:y', () => original(...a)); }
   const falhas = require(path.join(raiz, 'src/falhas-os.js'));
   const armazenamento = require(path.join(raiz, 'src/armazenamento.js'));
   t.after(() => { armazenamento.fechar(); ixc.close(); ixc.closeAllConnections(); fs.rmSync(raiz, { recursive: true, force: true }); });

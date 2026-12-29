@@ -8,6 +8,8 @@ const servicos = require('./src/servicos');
 const opa = require('./src/opa');
 const autorizar = require('./src/autorizar');
 const usuarios = require('./src/usuarios');
+const acesso = require('./src/acesso-ixc');
+const permissoes = require('./src/permissoes-ixc');
 const andamento = require('./src/andamento');
 const incidentes = require('./src/incidentes');
 const cobertura = require('./src/cobertura');
@@ -77,7 +79,7 @@ const rotas = [
         modoLido: config.modo,
         chavesLidas: config.infoEnv.chavesLidas,
         ixcUrlPreenchido: Boolean(config.ixcUrl),
-        ixcTokenPreenchido: Boolean(config.ixcToken),
+        chaveTokensPreenchida: acesso.chavePronta(),
         aviso: config.infoEnv.aviso,
       },
     } : {}),
@@ -334,12 +336,34 @@ const rotas = [
 
   ['POST', /^\/api\/perfil$/, async (corpo, m, u) => ({ usuario: usuarios.mudarPerfil(u.usuario, { nome: corpo.nome, foto: corpo.foto }) })],
 
-  ['GET', /^\/api\/usuarios$/, async () => ({ usuarios: usuarios.listar(), perfis: usuarios.PERFIS, gravacao: autorizar.configuracao(), backup: backup.estado(), falhasOs: falhasOs.listar() }), 'admin'],
+  ['GET', /^\/api\/usuarios$/, async () => ({ usuarios: usuarios.listar(), perfis: usuarios.PERFIS, gravacao: autorizar.configuracao(), backup: backup.estado(), falhasOs: falhasOs.listar(), linhaChave: acesso.chavePronta() ? '' : acesso.linhaChave() }), 'admin'],
 
   ['POST', /^\/api\/usuarios$/, async (corpo, m, u) => {
+    // Token ruim não deixa um usuário pela metade: testa antes de criar
+    const token = corpo.tokenIxc ? usuarios.validarToken(corpo.tokenIxc, corpo.usuario) : '';
+    const teste = token ? await permissoes.testar(token) : null;
     const r = usuarios.criar({ usuario: corpo.usuario, nome: corpo.nome, perfil: corpo.perfil });
-    log(`USUÁRIO ${r.usuario.usuario} criado por ${u.usuario} (${r.usuario.perfilNome})`);
-    return r;
+    if (token) r.usuario = usuarios.guardarToken(r.usuario.usuario, token);
+    log(`USUÁRIO ${r.usuario.usuario} criado por ${u.usuario} (${r.usuario.perfilNome}, ${token ? 'com' : 'sem'} token do IXC)`);
+    return { ...r, teste };
+  }, 'admin'],
+
+  ['POST', /^\/api\/usuarios\/([a-z0-9._-]{1,30})\/token$/, async (corpo, m, u) => {
+    if (corpo.remover === true) {
+      log(`TOKEN DO IXC de ${m[1]} removido por ${u.usuario}`);
+      return { usuario: usuarios.guardarToken(m[1], null) };
+    }
+    const token = usuarios.validarToken(corpo.token, m[1]);
+    const teste = await permissoes.testar(token);
+    const usuario = usuarios.guardarToken(m[1], token);
+    log(`TOKEN DO IXC de ${m[1]} cadastrado por ${u.usuario}`);
+    return { usuario, teste };
+  }, 'admin'],
+
+  ['POST', /^\/api\/usuarios\/([a-z0-9._-]{1,30})\/testar-token$/, async (corpo, m) => {
+    const token = usuarios.tokenIxc(m[1]);
+    if (!token) throw erro('Este usuário ainda não tem token do IXC.');
+    return { teste: await permissoes.testar(token) };
   }, 'admin'],
 
   ['POST', /^\/api\/usuarios\/([a-z0-9._-]{1,30})$/, async (corpo, m, u) => {
@@ -356,6 +380,10 @@ const rotas = [
     return g;
   }, 'admin'],
 ];
+
+// O que funciona sem token do IXC: a conta, os usuários e o que fica só no painel. O resto consulta ou grava no IXC
+const SEM_IXC = /^\/api\/(status|senha|perfil|gravacao|dashboard|usuarios(\/.*)?|clientes\/\d+\/revogar|andamento(\/concluir|\/[a-f0-9]{16}\/(soltar|remarcar|passar|finalizar))?|incidentes(\/[a-f0-9-]{36}\/encerrar)?)$/;
+const faltaToken = (u) => Object.assign(erro(usuarios.pode(u, 'admin') ? 'Falta o seu token do IXC. Clique no seu nome, abra Usuários e cadastre.' : 'Falta o seu token do IXC. Peça ao administrador para cadastrar.', 403), { semToken: true });
 
 // ---------- proteção ----------
 // Só responde pelos endereços conhecidos: um site que aponte o próprio nome para esta máquina é recusado
@@ -441,6 +469,7 @@ async function tratarApi(req, res, url) {
     // Boleto em PDF (resposta binária)
     const mPdf = url.pathname.match(/^\/api\/boletos\/(\d+)\/pdf$/);
     if (req.method === 'GET' && mPdf) {
+      if (!u.temToken) throw faltaToken(u);
       usuarios.exigirConsulta(token, 'boleto', mPdf[1]);
       const pdf = await servicos.pdfDoBoleto(mPdf[1]);
       res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="boleto-${mPdf[1]}.pdf"`, 'Cache-Control': 'no-store' });
@@ -462,13 +491,14 @@ async function tratarApi(req, res, url) {
         const mensagensPermissao = { gravar: 'O seu perfil não grava ONU. Peça a alguém do Suporte/NOC.', incidentes: 'A confirmação e o encerramento de incidentes são feitos pelo Suporte/NOC ou Administrador.' };
         throw erro(mensagensPermissao[permissao] || 'Só o administrador pode fazer isso.', 403);
       }
+      if (!u.temToken && !SEM_IXC.test(url.pathname)) throw faltaToken(u);
       const entrada = metodo === 'POST' ? await lerCorpo(req, ['/api/andamento', '/api/perfil'].includes(url.pathname) ? 100000 : undefined) : url.searchParams; // o ponto do atendimento e a foto são maiores
       return json(res, 200, await fn(entrada, m, u, token));
     }
     return json(res, 404, { erro: 'Rota não encontrada' });
   } catch (e) {
     if (e.status !== 401) log('ERRO', url.pathname, `HTTP ${e.status || 502}`);
-    return json(res, e.status || 502, { erro: e.message, ...(e.identificacaoNecessaria ? { identificacaoNecessaria: true } : {}), ...(e.sessao === false ? { sessao: false } : {}) });
+    return json(res, e.status || 502, { erro: e.message, ...(e.identificacaoNecessaria ? { identificacaoNecessaria: true } : {}), ...(e.sessao === false ? { sessao: false } : {}), ...(e.semToken ? { semToken: true } : {}) });
   }
 }
 
@@ -500,7 +530,9 @@ const servidor = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/')) {
     const inicio = Date.now();
     res.on('finish', () => log(req.method, urlParaLog(url), res.statusCode, `${Date.now() - inicio}ms`));
-    return tratarApi(req, res, url);
+    // Tudo o que este pedido fizer no IXC sai com o token de quem está logado
+    const u = usuarios.daSessao(lerToken(req));
+    return acesso.comToken(u ? usuarios.tokenIxc(u.usuario) : '', () => tratarApi(req, res, url));
   }
   servirArquivo(res, url);
 });
@@ -528,10 +560,14 @@ servidor.listen(config.porta, '127.0.0.1', () => {
   console.log(`  .env:    ${config.infoEnv.encontrado ? config.infoEnv.arquivo : 'NÃO ENCONTRADO'} · MODO lido = "${config.modo}"`);
   if (config.infoEnv.aviso) console.log(`  ATENÇÃO: ${config.infoEnv.aviso}`);
   if (config.usarIxc && !config.ixcConfigurado) {
-    console.log('  ATENÇÃO: MODO=ixc mas IXC_URL/IXC_TOKEN não estão preenchidos no .env');
+    console.log('  ATENÇÃO: MODO=ixc mas IXC_URL não está preenchido no .env');
   }
+  if (config.usarIxc && !acesso.chavePronta()) console.log('  ATENÇÃO: falta CHAVE_TOKENS no .env. A tela Usuários mostra a linha para copiar');
+  if (config.tokensAntigos.length) console.log(`  AVISO:   ${config.tokensAntigos.join(', ')} não é mais usado: cada usuário tem o próprio token. Pode apagar do .env`);
   if (config.ixcIgnorarSsl) console.log('  ATENÇÃO: verificação de certificado SSL do IXC desligada (IXC_IGNORAR_SSL=true)');
   const ativos = usuarios.listar().filter((x) => x.ativo).length;
+  const semToken = usuarios.listar().filter((x) => x.ativo && !x.temToken).length;
+  if (semToken) console.log(`  ATENÇÃO: ${semToken} usuário(s) ativo(s) sem token do IXC não conseguem atender`);
   console.log(`  Usuários: ${usuarios.existeAlgum() ? `${ativos} ativo(s)` : 'nenhum — abra o painel NESTE computador para criar o administrador'}`);
   const g = autorizar.configuracao();
   console.log(`  Gravar:  ${g.modo === 'desligada' ? 'desligado (somente leitura)'
