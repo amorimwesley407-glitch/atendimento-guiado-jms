@@ -3372,10 +3372,27 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       ${botao}</div>`;
   }
 
+  const diaDoBackup = (d) => (d ? dataBr(d) : 'nenhuma ainda');
+  function painelBackup(b) {
+    const erro = (texto) => (texto ? `<div class="erro">A última tentativa falhou: ${esc(texto)}. O painel tenta de novo a cada hora.</div>` : '');
+    return `<div class="painel"><h3>Backup dos dados <span class="situacao ${b.local.erro || b.fora?.erro || !b.local.ultimo ? 'ocupada' : 'vaga'}">${b.local.erro || b.fora?.erro ? 'Com falha' : b.local.ultimo ? 'Em dia' : 'Sem cópia'}</span></h3>
+      <p>Neste computador: última cópia em <b>${esc(diaDoBackup(b.local.ultimo))}</b> (${b.local.copias} guardada(s)).<br><small>${esc(b.local.pasta)}</small></p>${erro(b.local.erro)}
+      ${b.fora ? `<p>Na outra pasta: última cópia em <b>${esc(diaDoBackup(b.fora.ultimo))}</b>.<br><small>${esc(b.fora.pasta)}</small></p>${erro(b.fora.erro)}`
+    : '<div class="aviso">Só existe cópia neste computador. Se o disco falhar, ela se perde junto. Preencha BACKUP_PASTA no .env com uma pasta de outro disco ou da rede.</div>'}</div>`;
+  }
+
+  // Para descobrir o que ajustar no IXC quando a OS não é aberta ou agendada
+  function painelFalhasOs(itens) {
+    if (!itens.length) return '';
+    return `<div class="painel"><h3>Falhas ao gravar OS no IXC <small>${itens.length === 20 ? 'últimas 20' : itens.length}</small></h3>
+      <div class="rolagem"><table class="tabela"><thead><tr><th>Quando</th><th>Tentativa</th><th>Contrato</th><th>Quem</th><th>O que o IXC respondeu</th></tr></thead><tbody>
+      ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${x.acao === 'agendar' ? 'Agendar' : 'Abrir'} · ${esc(x.estado)}</td><td>${esc(x.contrato)}${x.osId ? `<br><small>OS ${esc(x.osId)}</small>` : ''}</td><td>${esc(x.usuario)}</td><td>${esc(x.causa)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+
   function corpoUsuarios() {
     const u = st.usr;
     if (!u?.dados) return u?.erro ? `<div class="erro">${esc(u.erro)}</div>` : '<p class="carregando"><span class="spin"></span> Abrindo…</p>';
-    const { usuarios, perfis, gravacao } = u.dados;
+    const { usuarios, perfis, gravacao, backup, falhasOs } = u.dados;
     const f = u.form || {};
     const opcoesPerfil = (atual) => Object.entries(perfis).map(([k, v]) => `<option value="${k}" ${k === atual ? 'selected' : ''}>${esc(v)}</option>`).join('');
     const av = u.aviso;
@@ -3386,6 +3403,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       ${u.erroAcao ? `<div class="erro">${esc(u.erroAcao)}</div>` : ''}
       ${u.erro ? `<div class="erro">${esc(u.erro)}</div>` : ''}
       ${painelGravacaoAdmin(gravacao)}
+      ${backup ? painelBackup(backup) : ''}
+      ${painelFalhasOs(falhasOs || [])}
       <div class="painel"><h3>Equipe <small>${usuarios.filter((x) => x.ativo).length} ativo(s)</small></h3>
         <div class="rolagem"><table class="tabela"><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead><tbody>
         ${usuarios.map((x) => {

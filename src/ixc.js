@@ -57,7 +57,7 @@ function requisicao(caminho, corpo, { listar = false, timeoutMs = 20000, metodo 
       res.on('end', () => {
         const texto = Buffer.concat(partes).toString('utf8');
         if (res.statusCode >= 400) {
-          return reject(new Error(`IXC respondeu HTTP ${res.statusCode}`));
+          return reject(Object.assign(new Error(`IXC respondeu HTTP ${res.statusCode}`), { detalhe: texto.slice(0, 2000) })); // detalhe: só para o registro de falhas
         }
         try {
           resolve(JSON.parse(texto));

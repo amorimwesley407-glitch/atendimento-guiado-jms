@@ -103,7 +103,7 @@ minutos antes, com o painel aberto.
   Opa Suite que o atendente digitou. O nome e o CPF continuam só no IXC. Os atendimentos sem retorno também
   entram nesse registro ao serem finalizados.
 
-Na primeira abertura, o painel importa automaticamente `andamento.json` e `atendimentos.jsonl`, quando existentes, para o SQLite. Os arquivos originais são preservados como backup e não recebem novas gravações. Para copiar o banco com segurança, feche o painel antes de fazer o backup da pasta `dados/` (incluindo os arquivos auxiliares do SQLite, se existirem). Usuários e auditoria de ONUs continuam nos seus arquivos atuais.
+Na primeira abertura, o painel importa automaticamente `andamento.json` e `atendimentos.jsonl`, quando existentes, para o SQLite. Os arquivos originais são preservados como backup e não recebem novas gravações. O painel faz uma cópia diária sozinho (veja **Backup**). Para copiar a pasta `dados/` à mão, feche o painel antes. Usuários e auditoria de ONUs continuam nos seus arquivos atuais.
 
 ## Dashboard operacional
 
@@ -231,6 +231,20 @@ no resumo do atendimento e no histórico de autorizações.
 - Os usuários ficam em `dados/usuarios.json`, só com o hash da senha. Inclua a
   pasta `dados/` no backup.
 
+## Backup
+
+O painel copia a pasta `dados/` uma vez por dia, ao abrir ou na primeira hora do dia seguinte. As cópias
+ficam em `backups/AAAA-MM-DD` e as 30 mais novas são guardadas (`BACKUP_COPIAS`). O painel não precisa ser fechado.
+
+Para não perder tudo se o disco falhar, preencha `BACKUP_PASTA` no `.env` com uma pasta que já exista em
+**outro disco ou na rede**. O Administrador vê a última cópia e as falhas na tela **Usuários**.
+
+As cópias têm dados de clientes: proteja também essas pastas. O `.env` não é copiado, porque tem as chaves do IXC;
+guarde-o em separado.
+
+**Para restaurar:** feche o painel, renomeie `dados` para `dados-antiga`, copie a pasta do dia desejado para o lugar
+dela com o nome `dados` e abra o painel. O que foi feito depois daquela cópia não volta.
+
 ## Menu inicial
 
 O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
@@ -246,6 +260,8 @@ Na etapa **Agendar visita técnica (17)**, escolha **Preparar abertura de OS**. 
 No modo simulado, a OS criada e os agendamentos são persistidos no SQLite e aparecem nas consultas de OS, agenda e linha do tempo após reiniciar o painel. No IXC real, mantenha `GRAVACAO_OS=desligada` até validar os campos da instalação. Para habilitar, use `GRAVACAO_OS=tela`, um token exclusivo com permissão de inclusão e os valores verificados de setor, filial (fallback), origem do endereço, prioridade e tipo, além das listas de IDs de assuntos e responsáveis permitidos (veja `.env.example`). O agendamento real tem uma habilitação adicional, `IXC_OS_AGENDAMENTO=campos`, a ser usada somente após validar que a instalação aceita a criação e atualização com `status=AG`, `data_agenda` e `data_agenda_final`. O painel relê os campos após a gravação e só confirma quando os horários e o técnico coincidem. A documentação oficial descreve a ação de agendamento e o vínculo do responsável ao setor. [Documentação de cadastro de OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-sistema/suporte/ordens-de-servicos/cadastro-de-ordem-de-servico.html) · [Agendar OS](https://wiki-erp.ixcsoft.com.br/documentacao/guias-tutoriais/estoque-e-ordem-de-servico/acoes-em-ordens-de-servicos) · [Campos da OS](https://wiki-erp.ixcsoft.com.br/documentacao/menu-ferramentas/ferramentas/query-builder/query-builder---formularios-pivot-e-campos-parte-4).
 
 Cada tentativa real é registrada no SQLite antes do envio e só é confirmada após reler o cadastro. Se o resultado for incerto, confira a OS no IXC e informe seu número manualmente. O painel evita repetir a gravação automaticamente. O relato completo da OS real fica no IXC; a auditoria local guarda identificadores, responsável, período e estado da tentativa.
+
+Quando o IXC recusa ou não confirma uma OS, o motivo fica em `dados/falhas-os.jsonl`, sem CPF nem telefone. O Administrador vê as últimas 20 na tela **Usuários**.
 
 ### Autorizar ONU
 
@@ -321,6 +337,8 @@ src/env.js         leitura do .env
 src/usuarios.js    usuários, perfis, senhas e sessões
 src/autorizar.js   autorização de ONU
 src/ordens.js      abertura confirmada de OS e controle de duplicidade
+src/falhas-os.js   motivo das falhas de OS no IXC
+src/backup.js      cópia diária da pasta dados/
 src/ixc.js         cliente da API do IXC (Basic + header ixcsoft:listar)
 src/mock.js        dados simulados no formato do IXC
 src/servicos.js    regras: busca, resumo do contrato, diagnóstico, Pix, boleto

@@ -67,6 +67,11 @@ const config = {
     assuntos: (process.env.IXC_OS_ASSUNTOS || '').split(',').map((s) => s.trim()).filter(Boolean),
     tecnicos: (process.env.IXC_OS_TECNICOS || '').split(',').map((s) => s.trim()).filter(Boolean),
   },
+  // Cópia diária da pasta dados/ (src/backup.js)
+  backup: {
+    pasta: (process.env.BACKUP_PASTA || '').trim(),
+    copias: Math.max(1, Math.floor(Number(process.env.BACKUP_COPIAS)) || 30),
+  },
   // Opa Suite: só para conferir o protocolo do atendimento (src/opa.js)
   opaUrl: (process.env.OPA_BASE_URL || '').trim().replace(/\/+$/, '').replace(/\/api\/v1$/i, ''),
   opaToken: (process.env.OPA_TOKEN || '').trim(),

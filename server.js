@@ -12,6 +12,8 @@ const andamento = require('./src/andamento');
 const incidentes = require('./src/incidentes');
 const ordens = require('./src/ordens');
 const ticketsGuiados = require('./src/atendimentos-ixc');
+const backup = require('./src/backup');
+const falhasOs = require('./src/falhas-os');
 const { validarFluxo, opcoesEstatisticas } = require('./src/validar-fluxo');
 
 const PUBLICO = path.join(__dirname, 'public');
@@ -322,7 +324,7 @@ const rotas = [
 
   ['POST', /^\/api\/perfil$/, async (corpo, m, u) => ({ usuario: usuarios.mudarPerfil(u.usuario, { nome: corpo.nome, foto: corpo.foto }) })],
 
-  ['GET', /^\/api\/usuarios$/, async () => ({ usuarios: usuarios.listar(), perfis: usuarios.PERFIS, gravacao: autorizar.configuracao() }), 'admin'],
+  ['GET', /^\/api\/usuarios$/, async () => ({ usuarios: usuarios.listar(), perfis: usuarios.PERFIS, gravacao: autorizar.configuracao(), backup: backup.estado(), falhasOs: falhasOs.listar() }), 'admin'],
 
   ['POST', /^\/api\/usuarios$/, async (corpo, m, u) => {
     const r = usuarios.criar({ usuario: corpo.usuario, nome: corpo.nome, perfil: corpo.perfil });
@@ -524,4 +526,5 @@ servidor.listen(config.porta, '127.0.0.1', () => {
   }
   fluxo.avisos.forEach((a) => console.log(`  Aviso:   ${a}`));
   console.log('');
+  backup.iniciar();
 });

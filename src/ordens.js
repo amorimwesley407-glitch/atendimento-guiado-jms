@@ -5,12 +5,16 @@ const usuarios = require('./usuarios');
 const { abrir } = require('./armazenamento');
 const agendaOs = require('./agenda-os');
 const ticketsGuiados = require('./atendimentos-ixc');
+const falhasOs = require('./falhas-os');
 
 const emCurso = new Set();
 const erro = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const id = (v) => /^[1-9]\d{0,14}$/.test(String(v || '')) ? String(v) : '';
 const texto = (v, max) => String(v ?? '').trim().slice(0, max);
 const agora = () => new Date().toISOString();
+const causaDe = (e) => [e.message, e.detalhe].filter(Boolean).join(' — ');
+// Quais campos o IXC guardou diferente do que foi pedido
+const divergencias = (lida, pedido) => Object.entries(pedido).filter(([k, v]) => String(lida?.[k] ?? '') !== String(v ?? '')).map(([k, v]) => `${k}: pedido "${v}", no IXC "${lida?.[k] ?? ''}"`).join('; ');
 
 function situacao() {
   if (!config.usarIxc) return { habilitada: true, agendaHabilitada: true, simulada: true };
@@ -182,17 +186,19 @@ async function agendarOs(contrato, corpo, usuario, token) {
       return { estado: 'confirmada', osId, agendada: true, agendamento: agenda, idTecnico: tecnico.id, periodo: agenda.periodo };
     }
     salvarAgenda(registro);
+    const anotar = (estado, causa) => falhasOs.registrar({ acao: 'agendar', estado, contrato, osId, usuario: usuario.usuario, causa });
     try {
       const { id: _, ...cadastro } = atual;
       const resposta = await servicos.fonte.requisicao(`su_oss_chamado/${osId}`, { ...cadastro, ...campos }, { metodo: 'PUT', token: config.os.token });
-      if (resposta?.type === 'error') { salvarAgenda({ ...registro, estado: 'recusada' }); throw erro('O IXC recusou o agendamento. Confira os dados.'); }
+      if (resposta?.type === 'error') { salvarAgenda({ ...registro, estado: 'recusada' }); anotar('recusada', resposta.message); throw erro('O IXC recusou o agendamento. Confira os dados.'); }
       const leitura = (await servicos.fonte.listar('su_oss_chamado', { query: osId, oper: '=', rp: 1 })).registros[0];
-      if (!leitura || String(leitura.id) !== osId || String(leitura.id_cliente) !== dados.idCliente || !agendaOs.confere(leitura, agenda, tecnico.id)) throw new Error('Agendamento não confirmado');
+      if (!leitura || String(leitura.id) !== osId || String(leitura.id_cliente) !== dados.idCliente || !agendaOs.confere(leitura, agenda, tecnico.id)) throw new Error(leitura ? `O IXC não guardou o agendamento como pedido. ${divergencias(leitura, { id: osId, id_cliente: dados.idCliente, ...campos })}` : 'A OS não foi encontrada na releitura');
       salvarAgenda({ ...registro, estado: 'confirmada' });
       return { estado: 'confirmada', osId, agendada: true, agendamento: agenda, idTecnico: tecnico.id, periodo: agenda.periodo };
     } catch (e) {
       if (buscarAgenda(osId)?.estado === 'recusada') throw e;
       salvarAgenda({ ...registro, estado: 'incerta' });
+      anotar('incerta', causaDe(e));
       return { estado: 'incerta', osId, agendada: false, motivo: 'O agendamento não foi confirmado pelo IXC. Confira a OS antes de tentar novamente.' };
     }
   } finally { if (liberar) liberar(); emCurso.delete(chaveOs); }
@@ -249,21 +255,28 @@ async function abrirOs(contrato, corpo, usuario, token) {
     if (registroConcorrente && registroConcorrente.estado !== 'recusada') return publico(registroConcorrente);
     if (!config.usarIxc) return simular(registro, payload);
     salvar(registro); // A tentativa é persistida antes de qualquer gravação externa.
+    const anotar = (estado, causa, osId) => falhasOs.registrar({ acao: 'abrir', estado, contrato, osId, usuario: usuario.usuario, causa });
+    let osId = '';
     try {
       const c = config.os;
       const resposta = await servicos.fonte.requisicao('su_oss_chamado', { ...payload, id_filial: dados.filial, setor: c.setor, origem_endereco: c.origemEndereco, prioridade: c.prioridade, tipo: c.tipo }, { metodo: 'POST', token: c.token });
       if (resposta?.type === 'error') {
         const recusada = { ...registro, estado: 'recusada', motivo: 'O IXC recusou a OS. Confira o assunto e a configuração antes de tentar novamente.' };
-        salvar(recusada); return publico(recusada);
+        salvar(recusada); anotar('recusada', resposta.message); return publico(recusada);
       }
-      const osId = id(resposta?.id || resposta?.id_os);
+      osId = id(resposta?.id || resposta?.id_os);
+      if (!osId) throw new Error(`O IXC respondeu sem o número da OS: ${typeof resposta === 'string' ? resposta : JSON.stringify(resposta)}`);
       const leitura = osId && (await servicos.fonte.listar('su_oss_chamado', { query: osId, oper: '=', rp: 1 })).registros[0];
-      if (!leitura || String(leitura.id) !== osId || String(leitura.id_cliente) !== dados.idCliente || String(leitura.id_login) !== login.id || String(leitura.id_contrato_kit) !== contrato) throw erro('Não foi possível confirmar o cadastro da OS.');
+      if (!leitura || String(leitura.id) !== osId || String(leitura.id_cliente) !== dados.idCliente || String(leitura.id_login) !== login.id || String(leitura.id_contrato_kit) !== contrato) throw new Error(leitura ? `O IXC guardou a OS diferente do pedido. ${divergencias(leitura, { id: osId, id_cliente: dados.idCliente, id_login: login.id, id_contrato_kit: contrato })}` : 'A OS não foi encontrada na releitura');
       const agendada = Boolean(agendamento && agendaOs.confere(leitura, agendamento, tecnico.id));
-      if (agendamento && !agendada) salvarAgenda({ ...registro, osId, estado: 'incerta' });
+      if (agendamento && !agendada) {
+        salvarAgenda({ ...registro, osId, estado: 'incerta' });
+        anotar('sem agendamento', `A OS foi criada, mas não com o horário pedido. ${divergencias(leitura, agendaOs.campos(agendamento, tecnico.id))}`, osId);
+      }
       const final = { ...registro, estado: 'confirmada', osId, agendada, ...(agendamento && !agendada ? { motivo: 'OS criada, mas o agendamento não foi confirmado. Confira a OS no IXC.' } : {}) };
       salvar(final); return publico(final);
-    } catch {
+    } catch (e) {
+      anotar('incerta', causaDe(e), osId);
       const incerta = { ...registro, estado: 'incerta', motivo: 'O IXC pode ter recebido a solicitação. Confira as OS do cliente antes de informar o número manualmente.' };
       salvar(incerta); return publico(incerta);
     }
