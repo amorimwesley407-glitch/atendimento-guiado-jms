@@ -31,8 +31,9 @@ function validarFluxo(arquivo = ARQUIVO) {
   let cobranca;
   let comercial;
   let mudanca;
+  let cobertura;
   try {
-    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento, REGRAS_COBRANCA: cobranca, COMERCIAL: comercial, REGRAS_MUDANCA: mudanca } = carregar(arquivo));
+    ({ FLUXO: fluxo, ETAPAS: etapas, MENU: menu, PROCESSOS_ONU: processos, REGRAS_CANCELAMENTO: cancelamento, REGRAS_COBRANCA: cobranca, COMERCIAL: comercial, REGRAS_MUDANCA: mudanca, REGRAS_COBERTURA: cobertura } = carregar(arquivo));
   } catch (e) {
     const linha = String(e.stack || '').match(/flows\.js:(\d+)/);
     return { erros: [`flows.js não abre${linha ? ` (linha ${linha[1]})` : ''}: ${e.message}`], avisos, telas: 0 };
@@ -78,6 +79,10 @@ function validarFluxo(arquivo = ARQUIVO) {
   if (!Array.isArray(comercial?.vencimentos) || !comercial.vencimentos.length || comercial.vencimentos.some((d) => !(Number.isInteger(d) && d >= 1 && d <= 31))) erros.push('Comercial: "vencimentos" precisa ser uma lista de dias, de 1 a 31');
   if (!comercial?.textoMulta) erros.push('Comercial: falta o "textoMulta"');
 
+  for (const k of ['textoCheia', 'pedirLocalizacao']) if (!cobertura?.[k]) erros.push(`Cobertura: falta o "${k}" (window.REGRAS_COBERTURA)`);
+  for (const t of Object.values(fluxo).filter((x) => ['cobertura', 'mudancaEndereco'].includes(x.tipo))) {
+    for (const r of ['tem', 'nao']) if (t.opcoes?.filter((o) => o.cobertura === r).length !== 1) erros.push(`Tela ${t.num}: precisa de uma opção com cobertura "${r}"`);
+  }
   if (!mudanca?.textoCusto) erros.push('Mudança de endereço: falta o "textoCusto" (window.REGRAS_MUDANCA)');
 
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);

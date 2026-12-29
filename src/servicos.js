@@ -738,8 +738,8 @@ async function buscarCaixas(termo) {
   return { caixas: [...new Map(achadas.map((c) => [c.id, c])).values()] };
 }
 
-// Quem ocupa cada porta da caixa: pelas ONUs cadastradas e pelos logins com porta reservada
-async function portasOcupadas(idCaixa) {
+// Portas em uso: pelas ONUs cadastradas e pelos logins com porta reservada
+async function portasEmUso(idCaixa) {
   const [onus, reservas] = await Promise.all([
     fonte.listar('radpop_radio_cliente_fibra', { qtype: 'radpop_radio_cliente_fibra.id_caixa_ftth', query: idCaixa, oper: '=', rp: 256 }),
     // Nem toda versão do IXC tem a caixa no login: se falhar, vale só o cadastro das ONUs
@@ -753,6 +753,12 @@ async function portasOcupadas(idCaixa) {
     if (ocupadas.some((x) => x.idLogin === String(l.id))) continue;
     ocupadas.push({ porta: String(l.ftth_porta), idLogin: String(l.id), idContrato: idOuNull(l.id_contrato), login: l.login, onu: null });
   }
+  return { ocupadas, semPorta: onus.registros.filter((x) => !idOuNull(x.porta_ftth)).length };
+}
+
+// Quem ocupa cada porta da caixa
+async function portasOcupadas(idCaixa) {
+  const { ocupadas } = await portasEmUso(idCaixa);
   // Nome do login e situação do contrato; se uma consulta falhar, a porta continua ocupada
   const um = async (tabela, id) => (id ? (await fonte.listar(tabela, { query: id, oper: '=', rp: 1 }).catch(() => ({ registros: [] }))).registros[0] : null);
   await Promise.all(ocupadas.map(async (x) => {
@@ -929,8 +935,8 @@ async function pdfDoBoleto(idAreceber) {
 const ixcSemResposta = () => Boolean(fonte.semResposta?.());
 
 module.exports = {
-  ixcSemResposta, estadoSessao, eventosCliente,
+  ixcSemResposta, usaEnderecoDoCliente, estadoSessao, eventosCliente,
   buscarClientes, clienteParaIdentificacao, mapCliente, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, agendaDoDia, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
-  conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, buscarLogins, sugerirLogins, nomesDosLogins, loginPorId, fonte,
+  conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, portasEmUso, buscarLogins, sugerirLogins, nomesDosLogins, loginPorId, fonte,
 };

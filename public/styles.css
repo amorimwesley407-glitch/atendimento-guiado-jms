@@ -354,6 +354,10 @@ button.hora[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--tinta); }
 }
 .primario { background: var(--tinta); color: #fff; box-shadow: 0 1px 2px rgba(14, 26, 43, .2), inset 0 1px 0 rgba(255, 255, 255, .08); }
 .primario:disabled { background: #dfe3e9; color: var(--sutil); box-shadow: none; cursor: not-allowed; }
+#cobertura-resultado + form { margin-top: 20px; }
+.detalhes-rede { margin-top: 12px; }
+.detalhes-rede summary { cursor: pointer; color: var(--suave); font-size: 14px; }
+#cobertura-resultado + .mini { margin-top: 14px; }
 .secundario { background: var(--superficie); color: var(--texto); box-shadow: var(--sombra-1); }
 .secundario:disabled { opacity: .5; cursor: default; }
 .opcao:disabled { opacity: .6; cursor: not-allowed; }

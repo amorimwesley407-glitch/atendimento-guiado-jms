@@ -10,6 +10,7 @@ const autorizar = require('./src/autorizar');
 const usuarios = require('./src/usuarios');
 const andamento = require('./src/andamento');
 const incidentes = require('./src/incidentes');
+const cobertura = require('./src/cobertura');
 const ordens = require('./src/ordens');
 const ticketsGuiados = require('./src/atendimentos-ixc');
 const backup = require('./src/backup');
@@ -196,6 +197,9 @@ const rotas = [
   }],
 
   ['GET', /^\/api\/caixas\/(\d+)\/portas$/, async (q, m) => servicos.portasOcupadas(m[1])],
+
+  // POST para a localização do cliente não ficar em endereço de página nem em registro
+  ['POST', /^\/api\/cobertura$/, async (corpo) => (corpo?.cep !== undefined ? cobertura.consultarCep(corpo.cep) : cobertura.consultar(corpo?.local))],
 
   ['GET', /^\/api\/logins$/, async (q) => {
     const termo = (q.get('busca') || '').trim();

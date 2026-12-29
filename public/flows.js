@@ -43,6 +43,23 @@ window.REGRAS_CANCELAMENTO = {
   multaEquipamento: 500, // não devolvido ou danificado, em reais
 };
 
+// Consulta de cobertura (telas 19 e 50). A distância máxima fica em COBERTURA_METROS, no .env.
+window.REGRAS_COBERTURA = {
+  pedirLocalizacao: 'Para eu confirmar a cobertura, pode me enviar a localização da casa pelo WhatsApp?',
+  textoCheia: 'A disponibilidade no local é confirmada pelo técnico no dia da visita.',
+};
+
+// A fala acompanha o resultado da consulta (telas 19 e 50). Pelo CEP só se sabe que a rua é atendida: não promete a casa.
+function falaCobertura(st, tela, { inicio, dados }) {
+  const c = st.campos?.[tela === 's19' ? 'vd_cob' : 'me_cob'];
+  const escolhida = window.FLUXO[tela].opcoes[st.selecao?.[tela]];
+  if (escolhida && !escolhida.cobertura) return `Vou pedir para a equipe verificar o seu endereço e retornamos para você. ${dados}`;
+  if (!c) return inicio;
+  if (['tem', 'cheia'].includes(c.situacao)) return `Boa notícia: já atendemos ${c.origem === 'cep' ? 'essa rua' : 'essa região'}! ${window.REGRAS_COBERTURA.textoCheia} ${dados}`;
+  if (c.situacao === 'nao') return 'Obrigado pela informação! Só um instante, já te passo o resultado da consulta.';
+  return window.REGRAS_COBERTURA.pedirLocalizacao;
+}
+
 // Mudança de endereço (telas 50 a 54). Regra vista num atendimento de 28/12/2026: se passar a ter taxa, altere aqui.
 window.REGRAS_MUDANCA = {
   textoCusto: 'A mudança de endereço não tem custo.',
@@ -548,27 +565,30 @@ window.FLUXO = {
   // ---------------- MUDANÇA DE ENDEREÇO (a OS abre pelo painel quando GRAVACAO_OS está liberada; o endereço do contrato é trocado no IXC) ----------------
   s50: {
     num: '50', etapa: 4, area: 'Mudança de endereço', titulo: 'Endereço novo e cobertura', tipo: 'mudancaEndereco',
-    fala: 'Vamos cuidar da sua mudança. Pode me passar o endereço novo completo, com o número da casa, o bairro e o CEP? Vou verificar se temos cobertura no local.',
-    aviso: 'O painel não consulta a cobertura. Confira do jeito que a JMS já faz hoje, antes de combinar a visita.',
+    fala: (st) => falaCobertura(st, 's50', {
+      inicio: 'Vamos cuidar da sua mudança. Qual é o CEP do endereço novo? Vou verificar se temos cobertura no local.',
+      dados: 'Para continuar, me passe o endereço novo completo, com o número da casa e o bairro.',
+    }),
     info: (st) => [['Endereço atual', st.resumo?.contrato?.endereco || st.contrato?.endereco || '—']],
+    camposTitulo: 'Endereço novo',
     campos: [
       { id: 'me_endereco', label: 'Rua e número', placeholder: 'Ex.: Rua das Flores, 120', obrigatorio: true },
       { id: 'me_bairro', label: 'Bairro e cidade', placeholder: 'Ex.: Centro, Osasco', obrigatorio: true },
       { id: 'me_cep', label: 'CEP', placeholder: 'Ex.: 06000-000', obrigatorio: true, digitos: [8, 8], falta: 'Confira o CEP: são 8 números.' },
       { id: 'me_complemento', label: 'Complemento ou referência (opcional)', placeholder: 'Ex.: casa 2, perto do mercado' },
     ],
-    opcoesTitulo: 'Resultado da cobertura',
+    opcoesTitulo: 'Próximo passo',
     opcoes: [
-      { label: 'Tem cobertura', desc: 'Explicar as condições da mudança', next: 's51', resultado: '' },
-      { label: 'Não tem cobertura', desc: 'Ver o que o cliente prefere fazer', next: 's54', resultado: '' },
+      { cobertura: 'tem', label: 'Tem cobertura', desc: 'Explicar as condições da mudança', next: 's51', resultado: '' },
+      { cobertura: 'nao', label: 'Não tem cobertura', desc: 'Ver o que o cliente prefere fazer', next: 's54', resultado: '' },
       { label: 'Precisa verificar', desc: 'Encaminhar à equipe responsável, sem prometer', next: 's45', resultado: '' },
     ],
-    botao: 'Registrar cobertura',
+    botao: 'Continuar',
   },
 
   s51: {
     num: '51', etapa: 4, area: 'Mudança de endereço', titulo: 'Explicar as condições', tipo: 'mudancaCondicoes',
-    fala: () => `Boa notícia: temos cobertura no endereço novo. ${window.REGRAS_MUDANCA.textoCusto} Você só precisa levar o aparelho da internet, com a fonte de energia. O técnico faz o cabeamento no local. Podemos marcar?`,
+    fala: () => `Boa notícia: atendemos a região do endereço novo. ${window.REGRAS_COBERTURA.textoCheia} ${window.REGRAS_MUDANCA.textoCusto} Você só precisa levar o aparelho da internet, com a fonte de energia. O técnico faz o cabeamento no local. Podemos marcar?`,
     aviso: 'Se o cliente também quiser trocar de plano, ou se houver dúvida sobre valores, confirme com o responsável antes de prometer.',
     info: (st) => [['Plano atual', st.contrato?.plano || '—'], ['Endereço novo', [st.campos?.me_endereco, st.campos?.me_bairro].filter(Boolean).join(' · ') || '—']],
     opcoesTitulo: 'Resposta do cliente',
@@ -615,12 +635,17 @@ window.FLUXO = {
   },
 
   s54: {
-    num: '54', etapa: 4, area: 'Mudança de endereço', titulo: 'Endereço novo sem cobertura',
+    num: '54', etapa: 4, area: 'Mudança de endereço', titulo: 'Endereço novo sem cobertura', tipo: 'mudancaSemCobertura',
     fala: 'Neste momento não temos cobertura no endereço novo. Quero ver com você o que fica melhor para o seu contrato.',
     aviso: 'Não prometa data de cobertura nem isenção de multa. Se o cliente perguntar sobre valores, confirme com o responsável.',
+    camposTitulo: 'Endereço novo, para o responsável analisar',
+    campos: [
+      { id: 'me_endereco', label: 'Rua e número', placeholder: 'Ex.: Rua das Flores, 120', obrigatorio: true },
+      { id: 'me_bairro', label: 'Bairro e cidade', placeholder: 'Ex.: Centro, Osasco', obrigatorio: true },
+    ],
     opcoesTitulo: 'O que o cliente prefere?',
     opcoes: [
-      { label: 'Falar com o responsável', desc: 'Encaminhar para analisar as opções', next: 's45', resultado: '' },
+      { pedeDados: true, label: 'Falar com o responsável', desc: 'Encaminhar para analisar as opções', next: 's45', resultado: '' },
       { label: 'Manter no endereço atual', desc: 'Registrar e finalizar, sem alterar o contrato', next: 's46', resultado: 'Pedido concluído' },
       { label: 'Cancelar o contrato', desc: 'Abrir o procedimento de cancelamento', next: 's42', resultado: '' },
     ],
@@ -630,32 +655,43 @@ window.FLUXO = {
   // ---------------- COMERCIAL (o painel não grava: prospecção, cadastro, contrato e OS são feitos no IXC) ----------------
   s19: {
     num: '19', etapa: 4, area: 'Comercial', titulo: 'Consultar a cobertura', tipo: 'cobertura',
-    fala: 'Que bom que entrou em contato! Pode me informar seu nome e o endereço completo? Vou verificar se temos cobertura para atender você.',
-    aviso: 'O painel não consulta a cobertura. Confira do jeito que a JMS já faz hoje e marque o resultado.',
+    fala: (st) => falaCobertura(st, 's19', {
+      inicio: 'Que bom que entrou em contato! Qual é o CEP do endereço onde você quer a internet? Vou verificar se temos cobertura.',
+      dados: 'Para continuar, me passe seu nome, o telefone e o endereço completo, com o número.',
+    }),
+    camposTitulo: 'Dados do cliente',
     campos: [
       { id: 'vd_nome', label: 'Nome', placeholder: 'Nome completo', obrigatorio: true },
       { id: 'vd_telefone', label: 'Telefone com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, minDigitos: 10 },
       { id: 'vd_endereco', label: 'Rua e número', placeholder: 'Ex.: Rua das Flores, 120', obrigatorio: true },
       { id: 'vd_bairro', label: 'Bairro e cidade', placeholder: 'Ex.: Centro, Osasco', obrigatorio: true },
-      { id: 'vd_complemento', label: 'CEP, complemento ou referência (opcional)', placeholder: 'Ex.: 06000-000, casa 2, perto do mercado' },
+      { id: 'vd_cep', label: 'CEP', placeholder: 'Ex.: 06000-000', obrigatorio: true, digitos: [8, 8], falta: 'Confira o CEP: são 8 números.' },
+      { id: 'vd_complemento', label: 'Complemento ou referência (opcional)', placeholder: 'Ex.: casa 2, perto do mercado' },
     ],
-    opcoesTitulo: 'Resultado da cobertura',
+    opcoesTitulo: 'Próximo passo',
     salvarComo: 'venda',
     opcoes: [
-      { valor: 'novo', label: 'Tem cobertura', desc: 'Entender o uso e apresentar os planos', next: 's21', resultado: '' },
-      { valor: 'novo', label: 'Não tem cobertura', desc: 'Registrar o interesse', next: 's20', resultado: '' },
+      { valor: 'novo', cobertura: 'tem', label: 'Tem cobertura', desc: 'Entender o uso e apresentar os planos', next: 's21', resultado: '' },
+      { valor: 'novo', cobertura: 'nao', label: 'Não tem cobertura', desc: 'Registrar o interesse', next: 's20', resultado: '' },
       { valor: 'novo', label: 'Precisa de análise', desc: 'Encaminhar para a equipe de rede, sem prometer', next: 's45', resultado: '' },
     ],
-    botao: 'Registrar cobertura',
+    botao: 'Continuar',
   },
 
   s20: {
-    num: '20', etapa: 4, area: 'Comercial', titulo: 'Endereço sem cobertura',
+    num: '20', etapa: 4, area: 'Comercial', titulo: 'Endereço sem cobertura', tipo: 'semCobertura',
     fala: 'Neste momento ainda não temos disponibilidade nesse endereço. Posso registrar seu interesse para que nossa equipe avise se a cobertura chegar à sua região?',
     aviso: 'Não prometa data nem expansão da rede.',
+    camposTitulo: 'Dados para avisar o cliente',
+    campos: [
+      { id: 'vd_nome', label: 'Nome', placeholder: 'Nome completo', obrigatorio: true },
+      { id: 'vd_telefone', label: 'Telefone com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, minDigitos: 10 },
+      { id: 'vd_endereco', label: 'Rua e número', placeholder: 'Ex.: Rua das Flores, 120', obrigatorio: true },
+      { id: 'vd_bairro', label: 'Bairro e cidade', placeholder: 'Ex.: Centro, Osasco', obrigatorio: true },
+    ],
     opcoesTitulo: 'O cliente aceita ser avisado?',
     opcoes: [
-      { label: 'Sim, quer ser avisado', desc: 'Registrar o interesse no IXC', next: 's46', resultado: 'Pedido concluído',
+      { pedeDados: true, label: 'Sim, quer ser avisado', desc: 'Registrar o interesse no IXC', next: 's46', resultado: 'Pedido concluído',
         checks: ['Interesse registrado na prospecção do IXC, com nome, telefone e endereço'] },
       { label: 'Não', desc: 'Agradecer e finalizar', next: 's46', resultado: 'Pedido concluído' },
     ],

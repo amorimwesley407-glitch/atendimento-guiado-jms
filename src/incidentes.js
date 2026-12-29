@@ -147,4 +147,4 @@ function doContrato(conexao) {
   return [...confirmados, ...suspeitas];
 }
 
-module.exports = { agrupar, gruposDaFibra, atualizar, estado, confirmar, encerrar, doContrato };
+module.exports = { listarTudo, agrupar, gruposDaFibra, atualizar, estado, confirmar, encerrar, doContrato };

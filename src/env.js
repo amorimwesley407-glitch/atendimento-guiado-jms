@@ -55,6 +55,8 @@ const config = {
     serial: (process.env.ONU_TESTE_SERIAL || '').trim().toUpperCase(),
     login: (process.env.ONU_TESTE_LOGIN || '').trim(),
   },
+  // Distância máxima, em metros e em linha reta, entre a casa e a caixa
+  coberturaMetros: Number(process.env.COBERTURA_METROS) > 0 ? Number(process.env.COBERTURA_METROS) : 500,
   os: {
     agendamento: (process.env.IXC_OS_AGENDAMENTO || 'desligado').trim().toLowerCase(),
     modo: (process.env.GRAVACAO_OS || 'desligada').trim().toLowerCase(),

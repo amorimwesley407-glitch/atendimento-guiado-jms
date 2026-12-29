@@ -152,7 +152,7 @@ grava o acordo: isso é feito no IXC. Os dois criam um retorno para conferir o p
 
 Em **Atendimento guiado > Quero contratar**: cobertura, uso, planos, análise de crédito, condições
 e instalação, com as mensagens prontas para o cliente. Quem já é cliente entra por **Contratação**.
-O atendente consulta cobertura e crédito pelo procedimento vigente e registra o resultado no roteiro.
+O atendente consulta o crédito pelo procedimento vigente e registra o resultado no roteiro.
 Prospecção, cadastro e contrato são feitos no IXC. Para contratos já identificados, a opção
 **Instalação / verificação de assinatura** nas telas 48 e 49 simula a abertura do atendimento,
 as tarefas iniciais do processo 4 e o agendamento da OS de instalação.
@@ -160,6 +160,30 @@ as tarefas iniciais do processo 4 e o agendamento da OS de instalação.
 Planos, preços e vencimentos ficam em `window.COMERCIAL`, no `public/flows.js`. Os
 preços são os do site da JMS em 28/12/2026: se o site mudar, altere aqui também. O CPF digitado fica só no rascunho da aba ou,
 se houver retorno agendado, em `dados/atendimentos.sqlite`. No resumo ele vai mascarado.
+
+## Consulta de cobertura
+
+Nas telas 19 (venda) e 50 (mudança de endereço), a consulta vem primeiro; a resposta vem marcada e o cadastro só aparece se houver cobertura ou se a equipe for verificar.
+Sem cobertura, os dados são pedidos na tela seguinte, só se o cliente quiser ser avisado. Há duas formas:
+
+**Pelo CEP:** o painel procura no IXC os clientes desse CEP e as caixas em que estão ligados. Achou: tem
+cobertura. Se ninguém é atendido no CEP, ou se ele cobre uma área grande, o painel não conclui nada e pede
+a localização. No modo simulado: `06010-000` (tem), `06030-000` (caixa cheia), `06040-000` (área grande)
+e `06999-000` (ninguém no CEP).
+
+**Pela localização:** o atendente cola o que o cliente mandou, os números ou um link de mapa com o ponto
+exato. O painel mede a distância em linha reta até as caixas
+do IXC e mostra as mais próximas, com as portas livres. É só leitura, e a localização não vai para
+nenhum serviço de mapa.
+
+- Caixa até `COBERTURA_METROS` (500, no `.env`): tem cobertura.
+- Todas as próximas cheias: segue, com aviso para a rede. A certeza vem na instalação.
+- Nenhuma caixa nessa distância: não tem cobertura, ou o atendente pede para verificar.
+
+Links curtos (`maps.app.goo.gl`) não trazem a localização: o painel explica como copiar os números.
+A lista de caixas é relida a cada 30 minutos; as portas, em toda consulta. Caixas sem localização no IXC
+ficam fora, e o painel diz quantas são. No modo simulado, use `-23.5329, -46.7917` (tem),
+`-23.5600, -46.8200` (caixa cheia) ou `-23.5000, -46.7000` (não tem).
 
 ## Atendimentos anteriores
 

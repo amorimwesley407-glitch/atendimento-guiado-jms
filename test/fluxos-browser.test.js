@@ -92,6 +92,15 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   const avancar = async (texto) => { await clicar('[data-acao="avancar"]'); await titulo(texto); };
   const marcar = async quantidade => { for (let i = 0; i < quantidade; i++) await clicar(`[data-acao="check"][data-i="${i}"]:not(:checked)`); };
   const vd = (idCampo, valor) => campo(`[data-id="${idCampo}"]`, valor);
+  const cobertura = async (id, local, esperado) => {
+    await vd(id, local); await clicar('form[data-acao="cobertura"] button');
+    await aguardar(async () => esperado.test(await avaliar('document.querySelector("#cobertura-resultado")?.textContent || ""')), String(esperado));
+  };
+  const coberturaCep = async (id, cep, esperado) => {
+    await vd(id, cep); await clicar('form[data-acao="cobertura-cep"] button');
+    await aguardar(async () => esperado.test(await avaliar('document.querySelector("#cobertura-resultado")?.textContent || ""')), String(esperado));
+  };
+  const travado = () => avaliar(`document.querySelector('[data-acao="avancar"]').disabled`);
   const amanha = await avaliar(`(()=>{const d=new Date(); d.setDate(d.getDate()+1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')})()`);
 
   await campo('input[name="nome"]', 'Teste browser');
@@ -102,8 +111,29 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await clicar('[data-acao="tarefa"][data-t="atendimento"]');
   await opcao(1);
   await avancar('Consultar a cobertura');
+  const existe = seletor => avaliar(`Boolean(${q(seletor)})`);
+  assert.deepEqual([await existe('[data-id="vd_nome"]'), await existe('[data-acao="opcao"]'), await travado()], [false, false, true], 'a cobertura vem antes do cadastro');
+  await coberturaCep('vd_cep', '0603000', /são 8 números/); assert.equal(await existe('[data-id="vd_nome"]'), false);
+  await coberturaCep('vd_cep', '06010-000', /Tem cobertura/);
   for (const [idCampo, valor] of Object.entries({ vd_nome:'Cliente simulado', vd_telefone:'11900000000', vd_endereco:'Rua simulada, 1', vd_bairro:'Centro, Osasco' })) await vd(idCampo, valor);
-  await opcao(0); await avancar('Entender o uso');
+  await coberturaCep('vd_cep', '06999-000', /Nenhum cliente nosso/);
+  assert.deepEqual([await travado(), await existe('[data-id="vd_nome"]'), await existe('[data-acao="opcao"][data-i="0"]'), await existe('[data-acao="opcao"][data-i="2"]')], [true, false, false, true], 'CEP sem clientes: só localização ou verificar');
+  assert.match(await avaliar('document.querySelector("main").textContent'), /pode me enviar a localização/);
+  await opcao(2); assert.equal(await existe('[data-id="vd_nome"]'), true, 'a equipe precisa dos dados para verificar');
+  await coberturaCep('vd_cep', '06040-000', /área grande/); assert.equal(await travado(), true);
+  await coberturaCep('vd_cep', '06010-000', /Tem cobertura[\s\S]*CTO 139/); assert.equal(await travado(), false, 'a resposta já vem marcada');
+  assert.match(await avaliar('document.querySelector("main").textContent'), /já atendemos essa rua/);
+  await vd('vd_cep', '06010-001'); assert.deepEqual([await travado(), await existe('[data-id="vd_nome"]')], [true, false], 'outro CEP pede nova consulta');
+  await clicar('[data-acao="cobertura-local"]');
+  await cobertura('vd_mapa', 'https://maps.app.goo.gl/abc', /link curto/);
+  await cobertura('vd_mapa', '-23.5000, -46.7000', /Sem caixa até 500 m/);
+  assert.deepEqual([await existe('[data-id="vd_nome"]'), await existe('[data-acao="opcao"][data-i="0"]')], [false, false], 'sem cobertura: não pede cadastro');
+  await avancar('Endereço sem cobertura'); assert.equal(await existe('[data-id="vd_nome"]'), false);
+  await opcao(1); assert.equal(await travado(), false, 'não quer aviso: segue sem dados');
+  await opcao(0); assert.equal(await existe('[data-id="vd_nome"]'), true); await marcar(1); assert.equal(await travado(), false);
+  await clicar('[data-acao="voltar"]'); await titulo('Consultar a cobertura');
+  await cobertura('vd_mapa', 'https://maps.google.com/?q=-23.5329,-46.7917', /Tem cobertura[\s\S]*CTO 138/);
+  await avancar('Entender o uso');
   await clicar('[data-acao="venda"][data-id="vd_local"][data-v="Casa"]');
   await avancar('Apresentar os planos');
   await clicar('[data-acao="venda"][data-id="vd_plano"][data-v="Internet 600 Mega"]');
@@ -166,12 +196,21 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await avancar('Análise automática'); await avancar('Identifique a necessidade');
   await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]');
   await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(0); await avancar('Endereço novo');
-  await opcao(0);
-  assert.equal(await avaliar(`document.querySelector('[data-acao="avancar"]').disabled`), true, 'exige o endereço');
-  await vd('me_endereco', 'Rua Nova, 50'); await vd('me_bairro', 'Jardim, Osasco'); await vd('me_cep', '0600');
-  assert.equal(await avaliar(`document.querySelector('[data-acao="avancar"]').disabled`), true, 'exige o CEP completo');
-  await vd('me_cep', '06000-000');
-  await avancar('Explicar as condições'); await opcao(0); await marcar(2); await avancar('Combinar a visita');
+  await clicar('[data-acao="cobertura-local"]');
+  await cobertura('me_mapa', '-23.5000, -46.7000', /Sem caixa até 500 m/);
+  assert.equal(await existe('[data-id="me_endereco"]'), false, 'sem cobertura: não pede o endereço');
+  await avancar('Endereço novo sem cobertura');
+  await opcao(1); assert.equal(await travado(), false, 'manter o endereço atual não pede dados');
+  await opcao(0); assert.deepEqual([await existe('[data-id="me_endereco"]'), await travado()], [true, true], 'o responsável precisa do endereço novo');
+  await clicar('[data-acao="voltar"]'); await titulo('Endereço novo e cobertura');
+  await cobertura('me_mapa', '-23.5600, -46.8200', /caixa está cheia[\s\S]*CTO 902/);
+  assert.equal(await travado(), true, 'exige o endereço');
+  await vd('me_endereco', 'Rua Nova, 50'); await vd('me_bairro', 'Jardim, Osasco');
+  assert.equal(await travado(), true, 'exige o CEP');
+  await vd('me_cep', '06030-000'); assert.equal(await travado(), false, 'completar o CEP não apaga a consulta por localização');
+  await coberturaCep('me_cep', '06030-000', /caixa está cheia[\s\S]*CTO 902/); assert.equal(await travado(), false);
+  await cobertura('me_mapa', '-23.5600, -46.8200', /caixa está cheia/);
+  await avancar('Explicar as condições'); assert.match(await texto('main'), /confirmada pelo técnico/); await opcao(0); await marcar(2); await avancar('Combinar a visita');
   await vd('me_dia', amanha); await vd('me_hora', '10:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000');
   assert.match(await texto('#mudanca-cliente'), /foi marcada[\s\S]*a partir das 10:00[\s\S]*Rua Nova, 50[\s\S]*não tem custo/);
   assert.equal(await avaliar("Boolean(document.querySelector('#mudanca-os'))"), false, 'a OS abre pelo painel');
@@ -181,7 +220,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   assert.match(await texto('dialog'), /Endereço novoRua Nova, 50/);
   const formulario = await avaliar("(()=>{const f=document.querySelector('dialog form').elements;return {assunto:f.assunto.selectedOptions[0].textContent,inicio:f.horaInicio.value,fim:f.horaFim.value,relato:f.relato.value,dia:f.dia.value}})()");
   assert.deepEqual([formulario.assunto, formulario.inicio, formulario.fim, formulario.dia], ['Mudança de endereço', '10:00', '10:30', amanha]);
-  assert.match(formulario.relato, /MUDANÇA DE ENDEREÇO[\s\S]*Rua Nova, 50[\s\S]*Rua das Flores/);
+  assert.match(formulario.relato, /MUDANÇA DE ENDEREÇO[\s\S]*Rua Nova, 50[\s\S]*Rua das Flores[\s\S]*CTO 902[\s\S]*ATENÇÃO REDE[\s\S]*-23.56, -46.82/);
   const preencher = async (inicio, fim) => {
     await avaliar("(()=>{const s=document.querySelector('dialog [name=tecnico]');s.value=[...s.options].find(o=>o.value).value;s.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('dialog [name=confirmado]').checked=true})()");
     await campo('dialog [name="horaInicio"]', inicio); await campo('dialog [name="horaFim"]', fim);
@@ -238,7 +277,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   // Sem a abertura liberada: texto pronto e número digitado
   await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]');
   await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(0); await avancar('Endereço novo');
-  await vd('me_endereco', 'Rua Nova, 60'); await vd('me_bairro', 'Jardim, Osasco'); await vd('me_cep', '06000-000');
+  await coberturaCep('me_cep', '06010-000', /Tem cobertura/);
+  await vd('me_endereco', 'Rua Nova, 60'); await vd('me_bairro', 'Jardim, Osasco');
   await opcao(0); await avancar('Explicar as condições'); await opcao(0); await marcar(2); await avancar('Combinar a visita');
   await vd('me_dia', amanha); await vd('me_hora', '09:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000');
   assert.match(await texto('#mudanca-os'), /Rua Nova, 60[\s\S]*a partir das 09:00/);

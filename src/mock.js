@@ -88,6 +88,22 @@ const caixas = [
   { id: '201', id_projeto: '3', descricao: 'CTO 201 - Km 18', capacidade: '8', id_transmissor: '2' },
 ];
 
+// Localização das caixas, para a consulta de cobertura. A 902 está cheia; a 140 fica sem localização.
+Object.assign(caixas[0], { latitude: '-23.532900', longitude: '-46.791700' });
+Object.assign(caixas[1], { latitude: '-23.534200', longitude: '-46.791700' });
+Object.assign(caixas[3], { latitude: '-23.531000', longitude: '-46.793500' });
+Object.assign(caixas[4], { latitude: '-23.520000', longitude: '-46.760000' });
+caixas.push({ id: '902', id_projeto: '3', descricao: 'CTO 902 - Rua Cheia', capacidade: '2', id_transmissor: '2', latitude: '-23.560000', longitude: '-46.820000' });
+['1', '2'].forEach((porta) => fibra.push({ id: `490${porta}`, id_login: '0', id_caixa_ftth: '902', porta_ftth: porta }));
+
+// CEP dos contratos, para a consulta de cobertura: 06030-000 tem a caixa cheia e 06040-000 cobre uma área grande
+contratos.find((c) => c.id === '1234').cep = '06010-000';
+contratos.find((c) => c.id === '1235').cep = '06020-000';
+[['84901', '06030-000', '902'], ['84902', '06040-000', '902'], ['84903', '06040-000', '900']].forEach(([id, cep, caixa]) => {
+  contratos.push({ id, id_cliente: '0', contrato: 'Internet simulada', status: 'I', status_internet: 'D', endereco: 'Rua simulada', numero: '1', cep });
+  logins.push({ id: `9${id}`, id_cliente: '0', id_contrato: id, login: `cep.${id}`, online: 'N', ativo: 'N', id_caixa_ftth: caixa });
+});
+
 // Caixas com o padrão de nome da JMS
 for (let cb = 1; cb <= 3; cb++) for (let sp = 1; sp <= 8; sp++) caixas.push({ id: String(500 + cb * 10 + sp), id_projeto: '3', descricao: `CB0${cb}-SP0${sp}`, capacidade: '8', id_transmissor: '1' });
 

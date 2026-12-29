@@ -197,7 +197,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, cobCarregando, cobErro, cobFalhou, cobLocal, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
     if (cliente) dados.cliente = { id: cliente.id, nome: mascararNome(cliente.nome), documento: mascararDoc(cliente.documento) };
     if (contrato) dados.contrato = { id: contrato.id };
     try {
@@ -254,6 +254,12 @@
     if (st.tela === 's49' && (!st.campos.os_agendada || st.campos.os_numero !== st.campos.ixc_ticket?.os?.find(o => o.tarefa === '16')?.id)) return [false, 'Confirme o agendamento da OS de instalação.'];
     if (st.carregando) return [false, 'Aguarde a consulta…'];
     if (st.osCarregando) return [false, 'Aguarde a preparação da OS…'];
+    if (st.cobCarregando) return [false, 'Aguarde a consulta de cobertura…'];
+    if (telaCobertura(t)) {
+      if (t.tipo === 'mudancaEndereco') prepararMudanca(t); // antes da consulta: trocar de contrato limpa os dados do anterior
+      if (!coberturaVista(t)) return [false, 'Consulte a cobertura para continuar.'];
+      if (st.selecao[st.tela] == null) return [false, 'Consulte pela localização da casa ou escolha verificar com a equipe.'];
+    }
     if (t.tipo === 'identificacao') {
       if (!st.cliente) return [false, 'Localize o cadastro do cliente.'];
       if (!st.identidadeValidada) return [false, 'Valide a identidade antes de exibir dados.'];
@@ -291,6 +297,10 @@
       const { falta } = lerAcordo();
       if (falta) return [false, falta];
     }
+    if (telaCobertura(t)) {
+      const falta = faltaCobertura(t);
+      if (falta) return [false, falta];
+    }
     if (t.tipo === 'posVenda') {
       const falta = faltaPosVenda(t.opcoes[st.selecao[st.tela]].valor);
       if (falta) return [false, falta];
@@ -322,7 +332,7 @@
     const t = tela();
     const passo = { num: t.num, titulo: t.titulo, escolha: null, campos: [], checks: [] };
     if (t.opcoes && st.selecao[st.tela] != null) passo.escolha = t.opcoes[st.selecao[st.tela]].label;
-    (t.campos || []).forEach((c) => { const v = st.campos[c.id]; if (v) passo.campos.push(`${c.label}: ${v}`); });
+    camposVisiveis(t).forEach((c) => { const v = st.campos[c.id]; if (v) passo.campos.push(`${c.label}: ${v}`); });
     (checksDe(t) || []).forEach((c, i) => { if ((st.checks[st.tela] || [])[i]) passo.checks.push(c); });
     if (t.tipo === 'motivo') passo.campos.push(`Produto: ${st.produto}`, `Relato: ${st.relato}`);
     if (t.tipo === 'cancelamento') {
@@ -354,6 +364,8 @@
       if (t.opcoes[st.selecao[st.tela]].agendar) passo.campos.push(`Liberado até: ${diaBr(fimDesbloqueio())}`);
     }
     if (TELAS_VENDA.includes(t.tipo)) passo.campos.push(...registroVenda(t));
+    if (telaCobertura(t) && !cadastroAberto(t) && valorCampo(`${prefixoCobertura(t)}cep`)) passo.campos.push(`CEP: ${valorCampo(`${prefixoCobertura(t)}cep`)}`);
+    if (telaCobertura(t) && coberturaDe(t)) passo.campos.push(`Cobertura: ${textoCobertura(coberturaDe(t))}`);
     if (t.tipo === 'mudancaVisita') passo.campos.unshift(`Visita: ${lerVisitaMudanca().quando}`);
     if (t.tipo === 'credito') { // o resumo vai para o Opa: leva a condição, não o resultado da análise
       passo.titulo = 'Condições da instalação';
@@ -682,7 +694,7 @@
   function opcoesHtml(t, chave = st.tela, sugerida = null) {
     if (!t.opcoes) return '';
     return `<div class="painel"><h3>${esc(t.opcoesTitulo || 'Opções')}</h3><div class="opcoes ${t.opcoes.length > 6 ? 'duas' : ''}">
-      ${t.opcoes.map((o, i) => (o.quando && o.quando !== situacaoDesbloqueio() ? '' : `
+      ${t.opcoes.map((o, i) => ((o.quando && o.quando !== situacaoDesbloqueio()) || (o.cobertura && o.cobertura !== sugerida) ? '' : `
         <button class="opcao ${st.selecao[chave] === i && opcaoDisponivel(o) ? 'sel' : ''}" data-acao="opcao" data-i="${i}" ${opcaoDisponivel(o) ? '' : 'disabled'}>
           <span class="radio"></span>
           <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(opcaoDisponivel(o) ? o.desc || '' : 'Disponível no modo simulado · integração com o IXC real em validação')}</small></span>
@@ -699,10 +711,18 @@
     </div>`;
   }
 
+  // Os dados só aparecem, e só são cobrados, quando vão ser usados
+  function camposVisiveis(t) {
+    if (telaCobertura(t)) return cadastroAberto(t) ? t.campos : [];
+    if (t.opcoes?.some((o) => o.pedeDados)) return t.opcoes[st.selecao[st.tela]]?.pedeDados ? t.campos : [];
+    return t.campos || [];
+  }
+
   function camposHtml(t) {
-    if (!t.campos) return '';
-    return `<div class="painel"><h3>Registro</h3>
-      ${t.campos.map((c) => `<label class="campo"><span>${esc(c.label)}</span>
+    const campos = camposVisiveis(t);
+    if (!campos.length) return '';
+    return `<div class="painel"><h3>${esc(t.camposTitulo || 'Registro')}</h3>
+      ${campos.map((c) => `<label class="campo"><span>${esc(c.label)}</span>
         <input type="text" data-acao="campo" data-id="${c.id}" value="${esc(st.campos[c.id] || '')}" placeholder="${esc(c.placeholder || '')}" ${st.tela === 's49' ? 'readonly' : ''}></label>`).join('')}
     </div>`;
   }
@@ -1587,7 +1607,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
 
   // ---------- comercial (nada é gravado: cadastro, contrato e OS são feitos no IXC) ----------
-  const TELAS_VENDA = ['cobertura', 'uso', 'planos', 'credito', 'condicoes', 'instalacao'];
+  const TELAS_VENDA = ['cobertura', 'semCobertura', 'uso', 'planos', 'credito', 'condicoes', 'instalacao'];
   const campoVenda = (id, rotulo, extra = '', nota = '') => `<label class="campo"><span>${esc(rotulo)}</span><input type="text" data-acao="campo" data-id="${id}" value="${esc(st.campos[id] || '')}" autocomplete="off" ${extra}>${nota}</label>`;
   const valorCampo = (id) => String(st.campos[id] || '').trim();
   const taxaInstalacao = () => (st.credito === 'reprovado' ? window.REGRAS_CANCELAMENTO.taxaComDesconto : 0);
@@ -1651,16 +1671,18 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     // O cliente aceitou aquelas condições: se algo mudou, confirma de novo
     if (!['condicoes', 'instalacao'].includes(t.tipo)) return;
     const { plano } = lerPlano();
-    const agora = JSON.stringify([plano, taxaInstalacao(), diaVencimento(), enderecoVenda(), valorCampo('vd_nome'), valorCampo('vd_documento'), ...(t.tipo === 'instalacao' ? [c.vd_dia, c.vd_periodo, valorCampo('vd_responsavel')] : [])]);
+    const agora = JSON.stringify([plano, taxaInstalacao(), diaVencimento(), enderecoVenda(), valorCampo('vd_nome'), valorCampo('vd_documento'), c.vd_cob?.situacao === 'cheia', ...(t.tipo === 'instalacao' ? [c.vd_dia, c.vd_periodo, valorCampo('vd_responsavel')] : [])]);
     const chave = `vd_aceite_${t.tipo}`;
     if (c[chave] !== agora) { c[chave] = agora; delete st.checks[st.tela]; }
   }
-  const enderecoVenda = () => ['vd_endereco', 'vd_bairro', 'vd_complemento'].map(valorCampo).filter(Boolean).join(' · ');
+  const enderecoVenda = () => ['vd_endereco', 'vd_bairro', 'vd_cep', 'vd_complemento'].map(valorCampo).filter(Boolean).join(' · ');
 
   function faltaVenda(t) {
     const op = t.opcoes?.[st.selecao[st.tela]];
-    for (const x of t.campos || []) {
+    for (const x of camposVisiveis(t)) {
       if (x.obrigatorio && !valorCampo(x.id)) return `Preencha: ${x.label.toLowerCase()}.`;
+      const n = valorCampo(x.id).replace(/\D/g, '').length;
+      if (x.digitos && valorCampo(x.id) && (n < x.digitos[0] || n > x.digitos[1])) return x.falta;
       if (x.minDigitos && valorCampo(x.id).replace(/\D/g, '').length < x.minDigitos) return 'Informe o telefone com DDD.';
     }
     if (t.tipo === 'planos' && op?.valor === 'escolheu') return lerPlano().falta || '';
@@ -1686,9 +1708,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   };
   function mensagemVenda(t) {
     const nome = primeiroNome(valorCampo('vd_nome'));
-    if (t.tipo === 'condicoes') return [`${nome}, confira as condições da contratação:`, '', ...condicoesVenda(), '', `Endereço da instalação: ${enderecoVenda()}`, '', 'Está tudo certo? Posso seguir com o contrato?'].join('\n');
+    if (t.tipo === 'condicoes') return [`${nome}, confira as condições da contratação:`, '', ...condicoesVenda(), '', `Endereço da instalação: ${enderecoVenda()}`, '', ...avisoCheia('vd_'), 'Está tudo certo? Posso seguir com o contrato?'].join('\n');
     const responsavel = valorCampo('vd_responsavel');
-    return [`${nome}, este é o resumo da sua contratação:`, '', `Instalação marcada: ${lerInstalacao().quando}`, `Endereço: ${enderecoVenda()}`, responsavel && `Quem vai receber o técnico: ${responsavel}`, '', ...condicoesVenda(), '', 'Precisa ter um adulto no local para receber o técnico. Se não puder nesse dia, avise por aqui para remarcarmos.', '', 'Pode confirmar?'].filter((x) => x === '' || x).join('\n');
+    return [`${nome}, este é o resumo da sua contratação:`, '', `Instalação marcada: ${lerInstalacao().quando}`, `Endereço: ${enderecoVenda()}`, responsavel && `Quem vai receber o técnico: ${responsavel}`, '', ...condicoesVenda(), '', ...avisoCheia('vd_'), 'Precisa ter um adulto no local para receber o técnico. Se não puder nesse dia, avise por aqui para remarcarmos.', '', 'Pode confirmar?'].filter((x) => x === '' || x).join('\n');
   }
   function textoVenda(t) {
     const falta = faltaVenda(t);
@@ -1757,6 +1779,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         <label class="campo"><span>Dia</span><input type="date" data-acao="campo" data-id="vd_dia" min="${dataLocal(new Date())}" max="${dataLocal(somarDias(new Date(), DIAS_COMPROMISSO))}" value="${esc(st.campos.vd_dia || '')}"></label>
         <p class="rotulo-opcoes" id="rot-periodo">Período</p><div class="opcoes duas" role="group" aria-labelledby="rot-periodo">${botaoVenda('vd_periodo', 'manha', 'Manhã')}${botaoVenda('vd_periodo', 'tarde', 'Tarde')}</div>
         <div class="campo sob">${campoVenda('vd_responsavel', 'Quem vai receber o técnico (opcional)', 'maxlength="80" placeholder="Nome e telefone, se não for o titular"')}${campoVenda('vd_os', 'Número da OS criada no IXC (opcional)', 'maxlength="15" inputmode="numeric" placeholder="Ex.: 123456"')}</div></div>
+        ${coberturaParaOs('vd_') ? `<div class="painel"><h3>Cobertura, para colocar na OS <button class="mini" data-acao="copiar-texto" data-texto="${esc(coberturaParaOs('vd_').join('\n'))}">${icone('copiar')} Copiar</button></h3><pre class="resumo-txt">${esc(coberturaParaOs('vd_').join('\n'))}</pre></div>` : ''}
         <div class="painel" id="venda-texto">${textoVenda(t)}</div>${checksHtml(t)}</div></div>`;
   }
 
@@ -1782,8 +1805,124 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return [];
   }
 
+  // ---------- cobertura (venda na tela 19, mudança de endereço na 50) ----------
+  const telaCobertura = (t) => ['cobertura', 'mudancaEndereco'].includes(t.tipo);
+  const prefixoCobertura = (t) => (t.tipo === 'cobertura' ? 'vd_' : 'me_');
+  const coberturaDe = (t) => st.campos[`${prefixoCobertura(t)}cob`];
+  const sugestaoCobertura = (c) => ({ tem: 'tem', cheia: 'tem', nao: 'nao' }[c?.situacao] || null);
+  const textoPortas = (c) => (c.livres === null ? 'portas não conferidas' : c.livres === 0 ? 'sem porta livre' : `${c.livres} porta${c.livres === 1 ? ' livre' : 's livres'}`);
+  const metros = (n) => (n < 1000 ? `${n} m` : `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`);
+  const avisoCheia = (prefixo) => (st.campos[`${prefixo}cob`]?.situacao === 'cheia' ? [window.REGRAS_COBERTURA.textoCheia, ''] : []);
+
+  const PEDIR_LOCAL = ['conferir', 'amplo', 'semDado']; // sem conclusão: precisa da localização da casa
+  const clientesNoCep = (c) => `${c.clientes} cliente${c.clientes === 1 ? '' : 's'} neste CEP`;
+
+  function textoCobertura(c) {
+    if (c.situacao === 'semDado') return `nenhum cliente no CEP ${c.cep}, a conferir`;
+    if (c.situacao === 'amplo') return `CEP ${c.cep} cobre uma área grande, a conferir`;
+    if (c.origem === 'cep') return `CEP ${c.cep} já atendido pela caixa ${c.caixa.nome}, ${textoPortas(c.caixa)}`;
+    if (c.situacao === 'conferir') return 'localização fora da região, a conferir';
+    if (c.situacao === 'nao') return `nenhuma caixa até ${c.limite} m. A mais próxima fica a ${metros(c.caixa.metros)}`;
+    return `caixa ${c.caixa.nome}, a ${metros(c.caixa.metros)} em linha reta, ${textoPortas(c.caixa)}`;
+  }
+  // Leva para a OS o que a equipe de rede e o técnico precisam saber
+  function coberturaParaOs(prefixo) {
+    const c = st.campos[`${prefixo}cob`];
+    if (!sugestaoCobertura(c)) return null;
+    return [`Cobertura: ${textoCobertura(c)}`, c.situacao === 'cheia' && 'ATENÇÃO REDE: caixa sem porta livre. Colocar outro splitter ou abrir outra caixa.', c.local && `Localização: ${c.local.lat}, ${c.local.lng}`].filter(Boolean);
+  }
+
+  function faltaCobertura(t) {
+    const op = t.opcoes[st.selecao[st.tela]]; const c = coberturaDe(t);
+    if (!op.cobertura) return ''; // "precisa verificar" vale mesmo sem a consulta
+    if (!c) return 'Consulte a cobertura ou escolha a opção de verificar com a equipe.';
+    if (PEDIR_LOCAL.includes(c.situacao)) return 'Consulte pela localização da casa ou escolha a opção de verificar.';
+    if (op.cobertura === sugestaoCobertura(c)) return '';
+    return c.situacao === 'nao' ? `Não há caixa até ${c.limite} m. Escolha "Não tem cobertura" ou a opção de verificar.` : 'A consulta encontrou cobertura. Confira o resultado.';
+  }
+
+  function resultadoCobertura(t) {
+    if (st.cobCarregando) return '<p class="dica" role="status">Consultando as caixas no IXC. A primeira consulta pode demorar um pouco mais.</p>';
+    if (st.cobErro) return `<p class="erro" role="alert">${esc(st.cobErro)}</p>`;
+    const c = coberturaDe(t);
+    if (!c) return '';
+    const porCep = c.origem === 'cep';
+    const [classe, titulo, detalhe] = {
+      tem: ['aviso novidade sob', 'Tem cobertura', porCep ? 'Já atendemos clientes neste CEP. Se a rua for muito comprida, confirme também pela localização.' : 'O técnico confirma o caminho do cabo na visita.'],
+      semDado: ['aviso sob', 'Nenhum cliente nosso neste CEP', 'Isso não quer dizer que falta cobertura. Peça a localização da casa.'],
+      amplo: ['aviso sob', 'Este CEP cobre uma área grande', 'Só com ele não dá para ter certeza. Peça a localização da casa.'],
+      cheia: ['aviso sob', 'Tem cobertura, mas a caixa está cheia', 'Pode seguir normalmente. O texto da OS já leva o aviso para a equipe de rede resolver na instalação.'],
+      nao: ['aviso sob', `Sem caixa até ${c.limite} m`, `A mais próxima fica a ${metros(c.caixa?.metros)}. Confirme se a localização é mesmo da casa antes de responder ao cliente.`],
+      conferir: ['aviso sob', 'Localização fora da região', `A caixa mais próxima fica a ${metros(c.caixa?.metros)}. Peça a localização de novo.`],
+    }[c.situacao];
+    const tabela = ['tem', 'cheia'].includes(c.situacao) ? linhas(c.caixas.map((x) => [x.nome, esc(`${porCep ? clientesNoCep(x) : metros(x.metros)} · ${textoPortas(x)}`), x.livres > 0 ? 'bom' : ''])) : '';
+    return `<div class="${classe}" role="status"><b>${esc(titulo)}</b><br>${esc(detalhe)}</div>${tabela ? `<details class="detalhes-rede"><summary>Detalhes para a rede</summary>${tabela}${c.semLocal ? `<p class="dica">${c.semLocal} caixa(s) sem localização no IXC ficaram fora da conta.</p>` : ''}</details>` : ''}`;
+  }
+
+  // Primeiro a cobertura; o cadastro e as respostas só aparecem depois da consulta (ou se o IXC falhar)
+  const coberturaVista = (t) => !st.cobCarregando && Boolean(coberturaDe(t) || st.cobFalhou);
+
+  // Tem cobertura, ou a equipe vai verificar: aí sim pede os dados
+  function cadastroAberto(t) {
+    const op = t.opcoes[st.selecao[st.tela]];
+    return coberturaVista(t) && Boolean(op) && op.cobertura !== 'nao';
+  }
+
+  function painelCobertura(t) {
+    const p = prefixoCobertura(t); const travado = st.cobCarregando ? 'disabled' : ''; const c = coberturaDe(t);
+    const porLocal = st.cobLocal || st.cobFalhou || c?.origem === 'local' || PEDIR_LOCAL.includes(c?.situacao) || valorCampo(`${p}mapa`);
+    return `<div class="painel"><h3>Consultar cobertura</h3>
+      <form data-acao="cobertura-cep"><label class="campo"><span>CEP</span><input type="text" data-acao="campo" data-id="${p}cep" value="${esc(st.campos[`${p}cep`] || '')}" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="Ex.: 06000-000"></label>
+      <button class="primario" type="submit" ${travado}>Consultar pelo CEP</button></form>
+      <div id="cobertura-resultado">${resultadoCobertura(t)}</div>
+      ${porLocal ? `<form data-acao="cobertura"><label class="campo"><span>Localização da casa</span><input type="text" data-acao="campo" data-id="${p}mapa" value="${esc(st.campos[`${p}mapa`] || '')}" autocomplete="off" maxlength="2000" placeholder="Cole o link do mapa ou os números. Ex.: -23.5329, -46.7917"></label>
+      <button class="secundario" type="submit" ${travado}>Consultar pela localização</button></form>
+      <p class="dica">Para pegar no Google Maps: clique na casa com o botão direito e depois nos números, para copiar.</p>`
+    : `<button class="mini" type="button" data-acao="cobertura-local" ${travado}>${c ? 'Confirmar pela localização' : 'Não tem o CEP? Consultar pela localização'}</button>`}</div>`;
+  }
+
+  function corpoCobertura(t) {
+    const visto = coberturaVista(t);
+    const registro = { ...t, campos: t.campos.filter((x) => x.id !== `${prefixoCobertura(t)}cep`) }; // o CEP já está na consulta
+    const dados = camposHtml(registro);
+    return `${avisoHtml(t)}<div class="grade"><div>${infoHtml(t)}${painelCobertura(t)}${visto ? opcoesHtml(t, st.tela, sugestaoCobertura(coberturaDe(t))) : ''}</div>${dados ? `<div>${dados}</div>` : ''}</div>`;
+  }
+
+  // Outro CEP ou outra localização: o resultado anterior não vale, e a tela volta para a consulta
+  function limparCobertura(id) {
+    const p = prefixoCobertura(tela());
+    const c = st.campos[`${p}cob`];
+    if (!c && !st.cobErro) return;
+    if (id.endsWith('_cep') && c?.origem === 'local' && c.semCep) return; // consultou pela localização e agora só completa o CEP
+    delete st.campos[`${p}cob`]; delete st.selecao[st.tela]; Object.assign(st, { cobErro: '', cobFalhou: false });
+    if (id.endsWith('_cep')) { delete st.campos[`${p}mapa`]; st.cobLocal = false; } // era a localização do outro endereço
+    const cursor = app.querySelector(`[data-id="${id}"]`)?.selectionStart;
+    render();
+    const campo = app.querySelector(`[data-id="${id}"]`);
+    campo?.focus({ preventScroll: true }); if (cursor != null) campo?.setSelectionRange(cursor, cursor);
+  }
+
+  async function consultarCobertura(via) {
+    const t = tela(); const p = prefixoCobertura(t); const campo = `${p}${via === 'cep' ? 'cep' : 'mapa'}`; const valor = valorCampo(campo);
+    if (st.cobCarregando) return;
+    const pedido = st; const contrato = st.contrato?.id; const idTela = st.tela; const semCep = !valorCampo(`${p}cep`);
+    delete st.campos[`${p}cob`]; delete st.selecao[st.tela];
+    Object.assign(st, { cobErro: '', cobFalhou: false, cobLocal: via === 'local' });
+    if (via === 'cep' && valor.replace(/\D/g, '').length !== 8) { st.cobErro = 'Confira o CEP: são 8 números.'; render(); return; }
+    st.cobCarregando = true; render();
+    try {
+      const r = await apiGravar('/api/cobertura', { [via]: valor });
+      // Mudou de contrato, de CEP ou de localização enquanto consultava: descarta
+      if (pedido.contrato?.id !== contrato || String(pedido.campos[campo] || '').trim() !== valor) return;
+      pedido.campos[`${p}cob`] = { ...r, semCep };
+      // A resposta já vem marcada; sem conclusão, o atendente escolhe
+      const i = t.opcoes.findIndex((o) => o.cobertura && o.cobertura === sugestaoCobertura(r));
+      if (i >= 0) pedido.selecao[idTela] = i;
+    } catch (e) { pedido.cobErro = e.message; pedido.cobFalhou = !(e.status < 500); } finally { pedido.cobCarregando = false; if (st === pedido) render(); }
+  }
+
   // ---------- mudança de endereço (o endereço do contrato é trocado no IXC) ----------
-  const TELAS_MUDANCA = ['mudancaEndereco', 'mudancaCondicoes', 'mudancaVisita', 'mudancaConferencia'];
+  const TELAS_MUDANCA = ['mudancaEndereco', 'mudancaSemCobertura', 'mudancaCondicoes', 'mudancaVisita', 'mudancaConferencia'];
   const DIAS_MUDANCA = 60;
   const enderecoNovo = () => ['me_endereco', 'me_bairro', 'me_cep', 'me_complemento'].map(valorCampo).filter(Boolean).join(' · ');
 
@@ -1805,12 +1944,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     }
     if (t.tipo !== 'mudancaVisita') return;
     // O cliente confirmou aquela mensagem: se algo mudou, confirma de novo
-    const agora = JSON.stringify([c.me_dia, c.me_hora, enderecoNovo(), valorCampo('me_recebe'), valorCampo('me_telefone')]);
+    const agora = JSON.stringify([c.me_dia, c.me_hora, enderecoNovo(), valorCampo('me_recebe'), valorCampo('me_telefone'), c.me_cob?.situacao === 'cheia']);
     if (c.me_aceite !== agora) { c.me_aceite = agora; delete st.checks[st.tela]; }
   }
 
   function faltaMudanca(t, { semOs = false, semVisita = false } = {}) {
-    for (const x of t.campos || []) {
+    for (const x of camposVisiveis(t)) {
       if (semOs && x.id === 'os_numero') continue;
       const v = valorCampo(x.id);
       if (x.obrigatorio && !v) return `Preencha: ${x.label.toLowerCase()}.`;
@@ -1827,13 +1966,14 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       `Quando: ${quando}`, `Endereço novo: ${enderecoNovo()}`, `Quem vai receber: ${valorCampo('me_recebe')}`, '',
       'O horário é uma previsão e pode mudar. Se mudar, avisamos você. O técnico entra em contato antes de chegar, então fique de olho no telefone.', '',
       'Antes da visita:', '- Leve o aparelho da internet e a fonte de energia para o endereço novo.', '- Deixe um adulto no local para receber o técnico.', '',
+      ...avisoCheia('me_'),
       window.REGRAS_MUDANCA.textoCusto, '', 'Pode confirmar?',
     ].join('\n');
   }
   // A data só entra no texto copiado: ao abrir pelo painel, o servidor acrescenta o período agendado
   const textoOsMudanca = (comVisita = true) => [
     'MUDANÇA DE ENDEREÇO', `Endereço novo: ${enderecoNovo()}`, `Endereço atual: ${st.resumo?.contrato?.endereco || st.contrato?.endereco || 'conferir no contrato'}`,
-    'Cobertura no endereço novo: conferida', `Plano: ${st.contrato?.plano || '-'}`, `Quem recebe: ${valorCampo('me_recebe')} · ${valorCampo('me_telefone')}`,
+    ...(coberturaParaOs('me_') || ['Cobertura no endereço novo: conferir']), `Plano: ${st.contrato?.plano || '-'}`, `Quem recebe: ${valorCampo('me_recebe')} · ${valorCampo('me_telefone')}`,
     comVisita && `Combinado com o cliente: ${lerVisitaMudanca().quando}`, 'Cliente leva o aparelho e a fonte. Técnico faz o cabeamento.',
     valorCampo('me_obs') && `Observação: ${valorCampo('me_obs')}`, `Atendente: ${nomeAtendente()}`,
   ].filter(Boolean).join('\n');
@@ -1908,6 +2048,10 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'desbloqueio': return corpoDesbloqueio(t);
       case 'visita': return corpoVisita(t);
       case 'encaminhamento': return `${encaminhamentoTecnico() ? painelAbrirOs() : ''}<div class="grade"><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
+      case 'cobertura':
+      case 'mudancaEndereco': return corpoCobertura(t);
+      case 'semCobertura':
+      case 'mudancaSemCobertura': return `${avisoHtml(t)}<div class="grade"><div>${opcoesHtml(t)}</div><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
       case 'uso': return corpoUso();
       case 'planos': return corpoPlanos(t);
       case 'credito': return corpoCredito(t);
@@ -3885,6 +4029,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'copiar-fala': copiar(falaDe(t), el); break;
       case 'copiar-cancelamento': copiar(mensagemCancelamento(contaCancelamento()), el); break;
       case 'copiar-resumo': copiar(textoResumo(), el); break;
+      case 'cobertura-local': st.cobLocal = true; render(); app.querySelector('[data-id$="_mapa"]')?.focus(); break;
       case 'copiar-texto': copiar(el.dataset.texto, el); break;
       case 'pix': pegarPix(el.dataset.id, el); break;
       case 'sair': sair(); break;
@@ -3960,6 +4105,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (el.dataset.id.startsWith('canc_')) atualizarCancelamento();
       if (el.dataset.id.startsWith('cob_')) atualizarCompromisso();
       if (el.dataset.id.startsWith('neg_')) atualizarAcordo(el.dataset.id);
+      if (['me_cep', 'vd_cep', 'me_mapa', 'vd_mapa'].includes(el.dataset.id)) limparCobertura(el.dataset.id);
       if (el.dataset.id.startsWith('vd_')) atualizarVenda();
       if (el.dataset.id.startsWith('me_')) atualizarMudanca();
       if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }
@@ -4020,6 +4166,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (['entrar', 'primeiro-acesso', 'nova-senha'].includes(ev.target.dataset.acao)) { if (!entrada.enviando) enviarEntrada(ev.target); }
     else if (ev.target.dataset.acao === 'novo-usuario') criarUsuario(ev.target);
     else if (ev.target.dataset.acao === 'buscar') buscarCliente();
+    else if (ev.target.dataset.acao === 'cobertura') consultarCobertura('local');
+    else if (ev.target.dataset.acao === 'cobertura-cep') consultarCobertura('cep');
     else if (ev.target.dataset.acao === 'dash-filtrar') carregarDashboard(Object.fromEntries(new FormData(ev.target)));
     else if (ev.target.dataset.acao === 'buscar-login') { if (st.aut.textoLogin.trim()) buscarLogin(st.aut.textoLogin.trim()); }
     else if (ev.target.dataset.acao === 'liberar-onu') liberarOnu();
