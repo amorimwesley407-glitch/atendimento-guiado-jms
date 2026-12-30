@@ -86,6 +86,7 @@ const rotas = [
       },
     } : {}),
     fluxo: validarFluxo(),
+    emFinalizacao: config.emFinalizacao,
     gravacaoOnu: autorizar.situacao(u, token),
     gravacaoOs: ordens.situacao(),
     gravacaoEndereco: endereco.situacao(),

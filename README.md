@@ -300,6 +300,28 @@ supervisor em cada troca, com o nome de quem confirmou. Ao definir a regra, pree
 
 A troca não é gravada pelo painel: é feita no IXC, no mesmo contrato. Só a OS do aparelho pode ser aberta por aqui.
 
+## Roteiros em finalização
+
+O que ainda termina no IXC fica **bloqueado no modo real**: a opção aparece apagada, com "Em finalização", em todas as telas
+que levam a ela. Para liberar um por vez, coloque `sim` no `.env` e reinicie:
+
+| Linha | O que libera |
+|---|---|
+| `LIBERAR_TROCA_PLANO` | Troca de plano, da internet e do chip |
+| `LIBERAR_TITULARIDADE` | Troca de titularidade, da internet e do chip |
+| `LIBERAR_CONGELAMENTO` | Congelar ou descongelar |
+| `LIBERAR_TV` | Produto TV / Streaming, na tela 04 |
+| `LIBERAR_OUTROS` | Produto Outros, na tela 04 |
+| `LIBERAR_CANCELAMENTO` | Cancelamento |
+| `LIBERAR_VENDA` | Contratar internet, em endereço novo ou não, e contratar chip |
+| `LIBERAR_ACORDO` | Negociação de valores |
+| `LIBERAR_CREDITO` | Desconto por indisponibilidade |
+| `LIBERAR_DASHBOARD` | Dashboard operacional |
+| `LIBERAR_MONITORAMENTO` | Monitoramento de infraestrutura. Fechado, os avisos de possível falha nos atendimentos continuam |
+
+O desbloqueio de confiança não tem linha própria: abre quando `GRAVACAO_DESBLOQUEIO` é ligada.
+No simulado ficam abertos; use `nao` para ver como fica bloqueado. Para testar o botão de congelar no real, libere também o roteiro.
+
 ## Congelamento
 
 Em **Alteração / mudança > Congelar ou descongelar**, ou como alternativa no cancelamento (telas 78 a 83): motivo e datas,
@@ -308,7 +330,7 @@ Quem já está congelado e quer voltar entra pela mesma opção. O painel mostra
 quando o prazo já acabou. Contrato desativado não segue.
 
 O que ainda não tem regra da JMS (prazo máximo, fidelidade e fatura vencida) é perguntado ao supervisor.
-Ao definir, preencha `window.REGRAS_CONGELAMENTO`, no `public/flows.js`.
+Ao definir, preencha `window.REGRAS_CONGELAMENTO`, no `public/flows.js`. O mínimo de 30 dias (`prazoMinimoDias`) é o que está nos parâmetros do IXC.
 
 O botão **Congelar agora** usa o comando oficial do IXC "Suspender temporariamente", com o token de quem está usando. Ele vale na hora
 e gera o boleto dos dias usados. O IXC exige pelo menos um boleto já recebido. Se a data combinada é futura, o painel cria um lembrete para congelar no dia.

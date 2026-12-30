@@ -88,6 +88,7 @@ window.REGRAS_PLANO = {
 
 // Congelamento (o cliente pausa a internet por um tempo). '' ou 0 = ainda sem regra da JMS: o painel pede a resposta do supervisor.
 window.REGRAS_CONGELAMENTO = {
+  prazoMinimoDias: 30, // o IXC recusa menos que isso (Parâmetros gerais > Contratos 2). 0 = sem mínimo
   prazoMaximoDias: 0, // ex.: 90. Acima disso, só com o supervisor. 0 = confirmar sempre
   fidelidade: '', // 'aumenta' (o tempo congelado é somado no fim) ou 'igual' (não muda)
   comVencido: '', // cliente com fatura vencida: 'pode' ou 'pagar' (só depois de pagar)
@@ -220,8 +221,8 @@ window.FLUXO = {
     produtos: [
       { label: 'Internet', desc: 'Serviço de banda larga' },
       { label: 'Telefonia móvel', desc: 'Chip / serviço móvel' },
-      { label: 'TV / Streaming', desc: 'Aplicativos e serviços' },
-      { label: 'Outros', desc: 'Outro produto ou contrato' },
+      { label: 'TV / Streaming', desc: 'Aplicativos e serviços', roteiro: 'tv' },
+      { label: 'Outros', desc: 'Outro produto ou contrato', roteiro: 'outros' },
     ],
     botao: 'Continuar', next: 's70',
   },
@@ -237,10 +238,10 @@ window.FLUXO = {
       { label: 'Alteração / mudança', desc: 'Plano, endereço, titular ou suspensão', next: 'pendente_contratos', so: ['Internet', 'TV / Streaming', 'Outros'] },
       { label: 'Portabilidade ou troca de chip', desc: 'Trazer o número, chip perdido ou com defeito', next: 's63', so: ['Telefonia móvel'] },
       { label: 'Troca de titular do chip', desc: 'Passar a linha para o nome de outra pessoa', next: 's55', so: ['Telefonia móvel'] },
-      { label: 'Outra alteração do chip', desc: 'Plano da linha: registrar e encaminhar', next: 's45', so: ['Telefonia móvel'] },
+      { label: 'Outra alteração do chip', desc: 'Plano da linha: registrar e encaminhar', next: 's45', roteiro: 'plano', so: ['Telefonia móvel'] },
       { label: 'Cancelamento', desc: 'Encerrar contrato', next: 's42' },
       { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: 's25', so: ['Internet', 'TV / Streaming', 'Outros'] },
-      { label: 'Contratar um chip', desc: 'Linha nova: registrar e encaminhar', next: 's45', so: ['Telefonia móvel'] },
+      { label: 'Contratar um chip', desc: 'Linha nova: registrar e encaminhar', next: 's45', roteiro: 'venda', so: ['Telefonia móvel'] },
       { label: 'Informações / reclamação', desc: 'Central ou encaminhamento', next: 's45' },
       { label: 'Instalação / verificação de assinatura', desc: 'Iniciar instalação do contrato selecionado', next: 's48', so: ['Internet'] },
     ],
@@ -1037,7 +1038,7 @@ window.FLUXO = {
       { pedeDados: true, label: 'Trocou de celular e parou', desc: 'Conferir o chip e a configuração', next: 's64', resultado: '' },
       { pedeDados: true, label: 'Perdeu, quebrou ou quer trocar o chip', desc: 'Chip físico ou virtual (eSIM)', next: 's66', resultado: '' },
       { pedeDados: true, label: 'Portabilidade', desc: 'Trazer ou levar o número', next: 's67', resultado: '' },
-      { label: 'Quer contratar um chip', desc: 'Registrar e encaminhar', next: 's45', resultado: '' },
+      { label: 'Quer contratar um chip', desc: 'Registrar e encaminhar', next: 's45', roteiro: 'venda', resultado: '' },
       { label: 'É a internet de casa', desc: 'Abrir o suporte da internet', next: 's05', resultado: '', produto: 'Internet' },
     ],
     camposTitulo: 'Linha',

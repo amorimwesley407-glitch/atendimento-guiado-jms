@@ -541,7 +541,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   const parar = await emN(2); const voltar = await emN(122); const hojeCg = await emN(0);
   await ateCongela('1234'); await opcao(0); assert.match(await texto('.rodape'), /Marque o motivo/); await pl('cg_motivo', 'Viagem');
   await vd('cg_inicio', voltar); await vd('cg_fim', parar); assert.match(await texto('.rodape'), /dentro de 89 dias|depois do dia de parar/);
-  await vd('cg_inicio', parar); assert.equal(await travado(), true); await vd('cg_fim', voltar); assert.match(await texto('#congela-datas'), /120 dias/);
+  await vd('cg_inicio', parar); assert.equal(await travado(), true); await vd('cg_fim', await emN(31)); assert.match(await texto('.rodape'), /30 dias ou mais/); await vd('cg_fim', voltar); assert.match(await texto('#congela-datas'), /120 dias/);
   await avancar('Conferir antes de congelar'); await opcao(0); assert.equal(await existe('[data-id="cg_vencido"]'), false);
   await pl('cg_antes', 'nao'); await pl('cg_prazo', 'nao'); await pl('cg_fidelidade', 'aumenta'); await vd('cg_autorizou', 'Supervisor Teste'); assert.match(await texto('.rodape'), /Prazo não autorizado/);
   await pl('cg_prazo', 'sim'); assert.equal(await travado(), false); await avancar('Combinar as condições'); await opcao(0); await marcar(1);
@@ -652,5 +652,30 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   assert.match(await texto('#mudanca-os'), /Rua Nova, 60[\s\S]*a partir das 09:00/);
   assert.equal(await avaliar("Boolean(document.querySelector('[data-acao=\"os-preparar\"]'))"), false);
   await vd('os_numero', '900100'); await marcar(2); await opcao(1); await avancar('Encerrar o atendimento');
+  // Roteiros em finalização: apagados em todas as entradas, e o resto continua aberto
+  await enviar('Page.addScriptToEvaluateOnNewDocument', { source: "const f=window.fetch;window.fetch=async(...a)=>{const r=await f(...a);if(!String(a[0]).includes('/api/status'))return r;return new Response(JSON.stringify({...await r.json(),emFinalizacao:['plano','titularidade','congelamento','tv','outros','cancelamento','venda','acordo','credito','desbloqueio','dashboard','incidentes']}),{status:200,headers:{'Content-Type':'application/json'}})}" });
+  await avaliar('sessionStorage.clear()'); await enviar('Page.reload'); await esperar(300); await aguardar(() => existe('[data-acao="tarefa"][data-t="atendimento"]'), 'painel com bloqueios');
+  const apagadas = () => avaliar("[...document.querySelectorAll('[data-acao=\"opcao\"]:disabled')].map(x=>Number(x.dataset.i)).join()");
+  const ateMotivo = async (produto) => {
+    if (await existe('[data-acao="menu"]')) await clicar('[data-acao="menu"]');
+    await clicar('[data-acao="tarefa"][data-t="atendimento"]'); await opcao(0); await avancar('Identificação');
+    await campo('#busca', '1234'); await clicar('form[data-acao="buscar"] button[type="submit"]'); await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="1234"]');
+    await avancar('Análise automática'); await avancar('Produto e relato'); await campo('[data-acao="relato"]', 'Bloqueios'); await clicar(`[data-acao="produto"][data-v="${produto}"]`); await avancar('Motivo do contato');
+  };
+  const inicio = async () => { if (await existe('[data-acao="menu"]')) await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]'); };
+  await clicar('[data-acao="conta"]'); assert.equal(await avaliar("[...document.querySelectorAll('#lista-conta button:disabled')].map(x=>x.dataset.t).join()"), 'dashboard,incidentes'); assert.match(await texto('#lista-conta'), /Em finalização/);
+  await clicar('[data-acao="conta"]'); await inicio(); assert.equal(await apagadas(), '1', 'Quero contratar');
+  await ateMotivo('Telefonia móvel'); await clicar('[data-acao="voltar"]'); await titulo('Produto e relato');
+  assert.equal(await avaliar("[...document.querySelectorAll('[data-acao=\"produto\"]:disabled')].map(x=>x.dataset.v).join()"), 'TV / Streaming,Outros');
+  await avaliar("document.querySelector('[data-acao=\"produto\"][data-v=\"Outros\"]').click()"); assert.equal(await avaliar("document.querySelector('[data-acao=\"produto\"].sel').dataset.v"), 'Telefonia móvel');
+  await avancar('Motivo do contato'); assert.equal(await apagadas(), '4,5,6,8', 'chip: titular, plano, cancelamento e linha nova');
+  await opcao(0); await avancar('O que está acontecendo com o chip'); assert.equal(await apagadas(), '7', 'chip: contratar');
+  await ateMotivo('Internet'); assert.equal(await apagadas(), '6,10', 'cancelamento, e a instalação que o trecho anterior simula sem liberação');
+  await opcao(1); await avancar('Identificar a'); assert.equal(await apagadas(), '2,3,4', 'negociação, desbloqueio e crédito');
+  await ateMotivo('Internet'); await opcao(2); await avancar('O que o cliente quer mudar'); assert.equal(await apagadas(), '1,2,3'); assert.match(await texto('main'), /Por enquanto, faça pelo IXC/);
+  await avaliar("document.querySelector('[data-acao=\"opcao\"][data-i=\"2\"]').click()"); assert.equal(await travado(), true);
+  // A mudança de endereço continua aberta
+  await opcao(0); await avancar('Endereço novo');
+  await ateMotivo('Internet'); await opcao(7); await avancar('Plano maior'); assert.equal(await apagadas(), '1,3');
   assert.deepEqual(erros, []);
 });

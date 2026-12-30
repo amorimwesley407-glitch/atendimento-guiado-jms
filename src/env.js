@@ -112,6 +112,13 @@ const config = {
 
 config.ixcConfigurado = Boolean(config.ixcUrl);
 config.usarIxc = config.modo === 'ixc';
+// Roteiros em finalização: no IXC real ficam bloqueados até LIBERAR_...=sim. No simulado ficam abertos, salvo LIBERAR_...=nao
+config.emFinalizacao = Object.entries({ plano: 'LIBERAR_TROCA_PLANO', titularidade: 'LIBERAR_TITULARIDADE', congelamento: 'LIBERAR_CONGELAMENTO', tv: 'LIBERAR_TV', outros: 'LIBERAR_OUTROS',
+  cancelamento: 'LIBERAR_CANCELAMENTO', venda: 'LIBERAR_VENDA', acordo: 'LIBERAR_ACORDO', credito: 'LIBERAR_CREDITO',
+  dashboard: 'LIBERAR_DASHBOARD', incidentes: 'LIBERAR_MONITORAMENTO' })
+  .filter(([, k]) => { const v = (process.env[k] || '').trim().toLowerCase(); return config.usarIxc ? v !== 'sim' : ['nao', 'não'].includes(v); }).map(([nome]) => nome);
+// O desbloqueio de confiança já é feito pelo painel: abre quando o botão dele é ligado
+if (config.usarIxc ? !['tela', 'teste'].includes(config.desbloqueio.modo) : process.env.GRAVACAO_DESBLOQUEIO === 'desligada') config.emFinalizacao.push('desbloqueio');
 // No modo simulado os tokens são de mentira: não precisa de chave no .env
 if (!config.usarIxc && !config.chaveTokens) config.chaveTokens = 'chave-so-para-dados-simulados-do-painel';
 // Eram do acesso único, antes de cada usuário ter o seu

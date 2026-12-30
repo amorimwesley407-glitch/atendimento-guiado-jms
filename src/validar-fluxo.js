@@ -89,7 +89,7 @@ function validarFluxo(arquivo = ARQUIVO) {
   for (const k of ['valorChip', 'diasBloqueio', 'segundosAviao']) if (!(Number.isFinite(chip?.[k]) && chip[k] >= 0)) erros.push(`Chip: "${k}" precisa ser um número (window.REGRAS_CHIP)`);
   for (const [k, v] of Object.entries({ fidelidade: ['recomeca', 'continua'], multaMenor: ['nao'], comVencido: ['pode', 'pagar'], custoAparelho: ['nao'] })) if (!['', ...v].includes(plano?.[k])) erros.push(`Troca de plano: "${k}" precisa ser '' ou ${v.map((x) => `'${x}'`).join(' ou ')} (window.REGRAS_PLANO)`);
   for (const [k, v] of Object.entries({ fidelidade: ['aumenta', 'igual'], comVencido: ['pode', 'pagar'], volta: ['avisa', 'sozinha'] })) if (!['', ...v].includes(congela?.[k])) erros.push(`Congelamento: "${k}" precisa ser '' ou ${v.map((x) => `'${x}'`).join(' ou ')} (window.REGRAS_CONGELAMENTO)`);
-  for (const k of ['prazoMaximoDias', 'diasLembrete']) if (!(Number.isFinite(congela?.[k]) && congela[k] >= 0)) erros.push(`Congelamento: "${k}" precisa ser um número, zero ou maior`);
+  for (const k of ['prazoMinimoDias', 'prazoMaximoDias', 'diasLembrete']) if (!(Number.isFinite(congela?.[k]) && congela[k] >= 0)) erros.push(`Congelamento: "${k}" precisa ser um número, zero ou maior`);
   if (!mudanca?.textoCusto) erros.push('Mudança de endereço: falta o "textoCusto" (window.REGRAS_MUDANCA)');
 
   for (const id of TELAS_FIXAS) if (!fluxo[id]) erros.push(`Falta a tela obrigatória "${id}"`);

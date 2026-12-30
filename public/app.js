@@ -249,7 +249,21 @@
   // Opção ou campo que só vale para alguns produtos. Ligação feita pela JMS não pergunta o produto: vale como internet
   const opcaoDoProduto = (o) => !o?.so || o.so.includes(st.produto || 'Internet');
   const ehChip = () => st.produto === 'Telefonia móvel';
-  const opcaoDisponivel = (opcao) => opcao?.next !== 's48' || modo.gravacaoAtendimento?.habilitada === true;
+  // Roteiros em finalização (LIBERAR_..., no .env): bloqueia qualquer opção que entre neles. Quem já está dentro continua
+  // As telas de cada um. Opção que só encaminha (tela 45) diz o roteiro no próprio flows.js
+  const ROTEIROS = { titularidade: [[55, 62]], plano: [[71, 77]], congelamento: [[78, 83]], cancelamento: [[42, 44]], venda: [[19, 24], [27, 27]], acordo: [[32, 32]], credito: [[33, 33]], desbloqueio: [[47, 47]] };
+  const roteiroDe = (id) => { const n = Number(String(id || '').slice(1)); return Object.keys(ROTEIROS).find((k) => ROTEIROS[k].some(([de, ate]) => n >= de && n <= ate)); };
+  const emFinalizacao = (roteiro) => Boolean(roteiro) && (modo.emFinalizacao || []).includes(roteiro);
+  const EM_FINALIZACAO = 'Em finalização. Por enquanto, faça pelo IXC';
+  const produtoFechado = (nome) => emFinalizacao(FLUXO.s04.produtos.find((p) => p.label === nome)?.roteiro);
+  function travaDaOpcao(o) {
+    const destino = typeof o?.next === 'function' ? o.next(st) : o?.next;
+    if (destino === 's48' && modo.gravacaoAtendimento?.habilitada !== true) return 'Disponível no modo simulado · integração com o IXC real em validação';
+    const roteiro = o?.roteiro || roteiroDe(destino);
+    if (emFinalizacao(roteiro) && roteiroDe(st.tela) !== roteiro) return EM_FINALIZACAO;
+    return '';
+  }
+  const opcaoDisponivel = (o) => !travaDaOpcao(o);
 
   function podeAvancar() {
     const t = tela();
@@ -272,12 +286,12 @@
     }
     if (t.tipo === 'resumo' && !st.resumo) return [false, 'Aguarde a análise do contrato.'];
     if (t.tipo === 'produto') {
-      if (!st.produto) return [false, 'Selecione o produto relacionado.'];
+      if (!st.produto || produtoFechado(st.produto)) return [false, 'Selecione o produto relacionado.'];
       if (!st.relato.trim()) return [false, 'Descreva o relato do cliente.'];
     }
     if (t.tipo === 'motivo') {
       if (!opcaoDoProduto(t.opcoes[st.selecao[st.tela]])) return [false, 'Escolha um motivo deste produto.'];
-      if (!opcaoDisponivel(t.opcoes[st.selecao[st.tela]])) return [false, 'A instalação integrada está disponível apenas no modo simulado.'];
+      if (!opcaoDisponivel(t.opcoes[st.selecao[st.tela]])) return [false, 'Esta opção ainda não está liberada. Escolha outra.'];
     }
     if (t.tipo === 'cancelamento') {
       if (!st.resumo) return [false, 'Aguarde a consulta do contrato.'];
@@ -327,6 +341,7 @@
       if (op && !opcaoDesbloqueio(op)) return [false, 'Selecione uma opção para seguir.'];
     }
     if (t.opcoes && (st.selecao[st.tela] == null || !opcaoDoProduto(t.opcoes[st.selecao[st.tela]]))) return [false, 'Selecione uma opção para seguir.'];
+    if (t.opcoes && !opcaoDisponivel(t.opcoes[st.selecao[st.tela]])) return [false, 'Esta opção ainda não está liberada. Escolha outra.'];
     if (t.tipo === 'acordo' && t.opcoes[st.selecao[st.tela]].agendar) {
       const { falta } = lerAcordo();
       if (falta) return [false, falta];
@@ -540,6 +555,7 @@
 
   // Abre uma tarefa do menu, sempre do zero (null = menu inicial)
   function irPara(tarefa) {
+    if (emFinalizacao(tarefa)) return;
     if (st.retorno && !st.finalizado) soltarRetorno(st.retorno.id);
     st = estadoInicial();
     st.tarefa = tarefa;
@@ -750,7 +766,7 @@
       ${t.opcoes.map((o, i) => (!opcaoDesbloqueio(o) || (o.cobertura && o.cobertura !== sugerida) || !opcaoDoProduto(o) ? '' : `
         <button class="opcao ${st.selecao[chave] === i && opcaoDisponivel(o) ? 'sel' : ''}" data-acao="opcao" data-i="${i}" ${opcaoDisponivel(o) ? '' : 'disabled'}>
           <span class="radio"></span>
-          <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(opcaoDisponivel(o) ? o.desc || '' : 'Disponível no modo simulado · integração com o IXC real em validação')}</small></span>
+          <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(travaDaOpcao(o) || o.desc || '')}</small></span>
         </button>`)).join('')}
     </div></div>`;
   }
@@ -1035,7 +1051,7 @@
       <h3 class="titulo-mensagem">Mensagem para o cliente <button class="mini" data-acao="copiar-cancelamento">${icone('copiar')} Copiar</button></h3>
       <pre class="resumo-txt">${esc(mensagemCancelamento(x))}</pre>
       <p class="dica">${ehChip() ? 'O financeiro confirma se há multa e qual é o valor final.' : 'A multa é uma estimativa pelo regulamento da oferta. O financeiro confirma o valor final, com os dias usados.'}</p>
-      ${x.multa || (ehChip() && x.tipo === 'verificar' && st.campos.canc_fidelidade === 'sim') ? '<div class="aviso sob">Para não pagar ' + (ehChip() ? 'multa' : 'a multa') + ', o cliente pode passar o contrato para outra pessoa. Informe uma vez só: se ele preferir cancelar, siga com o pedido.<br><button class="mini" data-acao="ir-titularidade">Abrir a troca de titularidade</button></div>' : ''}`;
+      ${!emFinalizacao('titularidade') && (x.multa || (ehChip() && x.tipo === 'verificar' && st.campos.canc_fidelidade === 'sim')) ? '<div class="aviso sob">Para não pagar ' + (ehChip() ? 'multa' : 'a multa') + ', o cliente pode passar o contrato para outra pessoa. Informe uma vez só: se ele preferir cancelar, siga com o pedido.<br><button class="mini" data-acao="ir-titularidade">Abrir a troca de titularidade</button></div>' : ''}`;
   }
 
   function corpoCancelamento(t) {
@@ -1341,7 +1357,7 @@ Agradecemos a compreensão! 💙`;
     if (s === 'usado') return caixa('Não pode liberar agora', ultimo ? `Já usou em ${dataBr(ultimo)}. Não pode em dois meses seguidos.` : 'Já usou. Não pode em dois meses seguidos.');
     if (s === 'restrito') return caixa('Não pode liberar agora', 'O IXC marcou este contrato com restrição: só libera depois do pagamento.');
     if (s === 'normal') return caixa('A internet não está bloqueada', 'Não há o que liberar. Confira se escolheu o contrato certo ou se o problema é outro.');
-    if (s === 'outro') return caixa('Este bloqueio não é por fatura', c.congelado ? 'O contrato está congelado. Para voltar, use a opção “Congelar ou descongelar”.' : `Situação no IXC: ${c.statusInternetTexto}. O desbloqueio de confiança não resolve. Fale com o supervisor.`);
+    if (s === 'outro') return caixa('Este bloqueio não é por fatura', c.congelado ? emFinalizacao('congelamento') ? 'O contrato está congelado. Fale com o supervisor.' : 'O contrato está congelado. Para voltar, use a opção “Congelar ou descongelar”.' : `Situação no IXC: ${c.statusInternetTexto}. O desbloqueio de confiança não resolve. Fale com o supervisor.`);
     if (s !== 'pode') return '';
     if (!g.habilitada) return `<p class="aviso sob">${esc(g.mensagem || 'O desbloqueio pelo painel não está ligado.')} Peça ao supervisor para liberar o contrato ${esc(c.id)} e confira de novo.</p><button class="mini" data-acao="atualizar">${icone('atualizar')} Conferir de novo</button>`;
     return `${falha}<p class="dica sob">O cliente pode usar. A internet fica liberada até ${diaBr(somarDias(hojeLocal(), window.REGRAS_COBRANCA.diasDesbloqueio))}.</p><button class="primario" data-acao="desbloquear" ${st.desbloqueando ? 'disabled' : ''}>${st.desbloqueando ? 'Liberando…' : 'Liberar agora'}</button>`;
@@ -2474,6 +2490,8 @@ Agradecemos a compreensão! 💙`;
     if (!fim) return { falta: 'Informe o dia da volta.' };
     const dias = diasEntre(ini, fim);
     if (dias <= 0) return { falta: 'O dia da volta precisa ser depois do dia de parar.' };
+    const minimo = window.REGRAS_CONGELAMENTO.prazoMinimoDias;
+    if (dias < minimo) return { falta: `O IXC só congela por ${minimo} dias ou mais. Escolha a volta a partir de ${diaBr(somarDias(ini, minimo))}.` };
     return dias > DIAS_CONGELA ? { falta: `O congelamento pode ter até ${DIAS_CONGELA} dias no painel. Confira as datas.` } : { ini, fim, dias };
   }
   const vencidosCongela = () => (st.resumo && !semFinanceiro() ? st.resumo.financeiro.vencidos : []);
@@ -2997,7 +3015,7 @@ Agradecemos a compreensão! 💙`;
 
   function corpoProduto(t) {
     return `<div class="grade"><div class="painel"><h3>Produto relacionado <small>obrigatório</small></h3><div class="opcoes">
-          ${t.produtos.map((p) => `<button class="opcao ${st.produto === p.label ? 'sel' : ''}" data-acao="produto" data-v="${esc(p.label)}"><span class="radio"></span><span><b>${esc(p.label)}</b><small>${esc(p.desc)}</small></span></button>`).join('')}
+          ${t.produtos.map((p) => `<button class="opcao ${st.produto === p.label && !produtoFechado(p.label) ? 'sel' : ''}" data-acao="produto" data-v="${esc(p.label)}" ${produtoFechado(p.label) ? 'disabled' : ''}><span class="radio"></span><span><b>${esc(p.label)}</b><small>${esc(produtoFechado(p.label) ? EM_FINALIZACAO : p.desc)}</small></span></button>`).join('')}
         </div></div>
         <div class="painel"><h3>Relato do cliente <small>obrigatório</small></h3>
           <textarea data-acao="relato" rows="6" placeholder="Ex.: A internet fica lenta à noite.">${esc(st.relato)}</textarea>
@@ -4866,7 +4884,7 @@ Agradecemos a compreensão! 💙`;
           <div class="lista-conta" id="lista-conta" hidden>
             <p><b>${esc(eu.nome)}</b><small>${esc(eu.usuario)} · ${esc(eu.perfilNome)}</small></p>
             <button data-acao="meu-perfil">${icone('pessoa')} Meu perfil</button>
-            ${MENU.filter((m) => m.conta).map((m) => `<button data-acao="abrir-da-conta" data-t="${esc(m.tarefa)}">${icone(ICONE_TAREFA[m.tarefa] || 'seta')} ${esc(m.label)}</button>`).join('')}
+            ${MENU.filter((m) => m.conta).map((m) => `<button data-acao="abrir-da-conta" data-t="${esc(m.tarefa)}" ${emFinalizacao(m.tarefa) ? 'disabled' : ''}>${icone(ICONE_TAREFA[m.tarefa] || 'seta')} <span>${esc(m.label)}${emFinalizacao(m.tarefa) ? '<small>Em finalização</small>' : ''}</span></button>`).join('')}
             ${eu.perfil === 'admin' ? `<button data-acao="abrir-usuarios">${icone('usuarios')} Usuários</button>` : ''}
             <button data-acao="sair">${icone('sair')} Sair</button></div></div>
       </div></header>`;
@@ -5012,6 +5030,7 @@ Agradecemos a compreensão! 💙`;
         if (el.dataset.v === 'outro' && !st.campos.canc_pago_valor && opcoesInstalacao().sugerida === 'outro') st.campos.canc_pago_valor = String(st.resumo.contrato.taxaInstalacao).replace('.', ',');
         render(); break;
       case 'produto': // outro produto tem outros motivos
+        if (produtoFechado(el.dataset.v)) break;
         if (st.produto !== el.dataset.v) { delete st.selecao.s70; delete st.checks.s70; }
         st.produto = el.dataset.v; render(); break;
       case 'atualizar': carregarResumo(true); break;
