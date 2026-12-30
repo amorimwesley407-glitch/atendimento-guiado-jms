@@ -186,6 +186,17 @@ function congelamentoDoContrato(c) {
   return { inicio, fim, passou, texto: !fim ? 'Congelado, sem data de volta' : passou ? `Congelado, mas o prazo acabou em ${br}` : `Congelado até ${br}` };
 }
 
+// Desbloqueio de confiança: não pode em dois meses seguidos. Sem o campo da data, "uso" fica vazio e a tela pergunta
+const BLOQUEIO_POR_FATURA = ['FA', 'CA'];
+function desbloqueioDoContrato(c) {
+  const v = c.dt_ult_des_bloq_conf;
+  const ultimo = /^[12]\d{3}-\d{2}-\d{2}/.test(v || '') ? v.slice(0, 10) : '';
+  const mes = (s) => Number(s.slice(0, 4)) * 12 + Number(s.slice(5, 7));
+  const passados = ultimo ? mes(hojeNoBrasil()) - mes(ultimo) : 99;
+  const uso = v === undefined ? '' : passados <= 0 ? 'mes' : passados === 1 ? 'passado' : 'nao';
+  return { ultimo, uso, ativo: c.desbloqueio_confianca_ativo === 'S', restricao: c.restricao_auto_desbloqueio === 'S', porFatura: c.contrato_suspenso !== 'S' && BLOQUEIO_POR_FATURA.includes(c.status_internet) };
+}
+
 function mapContrato(c) {
   const congelado = congelamentoDoContrato(c);
   return {
@@ -197,6 +208,7 @@ function mapContrato(c) {
     statusInternet: c.status_internet,
     statusInternetTexto: congelado?.texto || STATUS_INTERNET[c.status_internet] || c.status_internet || '—',
     congelado,
+    desbloqueio: desbloqueioDoContrato(c),
     dataAtivacao: c.data_ativacao || '',
     endereco: [c.endereco, c.numero].filter(Boolean).join(', '),
     bairro: c.bairro || '',
@@ -967,7 +979,7 @@ const ixcSemResposta = () => Boolean(fonte.semResposta?.());
 
 module.exports = {
   ixcSemResposta, usaEnderecoDoCliente, estadoSessao, eventosCliente,
-  hojeNoBrasil, buscarClientes, clienteParaIdentificacao, mapCliente, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
+  hojeNoBrasil, desbloqueioDoContrato, BLOQUEIO_POR_FATURA, buscarClientes, clienteParaIdentificacao, mapCliente, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, agendaDoDia, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
   conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, portasEmUso, buscarLogins, sugerirLogins, nomesDosLogins, loginPorId, fonte,
 };

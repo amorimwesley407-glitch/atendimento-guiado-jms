@@ -210,13 +210,27 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await avancar('Análise automática'); await avancar('Produto e relato');
   await campo('[data-acao="relato"]', 'Desbloqueio simulado'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
   await opcao(1); await avancar('Identificar a'); await opcao(3); await avancar('Desbloqueio de confiança');
-  await clicar('[data-acao="des-uso"][data-v="mes"]');
-  assert.equal(await avaliar(`Boolean(document.querySelector('[data-acao="opcao"][data-i="0"]'))`), false);
-  await clicar('[data-acao="des-uso"][data-v="nao"]');
-  await opcao(0); await marcar(2); await clicar('[data-acao="avancar"]');
+  // Só depois de liberar aparecem a mensagem e a opção de agendar
+  const tem = seletor => avaliar(`Boolean(document.querySelector(${JSON.stringify(seletor)}))`); const lido = seletor => avaliar(`document.querySelector('${seletor}')?.textContent || ''`);
+  assert.equal(await tem('[data-acao="opcao"][data-i="0"]'), false); assert.equal(await tem('#mensagem-cliente'), false); assert.equal(await tem('[data-acao="des-uso"]'), false);
+  assert.match(await lido('#des-acao'), /Nunca usou/);
+  await clicar('[data-acao="desbloquear"]'); await aguardar(() => tem('dialog form'), 'confirmação do desbloqueio');
+  await avaliar(`document.querySelector('dialog [name="confirmado"]').click()`); await clicar('dialog button[type="submit"]');
+  await aguardar(() => tem('#mensagem-cliente'), 'internet liberada'); assert.match(await lido('#des-acao'), /Ativo[\s\S]*Internet liberada até/); assert.equal(await tem('[data-acao="desbloquear"]'), false);
+  assert.match(await lido('#mensagem-cliente'), /prazo de 3 dias/);
+  await opcao(0); await marcar(1); await clicar('[data-acao="avancar"]');
   await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'retorno desbloqueio');
   await clicar('dialog button[type="submit"]');
   await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.length===2)`), 'desbloqueio registrado');
+  // Já usou no mês passado, restrição do IXC e contrato sem bloqueio: não mostra o botão
+  for (const [contrato, esperado, mensagem, opcoes] of [['2201', /Já usou em/, /já foi usado em/, [2, 3, 4]], ['2202', /marcou este contrato com restrição/, /depois do pagamento/, [2, 3, 4]], ['1234', /não está bloqueada/, /^$/, [3, 5]]]) {
+    await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]'); await opcao(0); await avancar('Identificação');
+    await campo('#busca', contrato); await clicar('form[data-acao="buscar"] button[type="submit"]'); await clicar('[data-acao="validar"]'); await clicar(`[data-acao="contrato"][data-id="${contrato}"]`);
+    await avancar('Análise automática'); await avancar('Produto e relato'); await campo('[data-acao="relato"]', 'Desbloqueio simulado'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
+    await opcao(1); await avancar('Identificar a'); await opcao(3); await avancar('Desbloqueio de confiança');
+    assert.match(await lido('#des-acao'), esperado); assert.match(await lido('#mensagem-cliente'), mensagem); assert.equal(await tem('[data-acao="desbloquear"]'), false);
+    assert.deepEqual(await avaliar(`[...document.querySelectorAll('[data-acao="opcao"]')].map(x=>Number(x.dataset.i))`), opcoes);
+  }
 
   // Mudança de endereço: visita, lembrete, conferência e remarcação
   const texto = seletor => avaliar(`${q(seletor)}?.textContent || ''`);

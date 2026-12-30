@@ -534,14 +534,15 @@ window.FLUXO = {
     fala: 'Entendi. Vou verificar se o desbloqueio de confiança está disponível para o seu contrato. Só um momento.',
     aviso: 'Não prometa o desbloqueio antes de conferir. Ele é só para emergência e não pode ser usado em dois meses seguidos.',
     opcoesTitulo: 'Resultado',
-    // liberado: só aparece para quem pode usar. usado: só para quem não pode
+    // quando: situação do contrato em que a opção aparece (situacaoDesbloqueio, no app.js)
     opcoes: [
-      { label: 'Desbloqueio liberado', desc: 'Agendar a conferência do pagamento', quando: 'liberado', agendar: true, next: 's46',
-        checks: ['Desbloqueio feito no IXC', 'Aviso com a data enviado ao cliente'] },
-      { label: 'O IXC não deixou liberar', desc: 'Encaminhar ao supervisor', quando: 'liberado', next: 's45' },
-      { label: 'Vai enviar o comprovante', desc: 'Conferir o pagamento para liberar', quando: 'usado', next: 's31' },
+      { label: 'Internet liberada', desc: 'Agendar a conferência do pagamento', quando: ['liberado'], agendar: true, next: 's46',
+        checks: ['Aviso com a data enviado ao cliente'] },
+      { label: 'Não consegui liberar', desc: 'Encaminhar ao supervisor', quando: ['pode', 'outro'], next: 's45' },
+      { label: 'Vai enviar o comprovante', desc: 'Conferir o pagamento para liberar', quando: ['usado', 'restrito'], next: 's31' },
       { label: 'Quer renegociar', desc: 'Montar um acordo', next: 's32' },
-      { label: 'Vai pagar depois ou não aceitou', desc: 'Registrar e finalizar', quando: 'usado', next: 's46' },
+      { label: 'Vai pagar depois ou não aceitou', desc: 'Registrar e finalizar', quando: ['pode', 'usado', 'restrito'], next: 's46' },
+      { label: 'Continua sem internet', desc: 'O contrato não está bloqueado: testar no suporte', quando: ['normal'], next: 's05' },
     ],
     botao: 'Registrar resultado',
   },

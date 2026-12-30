@@ -198,7 +198,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, cobCarregando, cobErro, cobFalhou, cobLocal, endCarregando, endErro, congelando, congelaErro, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, cobCarregando, cobErro, cobFalhou, cobLocal, endCarregando, endErro, congelando, congelaErro, desbloqueando, desErro, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
     if (cliente) dados.cliente = { id: cliente.id, nome: mascararNome(cliente.nome), documento: mascararDoc(cliente.documento) };
     if (contrato) dados.contrato = { id: contrato.id };
     try {
@@ -320,7 +320,12 @@
     }
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.tipo === 'visita' && (!/^[1-9]\d*$/.test(String(st.campos.os_numero || '').trim()) || !String(st.campos.os_janela || '').trim())) return [false, 'Informe o número da OS e o período combinado.'];
-    if (t.tipo === 'desbloqueio' && !usoDesbloqueio()) return [false, 'Informe quando o desbloqueio foi usado.'];
+    if (t.tipo === 'desbloqueio') {
+      if (st.desbloqueando) return [false, 'Aguarde o IXC…'];
+      if (!situacaoDesbloqueio()) return [false, 'Informe quando o desbloqueio foi usado.'];
+      const op = t.opcoes[st.selecao[st.tela]];
+      if (op && !opcaoDesbloqueio(op)) return [false, 'Selecione uma opção para seguir.'];
+    }
     if (t.opcoes && (st.selecao[st.tela] == null || !opcaoDoProduto(t.opcoes[st.selecao[st.tela]]))) return [false, 'Selecione uma opção para seguir.'];
     if (t.tipo === 'acordo' && t.opcoes[st.selecao[st.tela]].agendar) {
       const { falta } = lerAcordo();
@@ -389,9 +394,11 @@
     }
     if (t.tipo === 'acordo') passo.campos.push(...registroAcordo());
     if (t.tipo === 'desbloqueio') {
-      const uso = usoDesbloqueio();
-      passo.campos.push(uso === 'nao' ? 'Pode usar: não usou neste mês nem no mês passado' : `Não pode usar: já usou em ${mesAno(uso === 'mes' ? 0 : -1)}`);
-      if (t.opcoes[st.selecao[st.tela]].agendar) passo.campos.push(`Liberado até: ${diaBr(fimDesbloqueio())}`);
+      const s = situacaoDesbloqueio();
+      passo.campos.push({ pode: 'Pode usar: não usou neste mês nem no mês passado', liberado: 'Desbloqueio de confiança feito', usado: `Não pode usar: já usou em ${mesAno(usoDesbloqueio() === 'mes' ? 0 : -1)}`,
+        restrito: 'Não pode usar: o IXC só libera depois do pagamento', normal: 'A internet não está bloqueada', outro: `Bloqueio que não é por fatura: ${st.resumo.contrato.statusInternetTexto}` }[s]);
+      if (erroDesbloqueio()) passo.campos.push(erroDesbloqueio());
+      if (s === 'liberado') passo.campos.push(`Liberado até: ${diaBr(fimDesbloqueio())}`);
     }
     if (TELAS_VENDA.includes(t.tipo)) passo.campos.push(...registroVenda(t));
     if (telaCobertura(t) && !cadastroAberto(t) && valorCampo(`${prefixoCobertura(t)}cep`)) passo.campos.push(`CEP: ${valorCampo(`${prefixoCobertura(t)}cep`)}`);
@@ -740,7 +747,7 @@
   function opcoesHtml(t, chave = st.tela, sugerida = null) {
     if (!t.opcoes) return '';
     return `<div class="painel"><h3>${esc(t.opcoesTitulo || 'Opções')}</h3><div class="opcoes ${t.opcoes.length > 6 ? 'duas' : ''}">
-      ${t.opcoes.map((o, i) => ((o.quando && o.quando !== situacaoDesbloqueio()) || (o.cobertura && o.cobertura !== sugerida) || !opcaoDoProduto(o) ? '' : `
+      ${t.opcoes.map((o, i) => (!opcaoDesbloqueio(o) || (o.cobertura && o.cobertura !== sugerida) || !opcaoDoProduto(o) ? '' : `
         <button class="opcao ${st.selecao[chave] === i && opcaoDisponivel(o) ? 'sel' : ''}" data-acao="opcao" data-i="${i}" ${opcaoDisponivel(o) ? '' : 'disabled'}>
           <span class="radio"></span>
           <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(opcaoDisponivel(o) ? o.desc || '' : 'Disponível no modo simulado · integração com o IXC real em validação')}</small></span>
@@ -1283,14 +1290,31 @@
   }
 
   // ---------- desbloqueio de confiança ----------
-  // Regra da JMS: vale 3 dias e não pode em dois meses seguidos. Quem libera é o atendente, no IXC
-  const usoDesbloqueio = () => (st.campos.des_contrato === String(st.contrato?.id || '') ? st.campos.des_uso : '');
-  const situacaoDesbloqueio = () => ({ nao: 'liberado', mes: 'usado', passado: 'usado' }[usoDesbloqueio()] || '');
-  const fimDesbloqueio = () => somarDias(hojeLocal(), window.REGRAS_COBRANCA.diasDesbloqueio);
+  // Regra da JMS: vale 3 dias e não pode em dois meses seguidos. O IXC informa a data do último uso;
+  // a pergunta só aparece se ele não informar
+  const usoDesbloqueio = () => st.resumo?.contrato.desbloqueio?.uso || (st.campos.des_contrato === String(st.contrato?.id || '') ? st.campos.des_uso : '') || '';
+  const inicioDesbloqueio = () => diaLocal(st.resumo?.contrato.desbloqueio?.ultimo) || hojeLocal();
+  const fimDesbloqueio = () => somarDias(inicioDesbloqueio(), window.REGRAS_COBRANCA.diasDesbloqueio);
   const mesAno = (n) => { const h = new Date(); return new Date(h.getFullYear(), h.getMonth() + n, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); };
+  const erroDesbloqueio = () => (st.desErro?.contrato === String(st.contrato?.id) ? st.desErro.motivo : '');
+  // pode | liberado | usado | restrito | normal (sem bloqueio) | outro (bloqueio que não é por fatura) | '' (falta responder)
+  function situacaoDesbloqueio() {
+    const c = st.resumo?.contrato; const d = c?.desbloqueio;
+    if (!d) return '';
+    if (!bloqueado()) return (d.ativo || st.campos.des_feito === String(c.id) || d.ultimo === dataLocal(hojeLocal())) && fimDesbloqueio() >= hojeLocal() ? 'liberado' : 'normal';
+    if (!d.porFatura) return 'outro';
+    const uso = usoDesbloqueio();
+    if (!uso) return '';
+    return uso !== 'nao' ? 'usado' : d.restricao ? 'restrito' : 'pode';
+  }
+  const opcaoDesbloqueio = (o) => !o.quando || o.quando.includes(situacaoDesbloqueio());
 
-  function mensagemDesbloqueio(uso) {
-    if (uso === 'nao') {
+  function mensagemDesbloqueio(s) {
+    const nome = primeiroNome(st.cliente?.nome) || 'Olá';
+    const saidas = `Se você já pagou, envie o comprovante por aqui para liberarmos a conexão.
+
+Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar as faturas. Como prefere?`;
+    if (s === 'liberado') {
       const fim = fimDesbloqueio();
       return `📢 AVISO – DESBLOQUEIO DE CONFIANÇA
 
@@ -1304,26 +1328,52 @@ Sua conexão será liberada até o dia ${doisDigitos(fim.getDate())}/${doisDigit
 
 Agradecemos a compreensão! 💙`;
     }
-    const mes = uso === 'mes' ? 0 : -1;
-    return `${primeiroNome(st.cliente?.nome) || 'Olá'}, verifiquei que o desbloqueio de confiança já foi usado em ${mesAno(mes)}. Ele não pode ser usado em dois meses consecutivos, então só poderá ser pedido de novo a partir de ${mesAno(mes + 2)}.
+    if (s === 'restrito') return `${nome}, neste momento o sistema só libera a conexão depois do pagamento das faturas vencidas.\n\n${saidas}`;
+    const mes = usoDesbloqueio() === 'mes' ? 0 : -1;
+    return `${nome}, verifiquei que o desbloqueio de confiança já foi usado em ${mesAno(mes)}. Ele não pode ser usado em dois meses consecutivos, então só poderá ser pedido de novo a partir de ${mesAno(mes + 2)}.\n\n${saidas}`;
+  }
 
-Se você já pagou, envie o comprovante por aqui para liberarmos a conexão.
-
-Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar as faturas. Como prefere?`;
+  function acaoDesbloqueio(s) {
+    const g = modo.gravacaoDesbloqueio || {}; const c = st.resumo.contrato; const ultimo = c.desbloqueio?.ultimo;
+    const falha = erroDesbloqueio() ? `<p class="erro" role="alert">${esc(erroDesbloqueio())}</p>` : '';
+    const caixa = (titulo, texto, classe = '') => `<div class="aviso ${classe} sob" role="status"><b>${esc(titulo)}</b><br>${esc(texto)}</div>`;
+    if (s === 'liberado') return caixa(`Internet liberada até ${diaBr(fimDesbloqueio())}`, 'Envie o aviso ao cliente. Se a internet não voltar em alguns minutos, peça para ele desligar e ligar o roteador.', 'novidade');
+    if (s === 'usado') return caixa('Não pode liberar agora', ultimo ? `Já usou em ${dataBr(ultimo)}. Não pode em dois meses seguidos.` : 'Já usou. Não pode em dois meses seguidos.');
+    if (s === 'restrito') return caixa('Não pode liberar agora', 'O IXC marcou este contrato com restrição: só libera depois do pagamento.');
+    if (s === 'normal') return caixa('A internet não está bloqueada', 'Não há o que liberar. Confira se escolheu o contrato certo ou se o problema é outro.');
+    if (s === 'outro') return caixa('Este bloqueio não é por fatura', c.congelado ? 'O contrato está congelado. Para voltar, use a opção “Congelar ou descongelar”.' : `Situação no IXC: ${c.statusInternetTexto}. O desbloqueio de confiança não resolve. Fale com o supervisor.`);
+    if (s !== 'pode') return '';
+    if (!g.habilitada) return `<p class="aviso sob">${esc(g.mensagem || 'O desbloqueio pelo painel não está ligado.')} Peça ao supervisor para liberar o contrato ${esc(c.id)} e confira de novo.</p><button class="mini" data-acao="atualizar">${icone('atualizar')} Conferir de novo</button>`;
+    return `${falha}<p class="dica sob">O cliente pode usar. A internet fica liberada até ${diaBr(somarDias(hojeLocal(), window.REGRAS_COBRANCA.diasDesbloqueio))}.</p><button class="primario" data-acao="desbloquear" ${st.desbloqueando ? 'disabled' : ''}>${st.desbloqueando ? 'Liberando…' : 'Liberar agora'}</button>`;
   }
 
   function corpoDesbloqueio(t) {
-    const uso = usoDesbloqueio(); const x = contaCobranca();
+    const s = situacaoDesbloqueio(); const x = contaCobranca(); const d = st.resumo.contrato.desbloqueio || {};
+    const uso = usoDesbloqueio(); const perguntar = !d.uso && d.porFatura;
     const ops = [['nao', 'Não usou', 'Nem neste mês, nem no mês passado'], ['mes', 'Usou neste mês', mesAno(0)], ['passado', 'Usou no mês passado', mesAno(-1)]];
-    return `${avisosResumo()}${avisoHtml(t)}${bloqueado() ? '' : '<div class="aviso">No IXC, a internet deste contrato não aparece bloqueada. Confira se escolheu o contrato certo ou se o problema é outro.</div>'}<div class="grade"><div>
-      <div class="painel"><h3>Situação <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${linhas([
-    ['Contrato', esc(`${st.resumo.contrato.id} · ${st.resumo.contrato.plano}`)], ['Serviço hoje', esc(st.resumo.contrato.statusInternetTexto), bloqueado() ? 'ruim' : 'bom'],
-    ['Faturas vencidas', semFinanceiro() ? 'Não foi possível consultar' : x.itens.length ? `${x.itens.length} · ${brl(x.total)} (estimado hoje)` : 'Nenhuma']])}</div>
-      <div class="painel"><h3>O desbloqueio de confiança já foi usado?</h3><p class="dica sob">Confira no contrato, no IXC. O painel não consulta isso.</p>
-        <div class="opcoes" role="group" aria-label="Quando o desbloqueio foi usado">${ops.map(([v, nome, desc]) => `<button type="button" class="opcao ${uso === v ? 'sel' : ''}" aria-pressed="${uso === v}" data-acao="des-uso" data-v="${v}"><span class="radio"></span><span><b>${nome}</b><small>${esc(desc)}</small></span></button>`).join('')}</div></div></div>
-      <div>${uso ? `<div class="painel"><h3>${uso === 'nao' ? `Pode liberar até ${diaBr(fimDesbloqueio())}` : 'Não pode liberar agora'} <button class="mini" data-acao="copiar-mensagem">${icone('copiar')} Copiar</button></h3>
-        <pre class="resumo-txt" id="mensagem-cliente">${esc(mensagemDesbloqueio(uso))}</pre>
-        ${uso === 'nao' ? '<p class="dica">Libere primeiro no IXC. Envie a mensagem só depois que ele aceitar.</p>' : ''}</div>${opcoesHtml(t)}${checksHtml(t)}` : ''}</div></div>`;
+    return `${avisosResumo()}${s === 'pode' ? avisoHtml(t) : ''}<div class="grade"><div>
+      <div class="painel" id="des-acao"><h3>Situação <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${linhas([
+    ['Contrato', esc(`${st.resumo.contrato.id} · ${st.resumo.contrato.plano}`)], ['Internet hoje', esc(st.resumo.contrato.statusInternetTexto), bloqueado() ? 'ruim' : 'bom'],
+    ['Faturas vencidas', semFinanceiro() ? 'Não foi possível consultar' : x.itens.length ? `${x.itens.length} · ${brl(x.total)} (estimado hoje)` : 'Nenhuma'],
+    ...(d.uso ? [['Último desbloqueio', d.ultimo ? dataBr(d.ultimo) : 'Nunca usou']] : [])])}${acaoDesbloqueio(s)}</div>
+      ${perguntar ? `<div class="painel"><h3>O desbloqueio de confiança já foi usado?</h3><p class="dica sob">O IXC não informou a data. Confira com o supervisor.</p>
+        <div class="opcoes" role="group" aria-label="Quando o desbloqueio foi usado">${ops.map(([v, nome, desc]) => `<button type="button" class="opcao ${uso === v ? 'sel' : ''}" aria-pressed="${uso === v}" data-acao="des-uso" data-v="${v}"><span class="radio"></span><span><b>${nome}</b><small>${esc(desc)}</small></span></button>`).join('')}</div></div>` : ''}</div>
+      <div>${['liberado', 'usado', 'restrito'].includes(s) ? `<div class="painel"><h3>Mensagem para o cliente <button class="mini" data-acao="copiar-mensagem">${icone('copiar')} Copiar</button></h3>
+        <pre class="resumo-txt" id="mensagem-cliente">${esc(mensagemDesbloqueio(s))}</pre></div>` : ''}${s ? `${opcoesHtml(t)}${checksHtml(t)}` : ''}</div></div>`;
+  }
+
+  function liberarConfianca() {
+    const pedido = st; const contrato = String(st.contrato?.id || '');
+    if (st.desbloqueando || situacaoDesbloqueio() !== 'pode') return;
+    const conferencia = linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(contrato)], ['Liberada até', diaBr(somarDias(hojeLocal(), window.REGRAS_COBRANCA.diasDesbloqueio))]]);
+    abrirJanela('Liberar a internet', `<div class="os-conferencia">${conferencia}</div><label class="check sob"><input type="checkbox" name="confirmado" required> O cliente sabe que precisa pagar até essa data e que não poderá pedir de novo no mês que vem.</label>`, 'Liberar agora', async (d) => {
+      pedido.desbloqueando = true; pedido.desErro = null; if (st === pedido) render();
+      try {
+        const r = await apiGravar(`/api/contratos/${contrato}/desbloquear`, { confirmado: d.confirmado === 'on' });
+        if (r.estado === 'confirmada') { pedido.campos.des_feito = contrato; delete pedido.selecao.s47; delete pedido.checks.s47; } else pedido.desErro = { contrato, motivo: r.motivo };
+      } finally { pedido.desbloqueando = false; if (st === pedido) render(); }
+      if (st === pedido && String(st.contrato?.id) === contrato) await carregarResumo(true);
+    }, 'os-popup');
   }
 
   function agendarDesbloqueio() {
@@ -4577,7 +4627,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (!itens.length) return '';
     return `<div class="painel"><h3>Falhas ao gravar OS no IXC <small>${itens.length === 20 ? 'últimas 20' : itens.length}</small></h3>
       <div class="rolagem"><table class="tabela"><thead><tr><th>Quando</th><th>Tentativa</th><th>Contrato</th><th>Quem</th><th>O que o IXC respondeu</th></tr></thead><tbody>
-      ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${x.acao === 'agendar' ? 'Agendar' : 'Abrir'} · ${esc(x.estado)}</td><td>${esc(x.contrato)}${x.osId ? `<br><small>OS ${esc(x.osId)}</small>` : ''}</td><td>${esc(x.usuario)}</td><td>${esc(x.causa)}</td></tr>`).join('')}</tbody></table></div></div>`;
+      ${itens.map((x) => `<tr><td>${esc(dataHoraBr(x.quando))}</td><td>${{ agendar: 'Agendar', congelar: 'Congelar', desbloquear: 'Desbloquear' }[x.acao] || 'Abrir'} · ${esc(x.estado)}</td><td>${esc(x.contrato)}${x.osId ? `<br><small>OS ${esc(x.osId)}</small>` : ''}</td><td>${esc(x.usuario)}</td><td>${esc(x.causa)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
 
   function corpoUsuarios() {
@@ -4895,6 +4945,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'os-preparar': prepararOs(); break;
       case 'os-agendar': abrirAgendamentoOs(); break;
       case 'end-conferir': delete st.campos.me_end; st.endErro = ''; desenharEndereco(); break;
+      case 'desbloquear': liberarConfianca(); break;
       case 'congelar': mexerCongelamento(false); break;
       case 'religar': mexerCongelamento(true); break;
       case 'end-trocar': mudarEnderecoNoCadastro(false); break;

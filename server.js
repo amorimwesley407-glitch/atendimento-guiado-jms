@@ -15,6 +15,7 @@ const incidentes = require('./src/incidentes');
 const cobertura = require('./src/cobertura');
 const endereco = require('./src/endereco');
 const congelamento = require('./src/congelar');
+const desbloqueio = require('./src/desbloqueio');
 const ordens = require('./src/ordens');
 const ticketsGuiados = require('./src/atendimentos-ixc');
 const backup = require('./src/backup');
@@ -89,6 +90,7 @@ const rotas = [
     gravacaoOs: ordens.situacao(),
     gravacaoEndereco: endereco.situacao(),
     gravacaoCongelamento: congelamento.situacao(),
+    gravacaoDesbloqueio: desbloqueio.situacao(),
     gravacaoAtendimento: ticketsGuiados.situacao(),
     opa: opa.disponivel(),
   })],
@@ -171,6 +173,11 @@ const rotas = [
   ['POST', /^\/api\/contratos\/(\d+)\/(congelar|religar)$/, async (corpo, m, u, token) => {
     const r = await congelamento[m[2]](m[1], corpo, u, token);
     log(`${m[2].toUpperCase()} contrato ${m[1]} por ${u.usuario}: ${r.estado}`);
+    return r;
+  }],
+  ['POST', /^\/api\/contratos\/(\d+)\/desbloquear$/, async (corpo, m, u, token) => {
+    const r = await desbloqueio.liberar(m[1], corpo, u, token);
+    log(`DESBLOQUEIO contrato ${m[1]} por ${u.usuario}: ${r.estado}`);
     return r;
   }],
   ['GET', /^\/api\/contratos\/(\d+)\/os\/preparar$/, async (q, m, u, token) => ordens.opcoes(m[1], ordens.validarAtendimento(q.get('atendimento')), token)],

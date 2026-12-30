@@ -66,6 +66,11 @@ const config = {
     modo: (process.env.GRAVACAO_CONGELAMENTO || 'desligada').trim().toLowerCase(),
     contratoTeste: (process.env.CONGELAMENTO_TESTE_CONTRATO || '').trim(),
   },
+  // Desbloqueio de confiança: "tela" = todos | "teste" = só DESBLOQUEIO_TESTE_CONTRATO | "desligada" = só orienta
+  desbloqueio: {
+    modo: (process.env.GRAVACAO_DESBLOQUEIO || 'desligada').trim().toLowerCase(),
+    contratoTeste: (process.env.DESBLOQUEIO_TESTE_CONTRATO || '').trim(),
+  },
   os: {
     agendamento: (process.env.IXC_OS_AGENDAMENTO || 'desligado').trim().toLowerCase(),
     modo: (process.env.GRAVACAO_OS || 'desligada').trim().toLowerCase(),

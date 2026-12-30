@@ -91,4 +91,4 @@ async function religar(contrato, corpo, usuario, token) {
   });
 }
 
-module.exports = { situacao, congelar, religar };
+module.exports = { situacao, congelar, religar, comTrava, ler };

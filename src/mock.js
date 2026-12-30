@@ -28,16 +28,25 @@ const clientes = [
     email: 'paula@example.com', endereco: 'Rua das Palmeiras', numero: '10', complemento: '',
     bairro: 'Centro', cep: '06010-000', cidade: '3653', uf: '4', ativo: 'S',
   },
+  {
+    id: '1504', razao: 'Rita Lima', fantasia: '', cnpj_cpf: '222.333.444-55', tipo_pessoa: 'F', Sexo: 'F',
+    fone: '', telefone_celular: '(11) 95555-3333', whatsapp: '(11) 95555-3333',
+    email: 'rita@example.com', endereco: 'Rua do Sol', numero: '20', complemento: '',
+    bairro: 'Centro', cep: '06010-000', cidade: '3653', uf: '4', ativo: 'S',
+  },
 ];
 
 const contratos = [
   { id: '1234', id_cliente: '1501', contrato: 'Internet 600 Mega', status: 'A', status_internet: 'A', data_ativacao: '2025-06-10', endereco: 'Rua das Flores', numero: '120', bairro: 'Centro' },
   { id: '1235', id_cliente: '1501', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'A', data_ativacao: '2026-02-01', taxa_instalacao: '100.00', fidelidade: '12', endereco: 'Rua das Acácias', numero: '85', bairro: 'Jardim' },
-  { id: '2001', id_cliente: '1502', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'FA', data_ativacao: '2024-11-20', endereco_padrao_cliente: 'S', endereco: '', numero: '', bairro: '' },
+  { id: '2001', id_cliente: '1502', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'FA', dt_ult_des_bloq_conf: '0000-00-00 00:00:00', desbloqueio_confianca_ativo: 'N', restricao_auto_desbloqueio: 'N', data_ativacao: '2024-11-20', endereco_padrao_cliente: 'S', endereco: '', numero: '', bairro: '' },
   // Congelado no prazo, congelado com o prazo vencido e desativado
   { id: '2101', id_cliente: '1503', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'CM', contrato_suspenso: 'S', data_inicial_suspensao: dia(-30), data_final_suspensao: dia(60), data_ativacao: '2025-03-10', endereco: 'Rua das Palmeiras', numero: '10', bairro: 'Centro' },
   { id: '2102', id_cliente: '1503', contrato: 'Internet 600 Mega', status: 'A', status_internet: 'CM', contrato_suspenso: 'S', data_inicial_suspensao: dia(-100), data_final_suspensao: dia(-10), data_ativacao: '2025-03-10', endereco: 'Rua das Palmeiras', numero: '12', bairro: 'Centro' },
   { id: '2103', id_cliente: '1503', contrato: 'Internet 400 Mega', status: 'I', status_internet: 'D', contrato_suspenso: 'N', data_ativacao: '2024-03-10', endereco: 'Rua das Palmeiras', numero: '14', bairro: 'Centro' },
+  // Bloqueados: já usou o desbloqueio de confiança no mês passado, e com restrição do IXC
+  { id: '2201', id_cliente: '1504', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'CA', dt_ult_des_bloq_conf: dataHora(-new Date().getDate()), desbloqueio_confianca_ativo: 'N', restricao_auto_desbloqueio: 'N', data_ativacao: '2025-03-10', endereco: 'Rua do Sol', numero: '20', bairro: 'Centro' },
+  { id: '2202', id_cliente: '1504', contrato: 'Internet 600 Mega', status: 'A', status_internet: 'CA', dt_ult_des_bloq_conf: '0000-00-00 00:00:00', desbloqueio_confianca_ativo: 'N', restricao_auto_desbloqueio: 'S', data_ativacao: '2025-03-10', endereco: 'Rua do Sol', numero: '22', bairro: 'Centro' },
 ];
 
 const logins = [
@@ -145,6 +154,8 @@ const areceber = [
   { id: '9101', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-35), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 2 00000000009990' },
   { id: '9102', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-5), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 3 00000000009990' },
   { id: '9103', id_contrato: '2001', id_cliente: '1502', data_inicial: dia(-5), data_final: dia(24), data_vencimento: dia(25), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 4 00000000009990' },
+  { id: '9201', id_contrato: '2201', id_cliente: '1504', data_vencimento: dia(-20), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '' },
+  { id: '9202', id_contrato: '2202', id_cliente: '1504', data_vencimento: dia(-20), valor: '119.90', valor_aberto: '119.90', status: 'A', linha_digitavel: '' },
 ];
 
 const os = [
@@ -322,6 +333,9 @@ function congelarSimulado(id, inicio, fim) {
   areceber.push({ ...b, id: String(Math.max(...areceber.map((x) => Number(x.id))) + 1), status: 'A', valor, valor_aberto: valor, data_final: inicio });
 }
 const religarSimulado = (id) => Object.assign(contratos.find((x) => x.id === id), { contrato_suspenso: 'N', status_internet: 'A' });
+// O dia é o do Brasil, como no IXC
+const desbloquearSimulado = (id) => Object.assign(contratos.find((x) => x.id === id), { status_internet: 'A', desbloqueio_confianca_ativo: 'S',
+  dt_ult_des_bloq_conf: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'medium' }).format(new Date()) });
 
 function registrarAtendimentoSimulado(registro) {
   const existente = tickets.find(t => String(t.id) === String(registro.id));
@@ -329,4 +343,4 @@ function registrarAtendimentoSimulado(registro) {
   else tickets.push({ ...registro });
 }
 
-module.exports = { registrarAtendimentoSimulado, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, registrarOsSimulada, atualizarOsSimulada, atualizarEnderecoSimulado, congelarSimulado, religarSimulado };
+module.exports = { registrarAtendimentoSimulado, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, registrarOsSimulada, atualizarOsSimulada, atualizarEnderecoSimulado, congelarSimulado, religarSimulado, desbloquearSimulado };

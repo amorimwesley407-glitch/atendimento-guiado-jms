@@ -149,9 +149,14 @@ Multa, juros e prazos ficam em `window.REGRAS_COBRANCA`, no `public/flows.js`.
 **Renegociar as faturas** (tela 32) monta o acordo: faturas, valor, data e quem autorizou, com o
 texto para o cliente. Se o valor, a data ou as faturas mudarem, a autorização é pedida de novo.
 
-**Desbloqueio de confiança** (tela 47): o atendente confere no IXC se o cliente já usou. Vale
-`diasDesbloqueio` dias e não pode em dois meses seguidos. O painel não libera a internet nem
-grava o acordo: isso é feito no IXC. Os dois criam um retorno para conferir o pagamento.
+O painel não grava o acordo: isso é feito no IXC. Ele cria um retorno para conferir o pagamento.
+
+**Desbloqueio de confiança** (tela 47): o painel lê no contrato quando ele foi usado e só mostra **Liberar agora**
+para bloqueio por fatura, sem uso neste mês nem no anterior e sem restrição do IXC. O botão usa o comando oficial
+`desbloqueio_confianca`, com o token de quem está usando, e confere se a internet ficou ativa. Depois aparecem o aviso
+para o cliente e o retorno para conferir o pagamento. Se o IXC não confirmar, o painel não tenta de novo naquele contrato até ser reiniciado.
+Os dias liberados de verdade são os dos Parâmetros gerais do IXC (Contratos 2): `diasDesbloqueio` precisa ter o mesmo número.
+No IXC real vem desligado: use `GRAVACAO_DESBLOQUEIO=teste` com `DESBLOQUEIO_TESTE_CONTRATO` e, depois do teste, `GRAVACAO_DESBLOQUEIO=tela`.
 
 ## Comercial
 
@@ -488,6 +493,6 @@ public/styles.css  visual
 ## Próximas etapas
 
 - **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), validar a abertura e o agendamento reais de OS,
-  reboot da ONU, desbloqueio de confiança, ocorrência na região, viabilidade.
+  reboot da ONU, ocorrência na região, viabilidade.
 - **Etapa 3:** roteiros de TV e telefone fixo.
 - **Etapa 4:** integração com o Opa Suite (enviar mensagens direto no chat).
