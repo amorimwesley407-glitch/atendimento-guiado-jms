@@ -769,3 +769,8 @@ main.entra.tras { --dx: -14px; --dy: 0; }
 @media (prefers-contrast: more) {
   :root { --linha: rgba(14, 26, 43, .3); --linha-forte: rgba(14, 26, 43, .5); --suave: #3d4858; }
 }
+
+/* Troca de titularidade: o que fazer no IXC, em ordem */
+#titular-texto pre + h3 { margin-top: 18px; }
+.passos-ixc { margin: 0; padding-left: 22px; }
+.passos-ixc li { padding: 5px 0; line-height: 1.5; }

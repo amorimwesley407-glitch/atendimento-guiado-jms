@@ -253,8 +253,19 @@ conferir e reiniciar o painel. Desligada, o painel só confere se o endereço no
 O lembrete aparece em **Em andamento** depois da visita, para confirmar com o cliente. Se a visita for
 remarcada, a mensagem muda para "remarcada" e o painel pede a confirmação de novo.
 
-O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. Plano, suspensão e
-titularidade ainda são registrados e encaminhados.
+O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. Plano e
+suspensão ainda são registrados e encaminhados.
+
+## Troca de titularidade
+
+Em **Alteração / mudança > Troca de titularidade** (telas 55 a 62), com três caminhos: só muda o titular, novo titular
+em outro endereço (começa pela cobertura e tem visita) e titular atual que se muda enquanto outra pessoa fica.
+
+Regras: o titular antigo não paga multa; com boleto em aberto, o novo titular aceita assumir ou a troca não segue; o novo
+titular passa pela análise de crédito; reprovado vai ao supervisor. O contrato novo começa com 12 meses de fidelidade, e o antigo é cancelado por último.
+
+Nada é gravado no IXC: o painel mostra os boletos, a ordem dos passos e os textos prontos, e o atendente faz o cadastro,
+o contrato, a OS e o cancelamento lá. Com visita, o lembrete volta em **Em andamento** para cancelar o contrato antigo.
 
 ## Endereço do contrato
 
@@ -419,11 +430,11 @@ public/styles.css  visual
 - Financeiro: boletos em aberto, Pix copia e cola, linha digitável e PDF (telas 28 a 33)
 - Encaminhamento (45) e finalização (46) com resumo pronto para colar no Opa/IXC
 - Comercial (telas 19 a 25 e 27), cobrança, pós-venda e cancelamento
-- Contratos: mudança de endereço. Plano, suspensão e titularidade com registro manual
+- Contratos: mudança de endereço e troca de titularidade. Plano e suspensão com registro manual
 
 ## Próximas etapas
 
 - **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), validar a abertura e o agendamento reais de OS,
   reboot da ONU, desbloqueio de confiança, ocorrência na região, viabilidade.
-- **Etapa 3:** roteiros de plano, suspensão e troca de titularidade.
+- **Etapa 3:** roteiros de plano e suspensão.
 - **Etapa 4:** integração com o Opa Suite (enviar mensagens direto no chat).

@@ -79,7 +79,7 @@ window.COMERCIAL = {
     { nome: 'Combo 700 Mega + chip 40 GB', preco: 200, emDia: null, detalhe: 'Wi-Fi 6, ligações e WhatsApp ilimitados' },
   ],
   vencimentos: [1, 5, 10, 15], // dias que o cliente pode escolher
-  textoMulta: 'O cancelamento antes desse prazo tem multa contratual de R$ 500,00.',
+  textoMulta: 'O cancelamento antes desse prazo tem multa de até R$ 400,00, proporcional aos meses que faltam.',
 };
 
 // Processos de "Autorizar ONU". Pode editar à vontade os textos: nome, desc, curto (barra de
@@ -558,7 +558,8 @@ window.FLUXO = {
     opcoesTitulo: 'Tipo de alteração',
     opcoes: [
       { label: 'Mudança de endereço', desc: 'Levar a internet para outro endereço', next: 's50', resultado: '' },
-      { label: 'Outra alteração', desc: 'Plano, suspensão ou titularidade: registrar e encaminhar', next: 's45', resultado: '' },
+      { label: 'Troca de titularidade', desc: 'Passar a internet para o nome de outra pessoa, com ou sem mudança de endereço', next: 's55', resultado: '' },
+      { label: 'Outra alteração', desc: 'Plano ou suspensão: registrar e encaminhar', next: 's45', resultado: '' },
     ],
     botao: 'Continuar',
   },
@@ -566,6 +567,7 @@ window.FLUXO = {
   // ---------------- MUDANÇA DE ENDEREÇO (a OS abre pelo painel quando GRAVACAO_OS está liberada; o endereço do cadastro é trocado pelo painel quando GRAVACAO_ENDERECO está liberada) ----------------
   s50: {
     num: '50', etapa: 4, area: 'Mudança de endereço', titulo: 'Endereço novo e cobertura', tipo: 'mudancaEndereco',
+    aviso: 'Se a internet também vai para o nome de outra pessoa, volte e escolha “Troca de titularidade”.',
     fala: (st) => falaCobertura(st, 's50', {
       inicio: 'Vamos cuidar da sua mudança. Qual é o CEP do endereço novo? Vou verificar se temos cobertura no local.',
       dados: 'Para continuar, me passe o endereço novo completo, com o número da casa, o bairro e a cidade.',
@@ -657,6 +659,141 @@ window.FLUXO = {
       { label: 'Cancelar o contrato', desc: 'Abrir o procedimento de cancelamento', next: 's42', resultado: '' },
     ],
     botao: 'Registrar escolha',
+  },
+
+  // ---------------- TROCA DE TITULARIDADE (o painel guia e confere: cadastro, contrato, OS e cancelamento são feitos no IXC) ----------------
+  // Regras da JMS: o titular antigo não paga multa; o novo assume o boleto em aberto ou a troca não segue; o novo passa pela análise de crédito.
+  s55: {
+    num: '55', etapa: 4, area: 'Troca de titularidade', titulo: 'Quem fica com a internet?',
+    fala: 'Claro, posso ajudar com a troca. A internet vai continuar no mesmo endereço ou vai para outro lugar? E quem será o novo titular?',
+    aviso: 'O titular antigo não paga multa na troca. É feito um contrato novo para o novo titular, e o antigo é cancelado por último.',
+    info: (st) => [['Titular atual', st.cliente?.nome || '—'], ['Contrato', [st.contrato?.id, st.contrato?.plano].filter(Boolean).join(' · ') || '—'], ['Endereço atual', st.resumo?.contrato?.endereco || st.contrato?.endereco || '—']],
+    checks: ['O titular atual confirmou que quer passar o contrato'],
+    opcoesTitulo: 'Como vai ficar?',
+    salvarComo: 'titularidade',
+    opcoes: [
+      { valor: 'mesmo', label: 'Só muda o titular', desc: 'A internet continua no mesmo endereço', next: 's57', resultado: '' },
+      { valor: 'outro', label: 'Novo titular em outro endereço', desc: 'Muda o nome e o endereço: começa pela cobertura', next: 's56', resultado: '' },
+      { valor: 'fica', label: 'Titular atual se muda e outra pessoa fica', desc: 'Primeiro a troca. No fim, a internet do titular atual no endereço novo', next: 's57', resultado: '' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s56: {
+    num: '56', etapa: 4, area: 'Troca de titularidade', titulo: 'Endereço do novo titular e cobertura', tipo: 'mudancaEndereco',
+    fala: (st) => falaCobertura(st, 's56', {
+      inicio: 'Qual é o CEP do endereço onde a internet vai ficar? Vou verificar se temos cobertura no local.',
+      dados: 'Para continuar, me passe o endereço completo, com o número da casa, o bairro e a cidade.',
+    }),
+    info: (st) => [['Endereço atual', st.resumo?.contrato?.endereco || st.contrato?.endereco || '—']],
+    camposTitulo: 'Endereço novo',
+    campos: [
+      { id: 'me_endereco', label: 'Rua', placeholder: 'Ex.: Rua das Flores', obrigatorio: true },
+      { id: 'me_numero', label: 'Número', placeholder: 'Ex.: 120 ou S/N', obrigatorio: true },
+      { id: 'me_bairro', label: 'Bairro', placeholder: 'Ex.: Centro', obrigatorio: true },
+      { id: 'me_cidade', label: 'Cidade', placeholder: 'Ex.: Osasco', obrigatorio: true },
+      { id: 'me_cep', label: 'CEP', placeholder: 'Ex.: 06000-000', obrigatorio: true, digitos: [8, 8], falta: 'Confira o CEP: são 8 números.' },
+      { id: 'me_complemento', label: 'Complemento ou referência (opcional)', placeholder: 'Ex.: casa 2, perto do mercado' },
+    ],
+    opcoesTitulo: 'Próximo passo',
+    opcoes: [
+      { cobertura: 'tem', label: 'Tem cobertura', desc: 'Seguir com a troca de titularidade', next: 's57', resultado: '' },
+      { cobertura: 'nao', label: 'Não tem cobertura', desc: 'Ver o que o cliente prefere fazer', next: 's54', resultado: '' },
+      { label: 'Precisa verificar', desc: 'Encaminhar à equipe responsável, sem prometer', next: 's45', resultado: '' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s57: {
+    num: '57', etapa: 4, area: 'Troca de titularidade', titulo: 'Boleto em aberto e novo titular', tipo: 'titularNovo',
+    fala: (st) => (st.resumo?.financeiro?.abertos?.length
+      ? 'Existe boleto em aberto neste contrato. O novo titular deseja assumir esse pagamento? Se aceitar, o boleto passa para o nome dele.'
+      : 'Agora preciso dos dados do novo titular: nome completo, CPF ou CNPJ, data de nascimento, telefone e e-mail.'),
+    opcoesTitulo: 'E o boleto em aberto?',
+    opcoes: [
+      { valor: 'assume', pedeDados: true, label: 'O novo titular aceitou assumir', desc: 'O boleto passa para o nome dele', next: 's58', resultado: '' },
+      { valor: 'semBoleto', pedeDados: true, label: 'Não há boleto em aberto', desc: 'Seguir com os dados do novo titular', next: 's58', resultado: '' },
+      { valor: 'recusa', label: 'O novo titular não aceitou', desc: 'A troca não segue. Registrar e finalizar', next: 's46', resultado: 'Pedido concluído',
+        checks: ['Cliente avisado de que a troca não segue com o boleto em aberto'] },
+    ],
+    camposTitulo: 'Dados do novo titular',
+    campos: [
+      { id: 'tt_nome', label: 'Nome completo', placeholder: 'Nome do novo titular', obrigatorio: true },
+      { id: 'tt_documento', label: 'CPF ou CNPJ', placeholder: 'Confirme com o novo titular', obrigatorio: true, resumo: 'mascarado' },
+      { id: 'tt_nascimento', label: 'Data de nascimento, se for pessoa física', placeholder: 'Ex.: 20/05/1990', resumo: 'fora' },
+      { id: 'tt_telefone', label: 'Telefone com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, digitos: [10, 13], falta: 'Informe o telefone com DDD.' },
+      { id: 'tt_email', label: 'E-mail (opcional)', placeholder: 'Para enviar o contrato e os boletos', resumo: 'fora' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s58: {
+    num: '58', etapa: 4, area: 'Troca de titularidade', titulo: 'Análise de crédito do novo titular', tipo: 'titularCredito',
+    fala: 'Obrigado pelos dados. Só um instante, vou consultar as condições do contrato novo.',
+    aviso: 'O painel não faz a consulta de crédito. Consulte do jeito que a JMS já faz e marque o resultado. Não comente o resultado da análise com o cliente.',
+    info: (st) => [['Novo titular', st.campos?.tt_nome || '—'], ['CPF ou CNPJ', st.campos?.tt_documento || '—']],
+    opcoesTitulo: 'Resultado da consulta',
+    opcoes: [
+      { valor: 'aprovado', label: 'Aprovado', desc: 'Seguir para as condições do contrato novo', next: 's59', resultado: '' },
+      { valor: 'revisao', label: 'Reprovado ou precisa de revisão', desc: 'Confirmar com o supervisor antes de seguir', next: 's45', resultado: '' },
+      { valor: 'desistiu', label: 'O cliente não quer seguir', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar resultado',
+  },
+
+  s59: {
+    num: '59', etapa: 4, area: 'Troca de titularidade', titulo: 'Combinar o contrato novo', tipo: 'titularCondicoes',
+    fala: 'Vou confirmar com o novo titular o plano, o vencimento e as condições. O contrato novo começa com uma fidelidade nova. Está tudo certo?',
+    opcoesTitulo: 'Resposta do novo titular',
+    opcoes: [
+      { label: 'Aceitou', desc: 'Fazer o contrato novo', next: 's60', resultado: '', checks: ['Novo titular recebeu as condições e aceitou'] },
+      { label: 'Vai pensar', desc: 'Registrar. Para falar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
+      { label: 'Não quer', desc: 'Registrar e finalizar. O contrato atual não muda', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar resposta',
+  },
+
+  s60: {
+    num: '60', etapa: 4, area: 'Troca de titularidade', titulo: 'Fazer o contrato novo no IXC', tipo: 'titularContrato',
+    fala: 'Estou preparando o contrato novo e vou enviar para a assinatura do novo titular. Assim que assinar, me avise por aqui.',
+    aviso: 'Não cancele o contrato antigo agora. Ele é o último passo.',
+    camposTitulo: 'Contrato novo',
+    campos: [{ id: 'tt_contrato', label: 'Número do contrato novo', placeholder: 'Ex.: 23254', obrigatorio: true, digitos: [1, 15], falta: 'Confira o número do contrato: use só números.' }],
+    checks: ['Cadastro do novo titular conferido no IXC', 'Contrato novo criado e assinado', 'Login passado para o contrato novo', 'Boleto em aberto já está no nome do novo titular, ou não havia boleto'],
+    botao: 'Continuar', next: (st) => (st.titularidade === 'outro' ? 's61' : 's62'),
+  },
+
+  s61: {
+    num: '61', etapa: 4, area: 'Troca de titularidade', titulo: 'Combinar a visita no endereço novo', tipo: 'titularVisita',
+    fala: 'Quem vai receber o técnico, e qual é o telefone dessa pessoa? O horário é uma previsão, e o técnico entra em contato antes de chegar.',
+    aviso: 'Abra a OS no IXC, no contrato novo, com o assunto “Mudança de endereço”. O contrato antigo só é cancelado depois da visita.',
+    camposTitulo: 'Quem recebe e a OS',
+    campos: [
+      { id: 'me_recebe', label: 'Quem vai receber o técnico', placeholder: 'Nome da pessoa', obrigatorio: true },
+      { id: 'me_telefone', label: 'Telefone dessa pessoa, com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, digitos: [10, 13], falta: 'Informe o telefone com DDD.' },
+      { id: 'me_obs', label: 'Observação para o técnico (opcional)', placeholder: 'Ex.: só pode depois das 13h' },
+      { id: 'tt_os', label: 'Número da OS', placeholder: 'Ex.: 142737', obrigatorio: true, digitos: [1, 15], falta: 'Confira o número da OS: use só números.' },
+    ],
+    checks: ['OS aberta no contrato novo, com o mesmo dia e horário', 'Mensagem enviada e confirmada pelo cliente'],
+    opcoesTitulo: 'E agora?',
+    opcoes: [
+      { label: 'Criar lembrete para depois da visita', desc: 'Volta em "Em andamento" para conferir e cancelar o contrato antigo', next: 's62', agendar: true },
+      { label: 'A visita já foi feita', desc: 'Internet funcionando no endereço novo', next: 's62', resultado: '' },
+    ],
+    botao: 'Confirmar visita',
+  },
+
+  s62: {
+    num: '62', etapa: 4, area: 'Troca de titularidade', titulo: 'Cancelar o contrato antigo', tipo: 'titularFim',
+    fala: 'O contrato novo está pronto. Vou encerrar o contrato antigo, sem multa pela troca de titularidade. A internet está funcionando normalmente?',
+    aviso: 'Só cancele depois de conferir que o contrato novo está ativo e a internet está funcionando.',
+    checks: ['Internet funcionando no contrato novo', 'Contrato antigo cancelado no IXC com o motivo “Troca de titularidade”, sem multa', 'Atendimento “Troca de titularidade-login” registrado para os dois titulares', 'Os dois titulares foram avisados'],
+    opcoesTitulo: 'Falta alguma coisa?',
+    opcoes: [
+      { valor: 'fim', label: 'Troca concluída', desc: 'Finalizar o atendimento', next: 's46', resultado: 'Resolvido e confirmado' },
+      { valor: 'instalar', label: 'Titular antigo quer internet em outro endereço', desc: 'Abrir uma contratação nova para ele: começa pela cobertura', next: 's19', resultado: '' },
+    ],
+    botao: 'Continuar',
   },
 
   // ---------------- COMERCIAL (o painel não grava: prospecção, cadastro, contrato e OS são feitos no IXC) ----------------

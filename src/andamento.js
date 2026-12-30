@@ -10,7 +10,7 @@ const DIAS_MAXIMO = 90;
 const VALIDADE_TRAVA = 60 * 60 * 1000; // "fulano está atendendo" esquecido (aba fechada) deixa de valer
 // O que o navegador precisa para voltar ao mesmo passo. Nada do IXC: é consultado de novo ao retomar
 const CAMPOS_DADOS = ['idAtendimento', 'tela', 'historico', 'selecao', 'checks', 'campos',
-  'identidadeValidada', 'relato', 'produto', 'situacao', 'motivoCancelamento', 'ativo', 'venda', 'credito', 'registro', 'resultado', 'inicio'];
+  'identidadeValidada', 'relato', 'produto', 'situacao', 'motivoCancelamento', 'ativo', 'venda', 'credito', 'titularidade', 'registro', 'resultado', 'inicio'];
 
 const recusar = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const texto = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);

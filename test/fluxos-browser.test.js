@@ -343,6 +343,76 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   assert.equal(janelaNova[0], true); assert.match(janelaNova[1], /17:00 às 17:30/);
   assert.equal((await campoOs('os_numero'))[1], numeroVisita, 'remarcar não abre outra OS');
 
+  // Troca de titularidade, nos dois tipos de caminho
+  const ateTitularidade = async (contrato, cpf) => {
+    await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+    await opcao(0); await avancar('Identificação');
+    await campo('#busca', contrato); await clicar('form[data-acao="buscar"] button[type="submit"]');
+    await clicar('[data-acao="validar"]'); await clicar(`[data-acao="contrato"][data-id="${contrato}"]`);
+    await avancar('Análise automática'); await avancar('Identifique a necessidade');
+    await campo('[data-acao="relato"]', 'Passar para outra pessoa'); await clicar('[data-acao="produto"][data-v="Internet"]');
+    await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(1); await avancar('Quem fica com a internet');
+    await marcar(1);
+  };
+  const novoTitular = async (atual) => {
+    await vd('tt_nome', 'Pessoa Nova'); await vd('tt_telefone', '11900000000'); await vd('tt_nascimento', '20/05/1990');
+    await vd('tt_documento', '111.111.111-11'); assert.equal(await travado(), true, 'CPF inválido não segue');
+    await vd('tt_documento', '529.982.247-25'); assert.equal(await travado(), false);
+    await vd('tt_nascimento', '31/02/1990'); assert.equal(await travado(), true, 'data que não existe não segue');
+    await vd('tt_nascimento', '20/05/1990');
+  };
+  await ateTitularidade('1234'); await opcao(0); await avancar('Boleto em aberto e novo titular');
+  await opcao(1); assert.match(await texto('.rodape'), /Há boleto em aberto/); assert.equal(await travado(), true);
+  await opcao(2); await marcar(1); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /não aceitou/);
+  await clicar('[data-acao="voltar"]'); await titulo('Boleto em aberto e novo titular');
+  await opcao(0); await novoTitular(); await avancar('Análise de crédito');
+  await opcao(0); await avancar('Combinar o contrato novo'); await opcao(0);
+  assert.equal(await travado(), true, 'exige plano e vencimento');
+  await vd('tt_plano', 'atual'); await vd('tt_vencimento', '10'); assert.match(await texto('.rodape'), /valor do plano/);
+  await vd('tt_valor', '99,99'); await marcar(1); assert.equal(await travado(), false);
+  assert.match(await texto('#titular-mensagem'), /Pessoa,[\s\S]*R\$\s99,99 por mês[\s\S]*Fidelidade: 12 meses[\s\S]*até R\$ 400,00, proporcional[\s\S]*boleto em aberto/);
+  await vd('tt_vencimento', '15'); assert.equal(await travado(), true, 'mudou a condição: confirma de novo'); await marcar(1);
+  await avancar('Fazer o contrato novo'); await marcar(4); await vd('tt_contrato', '1234'); assert.equal(await travado(), true, 'contrato novo não pode ser o antigo');
+  await vd('tt_contrato', '99001'); assert.match(await texto('.passos-ixc'), /mariana\.souza/);
+  await avancar('Cancelar o contrato antigo'); assert.match(await texto('main'), /1234[\s\S]*99001[\s\S]*Não cobrar/);
+  await marcar(4); await opcao(0); await avancar('Encerrar o atendimento');
+  const resumoTroca = await texto('.resumo-txt');
+  assert.match(resumoTroca, /Boletos em aberto:[\s\S]*Contrato antigo: 1234[\s\S]*Contrato novo: 99001/);
+  assert.doesNotMatch(resumoTroca, /529\.982\.247-25|20\/05\/1990|Aprovado|crédito/, 'CPF inteiro e resultado da análise não vão para o Opa');
+
+  await ateTitularidade('2001'); await opcao(1); await avancar('Endereço do novo titular');
+  await coberturaCep('me_cep', '06020-000', /Tem cobertura/);
+  await vd('me_endereco', 'Rua Nova'); await vd('me_numero', '70'); await vd('me_bairro', 'Jardim'); await vd('me_cidade', 'Osasco'); await opcao(0);
+  await avancar('Boleto em aberto e novo titular');
+  await opcao(0); if (/Não há boleto/.test(await texto('.rodape'))) await opcao(1);
+  await novoTitular(); await avancar('Análise de crédito'); await opcao(0); await avancar('Combinar o contrato novo');
+  await vd('tt_plano', 'Internet 200 Mega'); await vd('tt_vencimento', '5'); await opcao(0); await marcar(1);
+  assert.match(await texto('#titular-mensagem'), /Rua Nova, 70/);
+  await avancar('Fazer o contrato novo'); await marcar(4); await vd('tt_contrato', '99002'); await avancar('Combinar a visita no endereço novo');
+  await vd('me_dia', amanha); await vd('me_hora', '10:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000'); await vd('tt_os', '900200');
+  assert.match(await texto('#titular-os'), /TROCA DE TITULARIDADE[\s\S]*99002[\s\S]*Rua Nova, 70/); await marcar(2); await opcao(0);
+  await clicar('[data-acao="avancar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'lembrete da troca');
+  await clicar('dialog button[type="submit"]');
+  const troca = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/Troca de titularidade/.test(x.observacao))?.id)`), 'troca em andamento');
+  await clicar(`[data-acao="ret-retomar"][data-id="${troca}"]`); await titulo('Cancelar o contrato antigo');
+  assert.match(await texto('main'), /99002[\s\S]*a partir das 10:00[\s\S]*900200/);
+  await marcar(4); await opcao(1); await avancar('Consultar a cobertura');
+
+  // Cancelamento com multa: a conta parte de R$ 400 e o painel lembra da troca de titularidade
+  await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+  await opcao(0); await avancar('Identificação');
+  await campo('#busca', '1235'); await clicar('form[data-acao="buscar"] button[type="submit"]');
+  await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="1235"]');
+  await avancar('Análise automática'); await avancar('Identifique a necessidade');
+  await campo('[data-acao="relato"]', 'Quer cancelar'); await clicar('[data-acao="produto"][data-v="Internet"]');
+  await opcao(await avaliar(`[...document.querySelectorAll('[data-acao="opcao"]')].find(e=>/Cancel/.test(e.textContent)).dataset.i`)); await avancar('Entender o pedido');
+  await opcao(3); await avancar('Registrar o cancelamento');
+  await vd('canc_fidelidade', 'sim'); await vd('canc_inicio', await avaliar(`(()=>{const d=new Date();d.setMonth(d.getMonth()-2,1);return d.toLocaleDateString('sv')})()`));
+  await clicar('[data-acao="canc-pago"][data-v="0"]');
+  assert.match(await texto('#canc-resultado'), /desconto de R\$\s400,00 ÷ 12 × (9|10)\b/);
+  await clicar('[data-acao="ir-titularidade"]'); await titulo('Quem fica com a internet');
+  await clicar('[data-acao="voltar"]'); await titulo('Registrar o cancelamento');
+
   // A mesma interface, com a disponibilidade que o servidor informa em modo IXC.
   // As consultas continuam no servidor simulado durante o teste.
   await enviar('Page.addScriptToEvaluateOnNewDocument', { source: `

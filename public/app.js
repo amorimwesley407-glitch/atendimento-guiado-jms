@@ -164,7 +164,7 @@
       tela: 's01', historico: [], selecao: {}, checks: {}, campos: {},
       busca: '', clientes: null, cliente: null, contratos: null, contrato: null,
       identidadeValidada: false, resumo: null, carregando: false, erro: null,
-      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, venda: null, credito: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, linhaTempoAberta: false, agenda: null, registro: [],
+      relato: '', produto: null, situacao: null, motivoCancelamento: null, ativo: null, venda: null, credito: null, titularidade: null, boletoId: null, pix: {}, osFeitas: null, opa: null, anteriores: null, linhaTempoAberta: false, agenda: null, registro: [],
       resultado: null, inicio: new Date(), finalizado: false,
       idAtendimento: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), retorno: null, envio: null,
     };
@@ -278,7 +278,7 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
-    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', ...TELAS_TITULAR].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
     if (t.tipo === 'finalizacao' && !protocoloValido()) return [false, 'Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.'];
     if (TELAS_VENDA.includes(t.tipo)) {
       prepararVenda(t);
@@ -290,6 +290,11 @@
       const falta = (t.tipo === 'mudancaVisita' && faltaEndereco()) || faltaMudanca(t) || (precisaCidade(t) && erroCidade());
       if (falta) return [false, falta];
       if (t.tipo === 'mudancaConferencia' && t.opcoes[st.selecao[st.tela]]?.valor === 'desistiu' && (st.endCarregando || !st.campos.me_end || st.campos.me_end.podeDesfazer)) return [false, 'Volte o endereço antigo antes de finalizar.'];
+    }
+    if (TELAS_TITULAR.includes(t.tipo)) {
+      prepararTitular(t);
+      const falta = faltaTitular(t);
+      if (falta) return [false, falta];
     }
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.tipo === 'visita' && (!/^[1-9]\d*$/.test(String(st.campos.os_numero || '').trim()) || !String(st.campos.os_janela || '').trim())) return [false, 'Informe o número da OS e o período combinado.'];
@@ -334,7 +339,7 @@
     const t = tela();
     const passo = { num: t.num, titulo: t.titulo, escolha: null, campos: [], checks: [] };
     if (t.opcoes && st.selecao[st.tela] != null) passo.escolha = t.opcoes[st.selecao[st.tela]].label;
-    camposVisiveis(t).forEach((c) => { const v = st.campos[c.id]; if (v) passo.campos.push(`${c.label}: ${v}`); });
+    camposVisiveis(t).forEach((c) => { const v = st.campos[c.id]; if (v && c.resumo !== 'fora') passo.campos.push(`${c.label}: ${c.resumo === 'mascarado' ? mascararDoc(v) : v}`); });
     (checksDe(t) || []).forEach((c, i) => { if ((st.checks[st.tela] || [])[i]) passo.checks.push(c); });
     if (t.tipo === 'motivo') passo.campos.push(`Produto: ${st.produto}`, `Relato: ${st.relato}`);
     if (t.tipo === 'cancelamento') {
@@ -369,6 +374,11 @@
     if (telaCobertura(t) && !cadastroAberto(t) && valorCampo(`${prefixoCobertura(t)}cep`)) passo.campos.push(`CEP: ${valorCampo(`${prefixoCobertura(t)}cep`)}`);
     if (telaCobertura(t) && coberturaDe(t)) passo.campos.push(`Cobertura: ${textoCobertura(coberturaDe(t))}`);
     if (t.tipo === 'mudancaVisita') passo.campos.unshift(`Visita: ${lerVisitaMudanca().quando}`);
+    if (TELAS_TITULAR.includes(t.tipo)) passo.campos.push(...registroTitular(t));
+    if (t.tipo === 'titularCredito') { // idem: o resultado da análise não vai para o Opa
+      passo.titulo = 'Condições do contrato novo';
+      passo.escolha = { aprovado: 'Pode seguir', revisao: 'Encaminhado ao responsável' }[t.opcoes[st.selecao[st.tela]].valor] || passo.escolha;
+    }
     if (t.tipo === 'credito') { // o resumo vai para o Opa: leva a condição, não o resultado da análise
       passo.titulo = 'Condições da instalação';
       if (['aprovado', 'reprovado'].includes(t.opcoes[st.selecao[st.tela]].valor)) passo.escolha = t.opcoes[st.selecao[st.tela]].valor === 'aprovado' ? 'Instalação grátis' : `Taxa de ${brl(window.REGRAS_CANCELAMENTO.taxaComDesconto)}`;
@@ -431,7 +441,7 @@
       const certa = await conferirCidade();
       if (!certa || st !== pedido || tela() !== t || st.selecao[st.tela] !== escolha || !podeAvancar()[0]) return;
     }
-    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca }[t.tipo]();
+    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular }[t.tipo]();
     const categoria = st.tela === 's04' ? categoriasTicket[t.opcoes[st.selecao.s04]?.next] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
     if (categoria && !await registrarTicket(categoria)) return;
     registrarPasso();
@@ -617,7 +627,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', ...TELAS_TITULAR].includes(t.tipo)) carregarResumo(false);
   }
 
   let numeroBusca = 0;
@@ -985,7 +995,8 @@
     ])}
       <h3 class="titulo-mensagem">Mensagem para o cliente <button class="mini" data-acao="copiar-cancelamento">${icone('copiar')} Copiar</button></h3>
       <pre class="resumo-txt">${esc(mensagemCancelamento(x))}</pre>
-      <p class="dica">A multa é uma estimativa pelo regulamento da oferta. O financeiro confirma o valor final, com os dias usados.</p>`;
+      <p class="dica">A multa é uma estimativa pelo regulamento da oferta. O financeiro confirma o valor final, com os dias usados.</p>
+      ${x.multa ? '<div class="aviso sob">Para não pagar a multa, o cliente pode passar o contrato para outra pessoa. Informe uma vez só: se ele preferir cancelar, siga com o pedido.<br><button class="mini" data-acao="ir-titularidade">Abrir a troca de titularidade</button></div>' : ''}`;
   }
 
   function corpoCancelamento(t) {
@@ -2145,9 +2156,175 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     });
   }
 
+  // ---------- troca de titularidade (nada é gravado: contrato, OS e cancelamento são feitos no IXC) ----------
+  const TELAS_TITULAR = ['titularNovo', 'titularCredito', 'titularCondicoes', 'titularContrato', 'titularVisita', 'titularFim'];
+  const paraOutroEndereco = () => st.titularidade === 'outro';
+  const enderecoTitular = () => (paraOutroEndereco() ? enderecoNovo() : st.resumo?.contrato?.endereco || st.contrato?.endereco || '');
+  const respostaBoleto = () => FLUXO.s57.opcoes[st.selecao.s57]?.valor;
+  const soDocumento = (v) => String(v || '').toUpperCase().replace(/[^A-Z\d]/g, '');
+
+  function lerPlanoTitular() {
+    const id = st.campos.tt_plano;
+    if (!id) return { falta: 'Escolha o plano do contrato novo.' };
+    if (id !== 'atual') {
+      const p = window.COMERCIAL.planos.find((x) => x.nome === id);
+      return p ? { nome: p.nome, preco: precoPlano(p) } : { falta: 'Escolha o plano do contrato novo.' };
+    }
+    const valor = lerReais(valorCampo('tt_valor'));
+    return valor ? { nome: st.contrato.plano, preco: `${brl(valor)} por mês` } : { falta: 'Informe o valor do plano por mês. Ex.: 99,99' };
+  }
+  const vencimentoTitular = () => { const n = Number(valorCampo('tt_vencimento')); return window.COMERCIAL.vencimentos.includes(n) ? n : null; };
+
+  function prepararTitular(t) {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    // Trocou de contrato: os dados da troca anterior não valem
+    if (c.tt_dono !== id) {
+      Object.keys(c).filter((k) => k.startsWith('tt_')).forEach((k) => delete c[k]);
+      c.tt_dono = id;
+    }
+    // O cliente aceitou aquelas condições, ou aquela visita: se algo mudou, confirma de novo
+    const partes = { titularCondicoes: [c.tt_plano, c.tt_plano === 'atual' && c.tt_valor, c.tt_vencimento, c.tt_nome, enderecoTitular()], titularVisita: [c.me_dia, c.me_hora, c.me_recebe, c.me_telefone, enderecoNovo()] }[t.tipo];
+    if (!partes) return;
+    const chave = `tt_aceite_${t.tipo}`; const agora = JSON.stringify(partes);
+    if (c[chave] !== agora) { c[chave] = agora; delete st.checks[st.tela]; }
+  }
+
+  function faltaTitular(t, { semOs = false } = {}) {
+    const op = t.opcoes?.[st.selecao[st.tela]]; const c = st.campos;
+    if (t.tipo === 'titularNovo') {
+      if (!op) return '';
+      const n = st.resumo.financeiro.abertos.length;
+      if (!semFinanceiro() && op.valor === 'semBoleto' && n) return 'Há boleto em aberto neste contrato. Pergunte se o novo titular aceita assumir.';
+      if (!semFinanceiro() && op.valor !== 'semBoleto' && !n) return 'Não há boleto em aberto neste contrato. Escolha essa opção.';
+      if (op.valor === 'recusa') return '';
+    }
+    for (const x of camposVisiveis(t)) {
+      if (semOs && x.id === 'tt_os') continue;
+      const v = valorCampo(x.id); const n = v.replace(/\D/g, '').length;
+      if (x.obrigatorio && !v) return `Preencha: ${x.label.toLowerCase().replace('cpf', 'CPF').replace('cnpj', 'CNPJ')}.`;
+      if (x.digitos && v && (n < x.digitos[0] || n > x.digitos[1] || (['tt_contrato', 'tt_os'].includes(x.id) && !/^[1-9]\d*$/.test(v)))) return x.falta;
+    }
+    if (t.tipo === 'titularNovo') {
+      if (!documentoValido(c.tt_documento)) return 'Confira o CPF ou CNPJ do novo titular.';
+      if (soDocumento(c.tt_documento) === soDocumento(st.cliente?.documento)) return 'Este CPF ou CNPJ é do titular atual. Informe o do novo titular.';
+      if (soDocumento(c.tt_documento).length === 11) {
+        const [, d, m, a] = valorCampo('tt_nascimento').match(/^(\d{2})\/(\d{2})\/(\d{4})$/) || [];
+        const data = a && new Date(Number(a), Number(m) - 1, Number(d));
+        if (!data || data.getDate() !== Number(d) || data.getMonth() !== Number(m) - 1 || Number(a) < 1900 || data > new Date()) return 'Informe a data de nascimento. Ex.: 20/05/1990';
+      }
+    }
+    if (t.tipo === 'titularCondicoes' && op?.next === 's60') return lerPlanoTitular().falta || (vencimentoTitular() ? '' : 'Escolha o dia do vencimento.');
+    if (t.tipo === 'titularContrato' && valorCampo('tt_contrato') === String(st.contrato?.id)) return 'Este é o número do contrato antigo. Informe o do contrato novo.';
+    return t.tipo === 'titularVisita' ? lerVisitaMudanca().falta || '' : '';
+  }
+
+  const condicoesTitular = () => {
+    const p = lerPlanoTitular();
+    return [`Plano: ${p.nome}`, `Valor: ${p.preco}`, `Vencimento: todo dia ${vencimentoTitular()}`, `Endereço: ${enderecoTitular()}`,
+      `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses, contados do contrato novo. ${window.COMERCIAL.textoMulta}`];
+  };
+  const caixaCopiar = (titulo, texto, id) => `<h3>${titulo} <button class="mini" data-acao="copiar-texto" data-texto="${esc(texto)}">${icone('copiar')} Copiar</button></h3><pre class="resumo-txt" id="${id}">${esc(texto)}</pre>`;
+
+  function textoTitular(t) {
+    if (t.tipo === 'titularCondicoes') {
+      const falta = lerPlanoTitular().falta || (vencimentoTitular() ? '' : 'Escolha o dia do vencimento.');
+      if (falta) return `<h3>Mensagem para o novo titular</h3><p class="dica">${esc(falta)}</p>`;
+      return caixaCopiar('Mensagem para o novo titular', [`${primeiroNome(valorCampo('tt_nome'))}, confira as condições do seu contrato:`, '', ...condicoesTitular(),
+        ...(respostaBoleto() === 'assume' ? ['', 'O boleto em aberto do contrato atual passa para o seu nome, como combinamos.'] : []), '', ...(paraOutroEndereco() ? avisoCheia('me_') : []), 'Está tudo certo? Posso seguir com o contrato?'].join('\n'), 'titular-mensagem');
+    }
+    const falta = faltaTitular(t, { semOs: true });
+    if (falta) return `<h3>Textos prontos</h3><p class="dica">Aparecem quando os dados da visita estiverem completos. ${esc(falta)}</p>`;
+    const { quando } = lerVisitaMudanca();
+    const os = ['MUDANÇA DE ENDEREÇO COM TROCA DE TITULARIDADE', `Novo titular: ${valorCampo('tt_nome')} · contrato novo ${valorCampo('tt_contrato')}`, `Contrato antigo: ${st.contrato.id}`, `Endereço novo: ${enderecoNovo()}`,
+      `Endereço atual: ${st.resumo.contrato.endereco || 'conferir no contrato'}`, ...(coberturaParaOs('me_') || ['Cobertura no endereço novo: conferir']), `Plano: ${lerPlanoTitular().nome || '-'}`, `Quem recebe: ${valorCampo('me_recebe')} · ${valorCampo('me_telefone')}`,
+      `Combinado com o cliente: ${quando}`, valorCampo('me_obs') && `Observação: ${valorCampo('me_obs')}`, `Atendente: ${nomeAtendente()}`].filter(Boolean).join('\n');
+    const cliente = [`${primeiroNome(valorCampo('tt_nome'))}, a visita no endereço novo foi marcada:`, '', `Quando: ${quando}`, `Endereço: ${enderecoNovo()}`, `Quem vai receber: ${valorCampo('me_recebe')}`, '',
+      'O horário é uma previsão e pode mudar. Se mudar, avisamos você. O técnico entra em contato antes de chegar.', '', 'Antes da visita:', '- Leve o aparelho da internet e a fonte de energia para o endereço novo.', '- Deixe um adulto no local para receber o técnico.', '',
+      ...avisoCheia('me_'), 'Pode confirmar?'].join('\n');
+    return caixaCopiar('Texto para a OS no IXC', os, 'titular-os') + caixaCopiar('Mensagem para o cliente', cliente, 'titular-mensagem');
+  }
+
+  // A cada tecla só os textos e o rodapé mudam: o campo não perde o foco
+  function atualizarTitular() {
+    const t = tela();
+    atualizarRodape();
+    const valor = app.querySelector('#tt-valor'); if (valor) valor.hidden = st.campos.tt_plano !== 'atual';
+    const caixa = app.querySelector('#titular-texto'); if (caixa) caixa.innerHTML = textoTitular(t);
+    const m = st.checks[st.tela] || [];
+    app.querySelectorAll('[data-acao="check"]').forEach((e) => { e.checked = Boolean(m[Number(e.dataset.i)]); });
+  }
+
+  function corpoTitularNovo(t) {
+    const fin = st.resumo.financeiro;
+    return `${avisosResumo()}<div class="grade"><div>
+      <div class="painel"><h3>Boletos do titular atual <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${semFinanceiro() ? '<p class="aviso">Não consegui consultar os boletos. Atualize ou confira no IXC antes de seguir.</p>' : tabelaBoletos(false)}
+        ${fin.abertos.length ? '<p class="dica">Se o novo titular não aceitar assumir, a troca não segue. Se o boleto for pago, atualize e continue.</p>' : ''}</div>
+      ${opcoesHtml(t)}</div><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function corpoTitularCondicoes(t) {
+    prepararTitular(t);
+    const c = st.campos; const op = (v, nome, atual) => `<option value="${esc(v)}" ${atual === String(v) ? 'selected' : ''}>${esc(nome)}</option>`;
+    return `<div class="grade"><div><div class="painel"><h3>Contrato novo</h3>
+        ${linhas([['Novo titular', esc(valorCampo('tt_nome') || '—')], ['Endereço', esc(enderecoTitular() || '—')], ['Plano de hoje', esc(st.contrato.plano)]])}
+        <label class="campo sob"><span>Plano</span><select data-acao="campo" data-id="tt_plano"><option value="">Escolha…</option>${op('atual', `Manter o plano de hoje (${st.contrato.plano})`, c.tt_plano)}${window.COMERCIAL.planos.map((p) => op(p.nome, `${p.nome} · ${precoPlano(p)}`, c.tt_plano)).join('')}</select></label>
+        <div id="tt-valor" ${c.tt_plano === 'atual' ? '' : 'hidden'}>${campoVenda('tt_valor', 'Valor por mês (R$), confira no IXC', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 99,99"')}</div>
+        <label class="campo"><span>Dia do vencimento</span><select data-acao="campo" data-id="tt_vencimento"><option value="">Escolha…</option>${window.COMERCIAL.vencimentos.map((d) => op(d, `Dia ${d}`, c.tt_vencimento)).join('')}</select></label></div>
+      <div class="painel" id="titular-texto">${textoTitular(t)}</div></div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function corpoTitularContrato(t) {
+    prepararTitular(t);
+    const logins = st.resumo.conexao.map((l) => l.login).filter(Boolean).join(', ');
+    const p = lerPlanoTitular();
+    const cadastro = [['Nome', 'tt_nome'], ['CPF/CNPJ', 'tt_documento'], ['Nascimento', 'tt_nascimento'], ['Telefone', 'tt_telefone'], ['E-mail', 'tt_email']].filter(([, id]) => valorCampo(id)).map(([k, id]) => `${k}: ${valorCampo(id)}`)
+      .concat(`Endereço: ${enderecoTitular()}`, `Plano: ${p.nome || '—'}${p.preco ? ` · ${p.preco}` : ''}`, `Vencimento: dia ${vencimentoTitular() || '—'}`, `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses`, 'Taxa de instalação: R$ 0,00').join('\n');
+    const passos = ['<b>Cadastro:</b> procure o CPF ou CNPJ do novo titular no IXC. Se já existe, use o mesmo cadastro. Se não, crie um.', '<b>Contrato novo:</b> crie no cadastro do novo titular, com os dados desta tela, e envie para assinatura.',
+      `<b>Login:</b> passe o login ${logins ? `<b>${esc(logins)}</b>` : ''} do contrato ${esc(st.contrato.id)} para o contrato novo.`,
+      ...(respostaBoleto() === 'assume' ? ['<b>Boleto:</b> confira se o boleto em aberto já está no nome do novo titular.'] : []), '<b>Número:</b> anote aqui o número do contrato novo.'];
+    return `${avisoHtml(t)}<div class="grade"><div><div class="painel"><h3>Faça nesta ordem</h3><ol class="passos-ixc">${passos.map((x) => `<li>${x}</li>`).join('')}</ol></div>${camposHtml(t)}${checksHtml(t)}</div>
+      <div class="painel">${caixaCopiar('Dados para o IXC', cadastro, 'titular-cadastro')}<p class="dica">Preencha também o gênero e o WhatsApp no cadastro: sem eles, o IXC recusa mudanças depois.</p></div></div>`;
+  }
+
+  function corpoTitularVisita(t) {
+    prepararTitular(t);
+    if (!st.agenda) carregarAgenda(dataLocal(new Date()));
+    const c = st.campos;
+    return `${avisoHtml(t)}<div class="grade"><div><div class="painel"><h3>Visita combinada</h3>
+        <label class="campo"><span>Dia</span><input type="date" data-acao="campo" data-id="me_dia" min="${dataLocal(new Date())}" max="${dataLocal(somarDias(new Date(), DIAS_MUDANCA))}" value="${esc(c.me_dia || '')}"></label>
+        <label class="campo"><span>Previsão de horário (a partir de)</span><input type="time" data-acao="campo" data-id="me_hora" value="${esc(c.me_hora || '')}"></label></div>
+      ${camposHtml(t)}<div class="painel painel-agenda"><h3>Agenda dos técnicos</h3><div id="agenda-tecnicos">${agendaHtml()}</div></div></div>
+      <div><div class="painel" id="titular-texto">${textoTitular(t)}</div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function corpoTitularFim(t) {
+    const c = st.campos;
+    return `${avisoHtml(t)}<div class="grade"><div><div class="painel"><h3>Conferir antes de cancelar</h3>${linhas([
+      ['Cancelar o contrato', `<b>${esc(st.contrato.id)}</b> · ${esc(st.cliente?.nome || '')}`], ['Contrato que fica', `<b>${esc(valorCampo('tt_contrato') || '—')}</b> · ${esc(valorCampo('tt_nome'))}`],
+      ...(paraOutroEndereco() ? [['Visita', esc(c.tt_combinado || lerVisitaMudanca().quando || '—')], ['OS', esc(valorCampo('tt_os') || '—')]] : []), ['Motivo no IXC', 'Troca de titularidade'], ['Multa', 'Não cobrar', 'bom'],
+    ])}</div>${checksHtml(t)}</div>${opcoesHtml(t)}</div>`;
+  }
+
+  function registroTitular(t) {
+    if (t.tipo === 'titularNovo') return respostaBoleto() === 'assume' && !semFinanceiro() ? [`Boletos em aberto: ${st.resumo.financeiro.abertos.map((b) => `${dataBr(b.vencimento)} · ${brl(b.valorAberto)}`).join('; ')}`] : [];
+    if (t.tipo === 'titularCondicoes') return st.selecao.s59 === 0 ? condicoesTitular() : [];
+    if (t.tipo === 'titularVisita') return [`Visita: ${lerVisitaMudanca().quando}`];
+    return t.tipo === 'titularFim' ? [`Contrato antigo: ${st.contrato.id}`, `Contrato novo: ${valorCampo('tt_contrato')}`] : [];
+  }
+
+  function agendarTitular() {
+    const { dia, hora, quando } = lerVisitaMudanca(); const cedo = hora < '15:00';
+    const d = dataLocal(cedo ? dia : somarDias(dia, 1)); const h = cedo ? '17:00' : '10:00';
+    abrirAgendar({
+      volta: 's62', titulo: 'Agendar o fim da troca', dica: 'Fica em “Em andamento”. Depois da visita, abra o retorno, confirme que a internet funciona e cancele o contrato antigo.',
+      dia: d, hora: new Date(`${d}T${h}`) > new Date() ? h : '', motivo: 'Aguardando técnico',
+      observacao: `Troca de titularidade: visita ${quando}. OS ${valorCampo('tt_os')}. Falta cancelar o contrato ${st.contrato.id}. Contrato novo: ${valorCampo('tt_contrato')}`.slice(0, 500),
+    });
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria'].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', ...TELAS_TITULAR].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -2184,6 +2361,11 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'melhoria': return corpoMelhoria(t);
       case 'mudancaVisita': return corpoMudancaVisita(t);
       case 'mudancaConferencia': return `${avisoHtml(t)}<div class="grade"><div>${infoHtml(t)}<div id="mudanca-endereco">${painelEndereco()}</div></div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+      case 'titularNovo': return corpoTitularNovo(t);
+      case 'titularCondicoes': return corpoTitularCondicoes(t);
+      case 'titularContrato': return corpoTitularContrato(t);
+      case 'titularVisita': return corpoTitularVisita(t);
+      case 'titularFim': return corpoTitularFim(t);
       case 'finalizacao': return corpoFinalizacao(t);
       default: {
         const esquerda = [infoHtml(t), camposHtml(t), checksHtml(t)].filter(Boolean).join('');
@@ -3473,8 +3655,15 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       const { s52: _52, s53: _53, ...outras } = selecao; selecao = outras;
       campos = { ...campos, me_combinado: lerVisitaMudanca().quando, me_os: valorCampo('os_numero') };
     }
+    // Troca de titularidade: depois da visita, falta cancelar o contrato antigo
+    if (volta === 's62') {
+      t = 's62'; historico = [...historico, 's61'];
+      const { s62, ...outrosChecks } = checks; checks = outrosChecks;
+      const { s62: _62, ...outras } = selecao; selecao = outras;
+      campos = { ...campos, tt_combinado: lerVisitaMudanca().quando };
+    }
     if (compromisso || t === 's40') { const { s32, s34, s35, s40, s47, ...resto } = selecao; selecao = compromisso ? { ...resto, s40 } : resto; }
-    const { idAtendimento, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, registro, resultado, inicio } = st;
+    const { idAtendimento, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, titularidade, registro, resultado, inicio } = st;
     // Sem identidade validada, o cadastro consultado não fica guardado: a busca é feita de novo
     const docliente = identidadeValidada ? { busca, cliente, contratos, contrato, identidadeValidada } : {};
     const quando = lerQuando(d);
@@ -3482,7 +3671,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       await apiGravar('/api/andamento', {
         id: st.retorno?.id, nome: d.nome, telefone: d.telefone, motivo: d.motivo, observacao: d.observacao, quando,
         contrato: identidadeValidada ? contrato?.id : null, idCliente: identidadeValidada ? cliente?.id : null, passo: FLUXO[t].titulo, versaoFluxo, estatistica: estatistica(),
-        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, registro, resultado, inicio, ...docliente },
+        dados: { idAtendimento, tela: t, historico, selecao, checks, campos, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, titularidade, registro, resultado, inicio, ...docliente },
       });
     } catch (e) {
       if (e.status !== 404 || !st.retorno) throw e;
@@ -4114,6 +4303,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         if (id === 'vd_plano') { const i = t.opcoes.findIndex((o) => o.valor === 'escolheu'); if (i >= 0) st.selecao[st.tela] = i; }
         render(); app.querySelector(`[data-acao="venda"][data-id="${id}"][data-v="${CSS.escape(v)}"]`)?.focus({ preventScroll: true }); break;
       }
+      case 'ir-titularidade': st.historico.push(st.tela); st.tela = 's55'; st.resultado = null; direcao = 1; render(); window.scrollTo(0, 0); break;
       case 'copiar-cadastro': copiar(textoCadastro(), el); break;
       case 'copiar-mensagem': copiar(app.querySelector('#mensagem-cliente').textContent, el); break;
       case 'avancar': recuperado = false; avancar(); break;
@@ -4289,7 +4479,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (['me_cep', 'vd_cep', 'me_mapa', 'vd_mapa'].includes(el.dataset.id)) limparCobertura(el.dataset.id);
       if (el.dataset.id.startsWith('vd_')) atualizarVenda();
       if (el.dataset.id === 'me_cidade') mostrarCidade();
-      if (el.dataset.id.startsWith('me_')) atualizarMudanca();
+      if (el.dataset.id.startsWith('tt_') || (el.dataset.id.startsWith('me_') && TELAS_TITULAR.includes(tela().tipo))) atualizarTitular();
+      else if (el.dataset.id.startsWith('me_')) atualizarMudanca();
       if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }
     }
     else if (acao === 'hist-filtro') { st.hist.filtro = el.value; app.querySelector('#lista-hist').innerHTML = listaHistorico(); } else if (acao === 'aut-confirma') st.aut.confirma = el.value;
