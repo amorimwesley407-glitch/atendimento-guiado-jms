@@ -265,6 +265,9 @@ Com o produto **Telefonia móvel**, suporte e portabilidade abrem o roteiro do c
 fibra: situação, conferência (fatura, linha, franquia e instabilidade), testes no celular, troca do chip (físico ou eSIM),
 portabilidade e ticket na Tip Brasil. Se era a internet de casa, uma opção leva ao suporte certo, e vice-versa.
 
+A troca de titular do chip usa o roteiro da troca de titularidade, sem endereço nem visita e com a linha no lugar do login. No
+cancelamento do chip o painel não calcula multa: o financeiro confirma.
+
 O painel não consulta a Tip Brasil: linha, consumo, troca e ticket são vistos no sistema dela. Valor do chip, dias do
 bloqueio, dados da APN e prazo da portabilidade ficam em `window.REGRAS_CHIP`, no `public/flows.js`.
 

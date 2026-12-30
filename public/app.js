@@ -244,9 +244,11 @@
 
   // ---------- regras de avanço ----------
   // As verificações podem ser da tela ou só da opção marcada
-  const checksDe = (t) => t.checks || t.opcoes?.[st.selecao[st.tela]]?.checks;
+  const checksDe = (t) => (typeof t.checks === 'function' ? t.checks(st) : t.checks) || t.opcoes?.[st.selecao[st.tela]]?.checks;
   function checksObrigatorios(t) { return t.checksOpcionais ? [] : checksDe(t) || []; }
-  const opcaoDoProduto = (o) => !o?.so || o.so.includes(st.produto);
+  // Opção ou campo que só vale para alguns produtos. Ligação feita pela JMS não pergunta o produto: vale como internet
+  const opcaoDoProduto = (o) => !o?.so || o.so.includes(st.produto || 'Internet');
+  const ehChip = () => st.produto === 'Telefonia móvel';
   const opcaoDisponivel = (opcao) => opcao?.next !== 's48' || modo.gravacaoAtendimento?.habilitada === true;
 
   function podeAvancar() {
@@ -301,6 +303,7 @@
       if (falta) return [false, falta];
     }
     if (TELAS_TITULAR.includes(t.tipo)) {
+      prepararChip();
       prepararTitular(t);
       const falta = faltaTitular(t);
       if (falta) return [false, falta];
@@ -308,7 +311,7 @@
     if (t.tipo === 'segundaVia' && !st.boletoId) return [false, 'Selecione o boleto.'];
     if (t.tipo === 'visita' && (!/^[1-9]\d*$/.test(String(st.campos.os_numero || '').trim()) || !String(st.campos.os_janela || '').trim())) return [false, 'Informe o número da OS e o período combinado.'];
     if (t.tipo === 'desbloqueio' && !usoDesbloqueio()) return [false, 'Informe quando o desbloqueio foi usado.'];
-    if (t.opcoes && st.selecao[st.tela] == null) return [false, 'Selecione uma opção para seguir.'];
+    if (t.opcoes && (st.selecao[st.tela] == null || !opcaoDoProduto(t.opcoes[st.selecao[st.tela]]))) return [false, 'Selecione uma opção para seguir.'];
     if (t.tipo === 'acordo' && t.opcoes[st.selecao[st.tela]].agendar) {
       const { falta } = lerAcordo();
       if (falta) return [false, falta];
@@ -355,7 +358,7 @@
     if (t.tipo === 'cancelamento') {
       const x = contaCancelamento();
       const { canc_fidelidade: fid, canc_pago: pago } = st.campos;
-      if (fid === 'sim' && pago && x.tipo !== 'terminou') passo.campos.push(`Pagou de instalação: ${pago === 'naosei' ? 'não sabe' : brl(valorPago())}`);
+      if (fid === 'sim' && pago && x.tipo !== 'terminou' && !ehChip()) passo.campos.push(`Pagou de instalação: ${pago === 'naosei' ? 'não sabe' : brl(valorPago())}`);
       passo.campos.push(`Fidelidade: ${FIDELIDADE[fid]}`, `Multa estimada: ${textoMulta(x)}`);
     }
     if (t.tipo === 'posVenda') {
@@ -740,7 +743,8 @@
   }
 
   // Os dados só aparecem, e só são cobrados, quando vão ser usados
-  function camposVisiveis(t) {
+  const camposVisiveis = (t) => camposDaEscolha(t).filter(opcaoDoProduto);
+  function camposDaEscolha(t) {
     if (telaCobertura(t)) return cadastroAberto(t) ? t.campos : [];
     if (t.opcoes?.some((o) => o.pedeDados)) return t.opcoes[st.selecao[st.tela]]?.pedeDados ? t.campos : [];
     return t.campos || [];
@@ -759,7 +763,8 @@
   }
 
   function avisoHtml(t) {
-    return t.aviso ? `<div class="aviso">${esc(t.aviso)}</div>` : '';
+    const txt = typeof t.aviso === 'function' ? t.aviso(st) : t.aviso;
+    return txt ? `<div class="aviso">${esc(txt)}</div>` : '';
   }
 
   function infoHtml(t) {
@@ -965,6 +970,7 @@
     if (!inicio || inicio > hoje) return { falta: 'Confira a data de início da fidelidade.' };
     const fim = somarMeses(inicio, meses);
     if (fim <= hoje) return { tipo: 'terminou', multa: 0, fim };
+    if (ehChip()) return { tipo: 'verificar', multa: null }; // sem instalação: a conta da internet não serve
     if (!c.canc_pago) return { falta: 'Informe quanto o cliente pagou de instalação.' };
     if (c.canc_pago === 'naosei') return { tipo: 'verificar', multa: null };
     const pago = valorPago();
@@ -991,7 +997,7 @@
       c.canc_protocolo?.trim() && `Protocolo: ${c.canc_protocolo.trim()}`,
       `O cancelamento é concluído em até ${R.diasUteisEfetivar} dias úteis.`, multa,
       'Na última fatura é cobrado só o período usado.',
-      `O equipamento da JMS precisa ser devolvido, em bom estado, em até ${R.diasDevolucao} dias após o cancelamento. Se não for devolvido ou estiver danificado, é cobrado o valor de ${brl(R.multaEquipamento)}.`,
+      !ehChip() && `O equipamento da JMS precisa ser devolvido, em bom estado, em até ${R.diasDevolucao} dias após o cancelamento. Se não for devolvido ou estiver danificado, é cobrado o valor de ${brl(R.multaEquipamento)}.`,
     ].filter(Boolean).join('\n');
   }
 
@@ -1002,12 +1008,12 @@
       ['Multa de fidelidade', esc(textoMulta(x)), x.multa ? 'atencao' : ''],
       ...(x.tipo === 'sim' ? [['Fidelidade até', diaBr(x.fim)]] : []),
       ['Conclusão', `Em até ${R.diasUteisEfetivar} dias úteis`],
-      ['Equipamento', `Devolver em até ${R.diasDevolucao} dias após o cancelamento. Se não devolver ou danificar: ${brl(R.multaEquipamento)}`],
+      ...(ehChip() ? [] : [['Equipamento', `Devolver em até ${R.diasDevolucao} dias após o cancelamento. Se não devolver ou danificar: ${brl(R.multaEquipamento)}`]]),
     ])}
       <h3 class="titulo-mensagem">Mensagem para o cliente <button class="mini" data-acao="copiar-cancelamento">${icone('copiar')} Copiar</button></h3>
       <pre class="resumo-txt">${esc(mensagemCancelamento(x))}</pre>
-      <p class="dica">A multa é uma estimativa pelo regulamento da oferta. O financeiro confirma o valor final, com os dias usados.</p>
-      ${x.multa ? '<div class="aviso sob">Para não pagar a multa, o cliente pode passar o contrato para outra pessoa. Informe uma vez só: se ele preferir cancelar, siga com o pedido.<br><button class="mini" data-acao="ir-titularidade">Abrir a troca de titularidade</button></div>' : ''}`;
+      <p class="dica">${ehChip() ? 'O financeiro confirma se há multa e qual é o valor final.' : 'A multa é uma estimativa pelo regulamento da oferta. O financeiro confirma o valor final, com os dias usados.'}</p>
+      ${x.multa || (ehChip() && x.tipo === 'verificar' && st.campos.canc_fidelidade === 'sim') ? '<div class="aviso sob">Para não pagar ' + (ehChip() ? 'multa' : 'a multa') + ', o cliente pode passar o contrato para outra pessoa. Informe uma vez só: se ele preferir cancelar, siga com o pedido.<br><button class="mini" data-acao="ir-titularidade">Abrir a troca de titularidade</button></div>' : ''}`;
   }
 
   function corpoCancelamento(t) {
@@ -1022,10 +1028,10 @@
           <label class="campo sob"><span>O cliente está na fidelidade?</span><select data-acao="campo" data-id="canc_fidelidade"><option value="">Escolha…</option>${Object.entries(FIDELIDADE).map(([k, v]) => `<option value="${k}" ${c.canc_fidelidade === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
           <div id="canc-fidelidade" ${c.canc_fidelidade === 'sim' ? '' : 'hidden'}>
             <label class="campo"><span>Início da fidelidade (confira no contrato)</span><input type="date" data-acao="campo" data-id="canc_inicio" max="${dataLocal(new Date())}" value="${esc(c.canc_inicio || '')}"></label>
-            <p class="rotulo-opcoes" id="rot-pago">Quanto o cliente pagou de instalação?</p>
+            ${ehChip() ? '<p class="dica">No chip, o painel não calcula a multa: o financeiro confirma o valor.</p>' : `<p class="rotulo-opcoes" id="rot-pago">Quanto o cliente pagou de instalação?</p>
             <div class="opcoes duas" role="group" aria-labelledby="rot-pago">${ops.map(([v, nome, desc]) => `<button type="button" class="opcao ${c.canc_pago === v ? 'sel' : ''}" aria-pressed="${c.canc_pago === v}" data-acao="canc-pago" data-v="${v}"><span class="radio"></span><span><b>${esc(nome)}</b>${sugerida === v ? ' <em class="selo">Está no IXC</em>' : ''}<small>${esc(desc)}</small></span></button>`).join('')}</div>
             ${c.canc_pago === 'outro' ? `<label class="campo sob"><span>Valor pago (R$)</span><input type="text" inputmode="decimal" data-acao="campo" data-id="canc_pago_valor" value="${esc(c.canc_pago_valor || '')}" placeholder="Ex.: 150,00" autocomplete="off"></label>` : ''}
-            <p class="dica">${ct.taxaInstalacao ? `No IXC, a taxa de instalação deste contrato é ${brl(ct.taxaInstalacao)}. Confirme com o cliente.` : 'O IXC não informa a taxa deste contrato. Veja no contrato assinado ou marque “Não sei”.'}</p></div></div>
+            <p class="dica">${ct.taxaInstalacao ? `No IXC, a taxa de instalação deste contrato é ${brl(ct.taxaInstalacao)}. Confirme com o cliente.` : 'O IXC não informa a taxa deste contrato. Veja no contrato assinado ou marque “Não sei”.'}</p>`}</div></div>
         ${camposHtml(t)}${checksHtml(t)}</div>
       <div class="painel"><h3>Encerramento</h3><div id="canc-resultado">${resultadoCancelamento()}</div></div></div>`;
   }
@@ -2170,7 +2176,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   // ---------- troca de titularidade (nada é gravado: contrato, OS e cancelamento são feitos no IXC) ----------
   const TELAS_TITULAR = ['titularNovo', 'titularCredito', 'titularCondicoes', 'titularContrato', 'titularVisita', 'titularFim'];
   const paraOutroEndereco = () => st.titularidade === 'outro';
-  const enderecoTitular = () => (paraOutroEndereco() ? enderecoNovo() : st.resumo?.contrato?.endereco || st.contrato?.endereco || '');
+  const enderecoTitular = () => (ehChip() ? valorCampo('tt_endereco') : paraOutroEndereco() ? enderecoNovo() : st.resumo?.contrato?.endereco || st.contrato?.endereco || '');
   // Boleto vencido: valor cheio, assumido pelo novo titular. A vencer: só os dias usados até hoje, contando hoje, como o IXC faz
   function boletosDaTroca() {
     if (!st.resumo || semFinanceiro()) return { vencidos: [], aVencer: [] };
@@ -2265,8 +2271,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
 
   const condicoesTitular = () => {
     const p = lerPlanoTitular();
-    return [`Plano: ${p.nome}`, `Valor: ${p.preco}`, `Vencimento: todo dia ${vencimentoTitular()}`, `Endereço: ${enderecoTitular()}`,
-      `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses, contados do contrato novo. ${window.COMERCIAL.textoMulta}`];
+    return [`Plano: ${p.nome}`, `Valor: ${p.preco}`, `Vencimento: todo dia ${vencimentoTitular()}`, ehChip() ? `Linha: ${valorCampo('ch_numero')}, o número continua o mesmo` : `Endereço: ${enderecoTitular()}`,
+      // O valor da multa do chip ainda não está confirmado: não promete o da internet
+      `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses, contados do contrato novo.${ehChip() ? '' : ` ${window.COMERCIAL.textoMulta}`}`];
   };
   const caixaCopiar = (titulo, texto, id) => `<h3>${titulo} <button class="mini" data-acao="copiar-texto" data-texto="${esc(texto)}">${icone('copiar')} Copiar</button></h3><pre class="resumo-txt" id="${id}">${esc(texto)}</pre>`;
 
@@ -2315,8 +2322,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     prepararTitular(t);
     const c = st.campos; const op = (v, nome, atual) => `<option value="${esc(v)}" ${atual === String(v) ? 'selected' : ''}>${esc(nome)}</option>`;
     return `<div class="grade"><div><div class="painel"><h3>Contrato novo</h3>
-        ${linhas([['Novo titular', esc(valorCampo('tt_nome') || '—')], ['Endereço', esc(enderecoTitular() || '—')], ['Plano de hoje', esc(st.contrato.plano)]])}
-        <label class="campo sob"><span>Plano</span><select data-acao="campo" data-id="tt_plano"><option value="">Escolha…</option>${op('atual', `Manter o plano de hoje (${st.contrato.plano})`, c.tt_plano)}${window.COMERCIAL.planos.map((p) => op(p.nome, `${p.nome} · ${precoPlano(p)}`, c.tt_plano)).join('')}</select></label>
+        ${linhas([['Novo titular', esc(valorCampo('tt_nome') || '—')], ehChip() ? ['Linha', esc(valorCampo('ch_numero') || '—')] : ['Endereço', esc(enderecoTitular() || '—')], ['Plano de hoje', esc(st.contrato.plano)]])}
+        <label class="campo sob"><span>Plano</span><select data-acao="campo" data-id="tt_plano"><option value="">Escolha…</option>${op('atual', `Manter o plano de hoje (${st.contrato.plano})`, c.tt_plano)}${(ehChip() ? [] : window.COMERCIAL.planos).map((p) => op(p.nome, `${p.nome} · ${precoPlano(p)}`, c.tt_plano)).join('')}</select></label>
         <div id="tt-valor" ${c.tt_plano === 'atual' ? '' : 'hidden'}>${campoVenda('tt_valor', 'Valor por mês (R$), confira no IXC', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 99,99"')}</div>
         <label class="campo"><span>Dia do vencimento</span><select data-acao="campo" data-id="tt_vencimento"><option value="">Escolha…</option>${window.COMERCIAL.vencimentos.map((d) => op(d, `Dia ${d}`, c.tt_vencimento)).join('')}</select></label></div>
       <div class="painel" id="titular-texto">${textoTitular(t)}</div></div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
@@ -2327,9 +2334,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const logins = st.resumo.conexao.map((l) => l.login).filter(Boolean).join(', ');
     const p = lerPlanoTitular();
     const cadastro = [['Nome', 'tt_nome'], ['CPF/CNPJ', 'tt_documento'], ['Nascimento', 'tt_nascimento'], ['Telefone', 'tt_telefone'], ['E-mail', 'tt_email']].filter(([, id]) => valorCampo(id)).map(([k, id]) => `${k}: ${valorCampo(id)}`)
-      .concat(`Endereço: ${enderecoTitular()}`, `Plano: ${p.nome || '—'}${p.preco ? ` · ${p.preco}` : ''}`, `Vencimento: dia ${vencimentoTitular() || '—'}`, `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses`, 'Taxa de instalação: R$ 0,00').join('\n');
+      .concat(`Endereço: ${enderecoTitular()}`, `Plano: ${p.nome || '—'}${p.preco ? ` · ${p.preco}` : ''}`, `Vencimento: dia ${vencimentoTitular() || '—'}`, `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses`, ehChip() ? `Linha: ${valorCampo('ch_numero')}` : 'Taxa de instalação: R$ 0,00').join('\n');
     const passos = ['<b>Cadastro:</b> procure o CPF ou CNPJ do novo titular no IXC. Se já existe, use o mesmo cadastro. Se não, crie um.', '<b>Contrato novo:</b> crie no cadastro do novo titular, com os dados desta tela, e envie para assinatura.',
-      `<b>Login:</b> passe o login ${logins ? `<b>${esc(logins)}</b>` : ''} do contrato ${esc(st.contrato.id)} para o contrato novo.`,
+      ehChip() ? `<b>Linha:</b> na Tip Brasil, passe a linha <b>${esc(valorCampo('ch_numero'))}</b> para o novo titular.` : `<b>Login:</b> passe o login ${logins ? `<b>${esc(logins)}</b>` : ''} do contrato ${esc(st.contrato.id)} para o contrato novo.`,
       ...(acerto().vencido ? [`<b>Boleto vencido (${brl(acerto().vencido)}):</b> confira se já está no nome do novo titular.`] : []), '<b>Número:</b> anote aqui o número do contrato novo.'];
     return `${avisoHtml(t)}<div class="grade"><div><div class="painel"><h3>Faça nesta ordem</h3><ol class="passos-ixc">${passos.map((x) => `<li>${x}</li>`).join('')}</ol></div>${camposHtml(t)}${checksHtml(t)}</div>
       <div class="painel">${caixaCopiar('Dados para o IXC', cadastro, 'titular-cadastro')}<p class="dica">Preencha também o gênero e o WhatsApp no cadastro: sem eles, o IXC recusa mudanças depois.</p></div></div>`;

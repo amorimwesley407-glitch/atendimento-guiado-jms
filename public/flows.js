@@ -158,6 +158,16 @@ window.TECNICOS = [
   '4.3 JESSICA MARIA AGENDA',
 ];
 
+const CHIP = 'Telefonia móvel';
+const SEM_CHIP = ['Internet', 'TV / Streaming', 'Outros'];
+// Verificações que mudam conforme o produto
+const CHECKS_CONTRATO_NOVO = {
+  internet: ['Cadastro do novo titular conferido no IXC', 'Contrato novo criado e assinado', 'Login passado para o contrato novo', 'Boleto vencido já está no nome do novo titular, ou não havia'],
+  chip: ['Cadastro do novo titular conferido no IXC', 'Contrato novo criado e assinado', 'Linha passada para o novo titular na Tip Brasil', 'Boleto vencido já está no nome do novo titular, ou não havia'],
+};
+const CANCELAR_ANTIGO = ['Contrato antigo cancelado no IXC com o motivo “Troca de titularidade”, sem multa', 'Boleto a vencer trocado pelo valor dos dias usados, no nome de quem vai pagar, ou não havia', 'Atendimento “Troca de titularidade-login” registrado para os dois titulares', 'Os dois titulares foram avisados'];
+const CHECKS_FIM_TROCA = { internet: ['Internet funcionando no contrato novo', ...CANCELAR_ANTIGO], chip: ['Linha funcionando no nome do novo titular', ...CANCELAR_ANTIGO] };
+
 window.FLUXO = {
   s01: {
     num: '01', etapa: 0, area: 'Início', titulo: 'Iniciar atendimento',
@@ -207,7 +217,8 @@ window.FLUXO = {
       { label: 'Financeiro', desc: 'Boleto, cobrança, pagamento', next: 's29' },
       { label: 'Alteração / mudança', desc: 'Plano, endereço, titular ou suspensão', next: 'pendente_contratos', so: ['Internet', 'TV / Streaming', 'Outros'] },
       { label: 'Portabilidade ou troca de chip', desc: 'Trazer o número, chip perdido ou com defeito', next: 's63', so: ['Telefonia móvel'] },
-      { label: 'Outra alteração do chip', desc: 'Titular ou plano da linha: registrar e encaminhar', next: 's45', so: ['Telefonia móvel'] },
+      { label: 'Troca de titular do chip', desc: 'Passar a linha para o nome de outra pessoa', next: 's55', so: ['Telefonia móvel'] },
+      { label: 'Outra alteração do chip', desc: 'Plano da linha: registrar e encaminhar', next: 's45', so: ['Telefonia móvel'] },
       { label: 'Cancelamento', desc: 'Encerrar contrato', next: 's42' },
       { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: 's25', so: ['Internet', 'TV / Streaming', 'Outros'] },
       { label: 'Contratar um chip', desc: 'Linha nova: registrar e encaminhar', next: 's45', so: ['Telefonia móvel'] },
@@ -685,17 +696,19 @@ window.FLUXO = {
   // Regras da JMS: o titular antigo não paga multa; o boleto vencido precisa ser assumido pelo novo; do boleto a vencer
   // cobra só os dias usados, do antigo ou, se ele não quiser, do novo; sem acordo a troca não segue; o crédito reprovado não cobra taxa.
   s55: {
-    num: '55', etapa: 4, area: 'Troca de titularidade', titulo: 'Quem fica com a internet?',
-    fala: 'Claro, posso ajudar com a troca. A internet vai continuar no mesmo endereço ou vai para outro lugar? E quem será o novo titular?',
-    aviso: 'O titular antigo não paga multa na troca. É feito um contrato novo para o novo titular, e o antigo é cancelado por último.',
-    info: (st) => [['Titular atual', st.cliente?.nome || '—'], ['Contrato', [st.contrato?.id, st.contrato?.plano].filter(Boolean).join(' · ') || '—'], ['Endereço atual', st.resumo?.contrato?.endereco || st.contrato?.endereco || '—']],
+    num: '55', etapa: 4, area: 'Troca de titularidade', titulo: 'Quem será o novo titular?',
+    fala: (st) => (st.produto === CHIP ? 'Claro, posso ajudar com a troca. O número da linha continua o mesmo. Quem será o novo titular?'
+      : 'Claro, posso ajudar com a troca. A internet vai continuar no mesmo endereço ou vai para outro lugar? E quem será o novo titular?'),
+    aviso: (st) => (st.produto === CHIP ? 'Confira se este contrato é só do chip. Se o chip vier junto com a internet, a troca muda o contrato inteiro: fale com o supervisor. ' : '') + 'O titular antigo não paga multa na troca. É feito um contrato novo para o novo titular, e o antigo é cancelado por último.',
+    info: (st) => [['Titular atual', st.cliente?.nome || '—'], ['Contrato', [st.contrato?.id, st.contrato?.plano].filter(Boolean).join(' · ') || '—'], ...(st.produto === CHIP ? [] : [['Endereço atual', st.resumo?.contrato?.endereco || st.contrato?.endereco || '—']])],
     checks: ['O titular atual confirmou que quer passar o contrato'],
     opcoesTitulo: 'Como vai ficar?',
     salvarComo: 'titularidade',
     opcoes: [
-      { valor: 'mesmo', label: 'Só muda o titular', desc: 'A internet continua no mesmo endereço', next: 's57', resultado: '' },
-      { valor: 'outro', label: 'Novo titular em outro endereço', desc: 'Muda o nome e o endereço: começa pela cobertura', next: 's56', resultado: '' },
-      { valor: 'fica', label: 'Titular atual se muda e outra pessoa fica', desc: 'Primeiro a troca. No fim, a internet do titular atual no endereço novo', next: 's57', resultado: '' },
+      { valor: 'mesmo', label: 'Só muda o titular', desc: 'A internet continua no mesmo endereço', next: 's57', resultado: '', so: SEM_CHIP },
+      { valor: 'outro', label: 'Novo titular em outro endereço', desc: 'Muda o nome e o endereço: começa pela cobertura', next: 's56', resultado: '', so: SEM_CHIP },
+      { valor: 'fica', label: 'Titular atual se muda e outra pessoa fica', desc: 'Primeiro a troca. No fim, a internet do titular atual no endereço novo', next: 's57', resultado: '', so: SEM_CHIP },
+      { valor: 'mesmo', label: 'Passar a linha para outra pessoa', desc: 'O número continua o mesmo', next: 's57', resultado: '', so: [CHIP] },
     ],
     botao: 'Continuar',
   },
@@ -727,7 +740,7 @@ window.FLUXO = {
 
   s57: {
     num: '57', etapa: 4, area: 'Troca de titularidade', titulo: 'Boleto em aberto e novo titular', tipo: 'titularNovo',
-    fala: 'Agora preciso dos dados do novo titular: nome completo, CPF ou CNPJ, data de nascimento, telefone e e-mail.', // com boleto em aberto, o painel troca pela pergunta do boleto
+    fala: (st) => `Agora preciso ${st.produto === CHIP ? 'do número da linha e ' : ''}dos dados do novo titular: nome completo, CPF ou CNPJ, data de nascimento, telefone${st.produto === CHIP ? ', e-mail e endereço completo' : ' e e-mail'}.`, // com boleto em aberto, o painel troca pela pergunta do boleto
     opcoesTitulo: 'Próximo passo',
     opcoes: [
       { valor: 'segue', pedeDados: true, label: 'Seguir com a troca', desc: 'Boletos combinados, ou não há boleto', next: 's58', resultado: '' },
@@ -736,11 +749,13 @@ window.FLUXO = {
     ],
     camposTitulo: 'Dados do novo titular',
     campos: [
+      { id: 'ch_numero', label: 'Número da linha, com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, digitos: [10, 13], falta: 'Informe o número da linha com DDD.', so: [CHIP] },
       { id: 'tt_nome', label: 'Nome completo', placeholder: 'Nome do novo titular', obrigatorio: true },
       { id: 'tt_documento', label: 'CPF ou CNPJ', placeholder: 'Confirme com o novo titular', obrigatorio: true, resumo: 'mascarado' },
       { id: 'tt_nascimento', label: 'Data de nascimento, se for pessoa física', placeholder: 'Ex.: 20/05/1990', resumo: 'fora' },
       { id: 'tt_telefone', label: 'Telefone com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, digitos: [10, 13], falta: 'Informe o telefone com DDD.' },
       { id: 'tt_email', label: 'E-mail (opcional)', placeholder: 'Para enviar o contrato e os boletos', resumo: 'fora' },
+      { id: 'tt_endereco', label: 'Endereço completo, com CEP', placeholder: 'Ex.: Rua das Flores, 120, Centro, Osasco, 06000-000', obrigatorio: true, resumo: 'fora', so: [CHIP] },
     ],
     botao: 'Continuar',
   },
@@ -778,7 +793,7 @@ window.FLUXO = {
     aviso: 'Não cancele o contrato antigo agora. Ele é o último passo.',
     camposTitulo: 'Contrato novo',
     campos: [{ id: 'tt_contrato', label: 'Número do contrato novo', placeholder: 'Ex.: 23254', obrigatorio: true, digitos: [1, 15], falta: 'Confira o número do contrato: use só números.' }],
-    checks: ['Cadastro do novo titular conferido no IXC', 'Contrato novo criado e assinado', 'Login passado para o contrato novo', 'Boleto vencido já está no nome do novo titular, ou não havia'],
+    checks: (st) => (st.produto === CHIP ? CHECKS_CONTRATO_NOVO.chip : CHECKS_CONTRATO_NOVO.internet),
     botao: 'Continuar', next: (st) => (st.titularidade === 'outro' ? 's61' : 's62'),
   },
 
@@ -804,13 +819,13 @@ window.FLUXO = {
 
   s62: {
     num: '62', etapa: 4, area: 'Troca de titularidade', titulo: 'Cancelar o contrato antigo', tipo: 'titularFim',
-    fala: 'O contrato novo está pronto. Vou encerrar o contrato antigo, sem multa pela troca de titularidade. A internet está funcionando normalmente?',
-    aviso: 'Só cancele depois de conferir que o contrato novo está ativo e a internet está funcionando.',
-    checks: ['Internet funcionando no contrato novo', 'Contrato antigo cancelado no IXC com o motivo “Troca de titularidade”, sem multa', 'Boleto a vencer trocado pelo valor dos dias usados, no nome de quem vai pagar, ou não havia', 'Atendimento “Troca de titularidade-login” registrado para os dois titulares', 'Os dois titulares foram avisados'],
+    fala: (st) => `O contrato novo está pronto. Vou encerrar o contrato antigo, sem multa pela troca de titularidade. ${st.produto === CHIP ? 'A linha' : 'A internet'} está funcionando normalmente?`,
+    aviso: 'Só cancele depois de conferir que o contrato novo está ativo e o serviço está funcionando.',
+    checks: (st) => (st.produto === CHIP ? CHECKS_FIM_TROCA.chip : CHECKS_FIM_TROCA.internet),
     opcoesTitulo: 'Falta alguma coisa?',
     opcoes: [
       { valor: 'fim', label: 'Troca concluída', desc: 'Finalizar o atendimento', next: 's46', resultado: 'Resolvido e confirmado' },
-      { valor: 'instalar', label: 'Titular antigo quer internet em outro endereço', desc: 'Abrir uma contratação nova para ele: começa pela cobertura', next: 's19', resultado: '' },
+      { valor: 'instalar', label: 'Titular antigo quer internet em outro endereço', desc: 'Abrir uma contratação nova para ele: começa pela cobertura', next: 's19', resultado: '', so: SEM_CHIP },
     ],
     botao: 'Continuar',
   },
@@ -1146,7 +1161,7 @@ window.FLUXO = {
     opcoes: [
       { valor: 'tecnico', label: 'Falha técnica ou atendimento', desc: 'Oferecer solução, se o cliente quiser', next: 's43' },
       { valor: 'preco', label: 'Preço, benefícios ou concorrência', desc: 'Oferecer alternativa, se o cliente quiser', next: 's43' },
-      { valor: 'mudanca', label: 'Mudança de endereço', desc: 'Verificar cobertura, se o cliente quiser', next: 's43' },
+      { valor: 'mudanca', label: 'Mudança de endereço', desc: 'Verificar cobertura, se o cliente quiser', next: 's43', so: SEM_CHIP },
       { valor: 'outro', label: 'Outro motivo ou não quer informar', desc: 'Seguir com o pedido, sem insistir', next: 's44', resultado: 'Pedido concluído' },
     ],
     botao: 'Continuar pedido',
@@ -1165,7 +1180,7 @@ window.FLUXO = {
     opcoesTitulo: 'Qual é a decisão do cliente?',
     opcoes: [
       { label: 'Deseja cancelar', desc: 'Seguir na hora, sem nova tentativa', next: 's44', resultado: 'Pedido concluído' },
-      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => ({ tecnico: 's05', mudanca: 's50' }[st.motivoCancelamento] || 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
+      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => (st.produto === CHIP ? (st.motivoCancelamento === 'tecnico' ? 's63' : 's45') : { tecnico: 's05', mudanca: 's50' }[st.motivoCancelamento] || 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
       { label: 'Aceitou a solução e quer manter', desc: 'Confirmar a condição combinada e finalizar', next: 's46', resultado: 'Resolvido e confirmado' },
     ],
     botao: 'Registrar decisão',
@@ -1175,10 +1190,10 @@ window.FLUXO = {
     num: '44', etapa: 4, area: 'Cancelamento', titulo: 'Registrar o cancelamento', tipo: 'cancelamento',
     fala: 'Vou dar sequência ao seu cancelamento e explicar como fica o encerramento, os valores e a devolução do equipamento. Depois envio o protocolo.',
     campos: [
-      { id: 'canc_equipamento', label: 'Como o equipamento será devolvido', placeholder: 'Ex.: cliente leva na loja até 03/01' },
+      { id: 'canc_equipamento', label: 'Como o equipamento será devolvido', placeholder: 'Ex.: cliente leva na loja até 03/01', so: SEM_CHIP },
       { id: 'canc_protocolo', label: 'Protocolo do pedido no IXC', placeholder: 'Ex.: 20261224001' },
     ],
-    checks: ['Cancelamento registrado no IXC e protocolo enviado ao cliente', 'Cliente informado dos valores, do prazo e da devolução do equipamento'],
+    checks: ['Cancelamento registrado no IXC e protocolo enviado ao cliente', 'Cliente informado dos valores, do prazo e da devolução do equipamento, se houver'],
     botao: 'Registrar cancelamento', next: 's46', resultadoSugerido: 'Pedido concluído',
   },
 };

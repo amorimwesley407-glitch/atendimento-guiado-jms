@@ -187,7 +187,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await avancar('Análise automática'); await avancar('Produto e relato');
     await campo('[data-acao="relato"]', 'Solicitacao financeira simulada');
     await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
-    assert.equal(await avaliar(`document.querySelector('[data-acao="opcao"][data-i="9"]').disabled`), false);
+    assert.equal(await avaliar(`document.querySelector('[data-acao="opcao"][data-i="10"]').disabled`), false);
     await opcao(1); await avancar('Identificar a');
   }
   await iniciarFinanceiro(); await opcao(2); await avancar('Renegociar as faturas');
@@ -351,7 +351,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await clicar('[data-acao="validar"]'); await clicar(`[data-acao="contrato"][data-id="${contrato}"]`);
     await avancar('Análise automática'); await avancar('Produto e relato');
     await campo('[data-acao="relato"]', 'Passar para outra pessoa'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
-    await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(1); await avancar('Quem fica com a internet');
+    await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(1); await avancar('Quem será o novo titular');
     await marcar(1);
   };
   const novoTitular = async (atual) => {
@@ -414,10 +414,15 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await vd('canc_fidelidade', 'sim'); await vd('canc_inicio', await avaliar(`(()=>{const d=new Date();d.setMonth(d.getMonth()-2,1);return d.toLocaleDateString('sv')})()`));
   await clicar('[data-acao="canc-pago"][data-v="0"]');
   assert.match(await texto('#canc-resultado'), /desconto de R\$\s400,00 ÷ 12 × (9|10)\b/);
-  await clicar('[data-acao="ir-titularidade"]'); await titulo('Quem fica com a internet');
+  await clicar('[data-acao="ir-titularidade"]'); await titulo('Quem será o novo titular');
   await clicar('[data-acao="voltar"]'); await titulo('Registrar o cancelamento');
 
   // Chip: roteiro próprio, sem os testes da fibra
+  const novoTitular2 = async () => {
+    await novoTitularDados(); assert.equal(await travado(), true, 'chip exige a linha e o endereço');
+    await vd('ch_numero', '11911112222'); await vd('tt_endereco', 'Rua Nova, 80, Centro, Osasco'); assert.equal(await travado(), false);
+  };
+  const novoTitularDados = async () => { await vd('tt_nome', 'Pessoa Nova'); await vd('tt_telefone', '11900000000'); await vd('tt_nascimento', '20/05/1990'); await vd('tt_documento', '529.982.247-25'); };
   const ateChip = async (motivo) => {
     await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
     await opcao(0); await avancar('Identificação');
@@ -452,10 +457,35 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   assert.equal(await existe('[data-acao="opcao"][data-i="3"]'), false, 'motivo do chip não aparece na internet');
   await opcao(2); assert.equal(await travado(), false); await clicar('[data-acao="voltar"]'); await titulo('Produto e relato');
   await clicar('[data-acao="produto"][data-v="Telefonia móvel"]'); await avancar('Motivo do contato');
-  assert.equal(await travado(), true); assert.deepEqual([await existe('[data-acao="opcao"][data-i="2"]'), await existe('[data-acao="opcao"][data-i="3"]'), await existe('[data-acao="opcao"][data-i="9"]')], [false, true, false]);
+  assert.equal(await travado(), true); assert.deepEqual([await existe('[data-acao="opcao"][data-i="2"]'), await existe('[data-acao="opcao"][data-i="3"]'), await existe('[data-acao="opcao"][data-i="10"]')], [false, true, false]);
   // Portabilidade vai para o roteiro do chip; internet de casa volta para o suporte certo
   await ateChip(3); await opcao(6); await vd('ch_numero', '11900000000'); await avancar('Portabilidade'); assert.match(await texto('.fala'), /leva até 48 horas/); await clicar('[data-acao="voltar"]'); await titulo('O que está acontecendo com o chip');
   await opcao(8); await avancar('Qual é o problema?'); await opcao(8); await avancar('O que está acontecendo com o chip');
+
+  // Chip: troca de titular sem endereço nem visita, e cancelamento sem a conta de multa da internet
+  const motivoDoChip = async (motivo, proxima) => {
+    await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+    await opcao(0); await avancar('Identificação');
+    await campo('#busca', '1235'); await clicar('form[data-acao="buscar"] button[type="submit"]');
+    await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="1235"]');
+    await avancar('Análise automática'); await avancar('Produto e relato');
+    await campo('[data-acao="relato"]', 'Chip'); await clicar('[data-acao="produto"][data-v="Telefonia móvel"]'); await avancar('Motivo do contato');
+    await clicar(`[data-acao="opcao"][data-i="${await avaliar(`[...document.querySelectorAll('[data-acao="opcao"]')].find(e=>e.textContent.includes('${motivo}')).dataset.i`)}"]`); await avancar(proxima);
+  };
+  await motivoDoChip('Troca de titular do chip', 'Quem será o novo titular');
+  assert.equal(await avaliar('document.querySelectorAll(\'[data-acao="opcao"]\').length'), 1, 'sem caminhos de endereço'); assert.match(await texto('.fala'), /número da linha continua o mesmo/);
+  await opcao(3); await marcar(1); await avancar('Boleto em aberto e novo titular');
+  assert.match(await texto('.fala'), /número da linha.*endereço completo/); await opcao(0); await novoTitular2(); await avancar('Análise de crédito'); await opcao(0); await avancar('Combinar o contrato novo');
+  assert.equal(await avaliar('document.querySelectorAll(\'[data-id="tt_plano"] option\').length'), 2, 'planos de internet não aparecem');
+  await vd('tt_plano', 'atual'); await vd('tt_valor', '39,99'); await vd('tt_vencimento', '10'); await opcao(0); await marcar(1);
+  const mensagemChip = await texto('#titular-mensagem'); assert.match(mensagemChip, /Linha: 11911112222/); assert.doesNotMatch(mensagemChip, /R\$ 400|Endereço/);
+  await avancar('Fazer o contrato novo'); assert.match(await texto('main'), /Tip Brasil, passe a linha 11911112222/); assert.doesNotMatch(await texto('main'), /[Ll]ogin/);
+  await marcar(4); await vd('tt_contrato', '99003'); await avancar('Cancelar o contrato antigo'); assert.match(await texto('main'), /Linha funcionando no nome do novo titular/);
+  await marcar(5); await opcao(0); assert.equal(await travado(), false, 'marcar a opção não apaga as verificações'); await avancar('Encerrar o atendimento');
+  await motivoDoChip('Cancelamento', 'Entender o pedido'); assert.equal(await existe('[data-acao="opcao"][data-i="2"]'), false, 'chip não tem mudança de endereço');
+  await opcao(3); await avancar('Registrar o cancelamento'); await vd('canc_fidelidade', 'sim');
+  assert.match(await texto('#canc-resultado'), /A confirmar pelo financeiro/); assert.doesNotMatch(await texto('#canc-resultado'), /R\$|[Ee]quipamento/); assert.equal(await existe('[data-acao="canc-pago"]'), false);
+  await clicar('[data-acao="ir-titularidade"]'); await titulo('Quem será o novo titular');
 
   // A mesma interface, com a disponibilidade que o servidor informa em modo IXC.
   // As consultas continuam no servidor simulado durante o teste.
@@ -478,7 +508,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
   await avancar('Análise automática'); await avancar('Produto e relato');
   await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
-  const instalacao = await avaliar(`(()=>{ const e = document.querySelector('[data-acao="opcao"][data-i="9"]'); return { disabled: e.disabled, texto: e.textContent }; })()`);
+  const instalacao = await avaliar(`(()=>{ const e = document.querySelector('[data-acao="opcao"][data-i="10"]'); return { disabled: e.disabled, texto: e.textContent }; })()`);
   assert.equal(instalacao.disabled, true);
   assert.match(instalacao.texto, /Disponível no modo simulado/);
   assert.equal(await avaliar(`document.querySelector('[data-acao="opcao"][data-i="1"]').disabled`), false);
