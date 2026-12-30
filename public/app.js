@@ -2792,7 +2792,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return `<main class="conteudo">${avisosGerais()}
       <div class="titulo"><h1>${saudacao()}, ${esc(primeiroNome(eu?.nome))}.</h1></div>
       <p class="saudacao">O que você precisa fazer?</p>
-      <div class="menu ${cascata ? 'cascata' : ''}">${MENU.map((m) => `
+      <div class="menu ${cascata ? 'cascata' : ''}">${MENU.filter((m) => !m.conta).map((m) => `
         <button class="cartao ${m.destaque ? 'destaque' : ''}" data-acao="tarefa" data-t="${esc(m.tarefa)}">
           <span class="icone">${icone(ICONE_TAREFA[m.tarefa] || 'seta')}</span>
           <span><b>${esc(m.label)}${m.tarefa === 'andamento' ? ` <span id="conta-retornos">${contaRetornos()}</span>` : ''}</b><small>${esc(m.desc || '')}</small></span>
@@ -4552,6 +4552,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
           <div class="lista-conta" id="lista-conta" hidden>
             <p><b>${esc(eu.nome)}</b><small>${esc(eu.usuario)} · ${esc(eu.perfilNome)}</small></p>
             <button data-acao="meu-perfil">${icone('pessoa')} Meu perfil</button>
+            ${MENU.filter((m) => m.conta).map((m) => `<button data-acao="abrir-da-conta" data-t="${esc(m.tarefa)}">${icone(ICONE_TAREFA[m.tarefa] || 'seta')} ${esc(m.label)}</button>`).join('')}
             ${eu.perfil === 'admin' ? `<button data-acao="abrir-usuarios">${icone('usuarios')} Usuários</button>` : ''}
             <button data-acao="sair">${icone('sair')} Sair</button></div></div>
       </div></header>`;
@@ -4705,6 +4706,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'sair': sair(); break;
       case 'conta': abrirConta(app.querySelector('#lista-conta').hidden); break;
       case 'meu-perfil': abrirConta(false); abrirPerfil(); break;
+      case 'abrir-da-conta': abrirConta(false); if (podeSairDaOnu()) sairPara(el.dataset.t); break;
       case 'abrir-usuarios': abrirConta(false); if (podeSairDaOnu()) sairPara('usuarios'); break;
       case 'cancelar-senha': trocandoSenha = false; entrada.erro = ''; render(); break;
       case 'recarregar': location.reload(); break;

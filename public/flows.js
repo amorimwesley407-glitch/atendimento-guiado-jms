@@ -12,8 +12,9 @@ window.MENU = [
   { tarefa: 'atendimento', label: 'Atendimento guiado', desc: 'Roteiro guiado, com falas e procedimentos', destaque: true },
   { tarefa: 'consulta', label: 'Iniciar atendimento', desc: 'Contrato, conexão, sinal da ONU e OS, sem o roteiro' },
   { tarefa: 'andamento', label: 'Em andamento', desc: 'Retornos combinados com o cliente, até finalizar' },
-  { tarefa: 'dashboard', label: 'Dashboard operacional', desc: 'Indicadores de atendimento, resolução e retornos' },
-  { tarefa: 'incidentes', label: 'Incidentes coletivos', desc: 'Possíveis falhas por OLT, PON ou caixa e acompanhamento' },
+  // conta: true = fica na lista que abre ao clicar no próprio nome, no alto da tela
+  { tarefa: 'dashboard', conta: true, label: 'Dashboard operacional', desc: 'Indicadores de atendimento, resolução e retornos' },
+  { tarefa: 'incidentes', conta: true, label: 'Monitoramento de infraestrutura', desc: 'Possíveis falhas por OLT, PON ou caixa e acompanhamento' },
   { tarefa: 'agenda', label: 'Agenda dos técnicos', desc: 'Visitas marcadas de cada técnico, por dia' },
   { tarefa: 'boletos', label: 'Segunda via / Pix', desc: 'Boletos em aberto, Pix, linha digitável e PDF' },
   { tarefa: 'atendimentos', label: 'Atendimentos em aberto', desc: 'Atendimentos abertos no IXC, com assunto, status e dias' },

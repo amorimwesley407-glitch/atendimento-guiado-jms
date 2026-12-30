@@ -462,6 +462,13 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await ateChip(3); await opcao(6); await vd('ch_numero', '11900000000'); await avancar('Portabilidade'); assert.match(await texto('.fala'), /leva até 48 horas/); await clicar('[data-acao="voltar"]'); await titulo('O que está acontecendo com o chip');
   await opcao(8); await avancar('Qual é o problema?'); await opcao(8); await avancar('O que está acontecendo com o chip');
 
+  // Dashboard e monitoramento ficam na lista do nome, não no menu inicial
+  await clicar('[data-acao="menu"]');
+  assert.deepEqual([await existe('.menu [data-t="dashboard"]'), await existe('.menu [data-t="incidentes"]'), await existe('.menu [data-t="agenda"]')], [false, false, true]);
+  for (const [tarefa, nome] of [['dashboard', 'Dashboard operacional'], ['incidentes', 'Monitoramento de infraestrutura']]) {
+    await clicar('[data-acao="conta"]'); await clicar(`#lista-conta [data-t="${tarefa}"]`); await titulo(nome); assert.equal(await avaliar('document.querySelector("#lista-conta").hidden'), true);
+  }
+
   // Troca de plano: mesmo contrato, sem regra definida o supervisor confirma, com e sem troca do aparelho
   const atePlano = async (contrato) => {
     await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');

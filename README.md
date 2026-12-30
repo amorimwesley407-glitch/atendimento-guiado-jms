@@ -112,7 +112,7 @@ Na primeira abertura, o painel importa automaticamente `andamento.json` e `atend
 
 ## Dashboard operacional
 
-No menu inicial, abra **Dashboard operacional**. Os indicadores são calculados com os registros do próprio painel, separados por modo simulado ou real. O filtro inicial é hoje, no fuso de São Paulo. Escolha outro período ou um atendente para consultar os atendimentos finalizados, os motivos, os resultados e a evolução por hora ou por dia.
+Clique no seu nome, no alto da tela, e abra **Dashboard operacional**. Os indicadores são calculados com os registros do próprio painel, separados por modo simulado ou real. O filtro inicial é hoje, no fuso de São Paulo. Escolha outro período ou um atendente para consultar os atendimentos finalizados, os motivos, os resultados e a evolução por hora ou por dia.
 
 - A taxa de resolução usa os resultados “Resolvido” e “Resolvido e confirmado”, divididos pelo total finalizado.
 - O tempo médio usa atendimentos sem retorno com início e término registrados, porque um retorno pode ter horas ou dias de espera.
@@ -125,7 +125,7 @@ O resumo do contrato e a tela de diagnóstico apresentam quatro níveis (normal,
 
 ## Incidentes coletivos
 
-Abra **Incidentes coletivos** para atualizar a análise do IXC. O painel agrupa sessões por OLT, PON e caixa FTTH, considerando logins de contratos ativos com acesso liberado. Três ou mais sessões offline e pelo menos metade do grupo geram uma suspeita; cinco ou mais e pelo menos 70% sinalizam atenção crítica. O denominador inclui sessões cujo estado é desconhecido, e cadastros de um mesmo login com topologias divergentes são excluídos. Os grupos podem se sobrepor.
+Clique no seu nome, no alto da tela, e abra **Monitoramento de infraestrutura** para atualizar a análise do IXC. O painel agrupa sessões por OLT, PON e caixa FTTH, considerando logins de contratos ativos com acesso liberado. Três ou mais sessões offline e pelo menos metade do grupo geram uma suspeita; cinco ou mais e pelo menos 70% sinalizam atenção crítica. O denominador inclui sessões cujo estado é desconhecido, e cadastros de um mesmo login com topologias divergentes são excluídos. Os grupos podem se sobrepor.
 
 As suspeitas são indicações para investigação do NOC, com validade de cinco minutos e intervalo mínimo de um minuto entre análises no IXC real. No modo simulado a atualização é livre. O Suporte/NOC e o Administrador podem confirmar e encerrar ocorrências, com registro no SQLite. Incidentes confirmados ficam visíveis nos contratos afetados até o encerramento. Suspeitas recentes também aparecem no resumo desses contratos. A análise é sob demanda, usa as sessões que o IXC já registrou e não dispara consultas simultâneas diretamente às OLTs. A leitura é paginada, limitada a 10 mil registros por tabela; se a resposta estiver incompleta, a análise sinaliza indisponibilidade.
 
@@ -348,7 +348,8 @@ dela com o nome `dados` e abra o painel. O que foi feito depois daquela cópia n
 
 O painel abre no menu de tarefas: iniciar atendimento, consultar cliente,
 agenda dos técnicos, segunda via / Pix, OS em aberto e autorizar ONU. Textos e ordem ficam em
-`window.MENU`, no `public/flows.js`. No fim da consulta do cliente, o botão
+`window.MENU`, no `public/flows.js`. Os itens com `conta: true` (Dashboard operacional e Monitoramento de infraestrutura) ficam na
+lista que abre ao clicar no próprio nome. No fim da consulta do cliente, o botão
 **Começar atendimento guiado** abre o roteiro no motivo do contato, com o cliente
 e o contrato já escolhidos. As ações de autorização de ONU e abertura de OS usam controles de gravação independentes.
 
