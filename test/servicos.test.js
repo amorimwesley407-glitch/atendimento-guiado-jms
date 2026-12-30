@@ -64,3 +64,26 @@ test('falha de conexão, financeiro e OS é distinta de consulta vazia', async (
   assert.equal(resumo.consultas.os, 'indisponivel');
   assert.equal(resumo.avisos.length, 3);
 });
+
+test('lista de ONUs separa PON e modelo em todas as OLTs, mesmo quando a grade do IXC usa outro número', async (t) => {
+  const originais = { ...servicos.fonte };
+  t.after(() => Object.assign(servicos.fonte, originais));
+  const idDaLinha = (d) => Buffer.from(`a:${Object.keys(d).length}:{${Object.entries(d).flat().map((v) => `s:${Buffer.byteLength(v)}:"${v}";`).join('')}}`).toString('base64');
+  const linha = (olt, numero, ID, slot, pon, modelo, mac, macDoId = mac) => ({ id: idDaLinha({ ID, CHASSI: '0', MAC: macDoId, FRAME: '0', SLOT: slot, PON: pon, PONID: `0/${slot}/${pon}`, MODELO: modelo }), _celulas: [olt, numero, '0', slot, pon, modelo, mac] });
+  const registros = [
+    linha('1° OLT OSASCO', '1', '1', '16', '11', 'TPLG-XZ000-G3', '54504C4700000001'),
+    linha('3° OLT SMART OSASCO', '1', '3', '6', '4', 'TPLG-XC220-G3v', '54504C4700000003'),
+    linha('4° OLT JAGUARÉ', '3', '4', '1', '3', 'ALCL-G1425GA', '414C434C00000004'),
+    linha('4° OLT JAGUARÉ', '3', '4', '1', '3', 'ALCL-G1425GA', '414C434C00000005', '54504C4799999999'), // o id fala de outra ONU: não adivinha
+  ];
+  servicos.fonte.listar = async (tabela) => (tabela === 'radpop_radio'
+    ? { total: 3, registros: [{ id: '1', descricao: '1° OLT OSASCO ' }, { id: '3', descricao: '3° OLT  SMART OSASCO ' }, { id: '4', descricao: '4° OLT JAGUARÉ ' }] }
+    : { total: registros.length, registros });
+  const { onus } = await servicos.onusNaoAutorizadas();
+  assert.deepEqual(onus.map((o) => [o.idOlt, o.olt, o.pon, o.modelo, o.outros]), [
+    ['1', '1° OLT OSASCO', '0/16/11', 'TPLG-XZ000-G3', null],
+    ['3', '3° OLT SMART OSASCO', '0/6/4', 'TPLG-XC220-G3v', null],
+    ['4', '4° OLT JAGUARÉ', '0/1/3', 'ALCL-G1425GA', null],
+    ['4', '4° OLT JAGUARÉ', null, null, '3 · 0 · 1 · 3 · ALCL-G1425GA'],
+  ]);
+});

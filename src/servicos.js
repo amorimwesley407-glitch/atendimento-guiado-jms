@@ -576,28 +576,42 @@ const PADRAO_SERIAL = /\b(?:[0-9A-F]{16}|[A-Z]{4}-?[0-9A-F]{8}|(?:[0-9A-F]{2}[:-
 const PADRAO_PON = /^\d{1,2}[/-]\d{1,2}(?:[/-]\d{1,2}){0,2}$/;
 const PADRAO_DATA = /^(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})(?: \d{2}:\d{2}(?::\d{2})?)?$/;
 
+// O id da linha traz os dados da ONU com nome (base64 de array do PHP): ID da OLT, PONID, MODELO e MAC.
+// Só vale se o serial for o mesmo da linha e a OLT existir
+function dadosDoIdDaOnu(o, serial, nomes) {
+  const partes = [...Buffer.from(String(o.id || ''), 'base64').toString('utf8').matchAll(/s:\d+:"([^"]*)";/g)].map((x) => x[1]);
+  const d = {};
+  for (let i = 0; i + 1 < partes.length; i += 2) d[partes[i]] = partes[i + 1].trim();
+  const confere = serial && d.MAC === serial && nomes.has(d.ID) && (!o.id_olt || String(o.id_olt) === d.ID) && PADRAO_PON.test(d.PONID || '');
+  return confere ? d : null;
+}
+
 function onuDasCelulas(o, nomes) {
   const resto = o._celulas.filter((v) => v && v !== '-' && v !== String(o.id));
   const retirar = (teste) => {
     const i = resto.findIndex(teste);
     return i < 0 ? null : resto.splice(i, 1)[0];
   };
-  const nomesOlt = new Set([...nomes.values()].map((n) => n.trim()).filter(Boolean));
+  const nomesOlt = new Set([...nomes.values()].filter(Boolean));
   const serial = retirar((v) => PADRAO_SERIAL.test(v));
+  const doId = dadosDoIdDaOnu(o, serial, nomes);
+  if (doId) {
+    return { id: o.id, idOlt: doId.ID, serial, olt: nomes.get(doId.ID), data: retirar((v) => PADRAO_DATA.test(v)), pon: doId.PONID, modelo: doId.MODELO || null, outros: null };
+  }
   const olt = retirar((v) => nomesOlt.has(v)) || (o.id_olt && nomes.get(String(o.id_olt))) || null;
   const data = retirar((v) => PADRAO_DATA.test(v));
   let pon = retirar((v) => PADRAO_PON.test(v));
   let modelo = null;
   // Huawei no IXC da JMS: [id da OLT, frame, slot, porta, modelo]. Só separa se o id bater com a OLT da linha
   if (!pon && olt && resto.length === 5 && resto.slice(0, 4).every((v) => /^\d+$/.test(v))
-    && (nomes.get(resto[0]) || '').trim() === olt.trim()) {
+    && nomes.get(resto[0]) === olt) {
     pon = resto.slice(1, 4).join('/');
     modelo = resto[4];
     resto.length = 0;
   }
   return {
     id: o.id,
-    idOlt: [...nomes].find(([, n]) => olt && n.trim() === olt.trim())?.[0] || null,
+    idOlt: [...nomes].find(([, n]) => olt && n === olt)?.[0] || null,
     serial: serial && serial.match(PADRAO_SERIAL)[0],
     olt,
     data,
@@ -639,7 +653,7 @@ async function lerOnusPendentes(consultarOlts) {
     try {
       // radpop_radio também devolve login e senha da OLT: só id e nome saem daqui
       const olts = await fonte.listar('radpop_radio', { query: '1', oper: '>=', rp: 200 });
-      olts.registros.forEach((o) => nomes.set(String(o.id), o.descricao || ''));
+      olts.registros.forEach((o) => nomes.set(String(o.id), String(o.descricao || '').replace(/\s+/g, ' ').trim()));
     } catch (e) {
       avisos.push(`Não foi possível ler as OLTs: ${e.message}`);
     }
