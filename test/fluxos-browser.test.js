@@ -417,6 +417,34 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await clicar('[data-acao="ir-titularidade"]'); await titulo('Quem fica com a internet');
   await clicar('[data-acao="voltar"]'); await titulo('Registrar o cancelamento');
 
+  // Chip: roteiro próprio, sem os testes da fibra
+  const ateChip = async (motivo) => {
+    await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+    await opcao(0); await avancar('Identificação');
+    await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
+    await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
+    await avancar('Análise automática'); await avancar('Identifique a necessidade');
+    await campo('[data-acao="relato"]', 'Chip sem internet'); await clicar('[data-acao="produto"][data-v="Telefonia móvel"]');
+    await opcao(motivo); await avancar('O que está acontecendo com o chip');
+  };
+  await ateChip(0); await opcao(0); assert.equal(await travado(), true, 'exige o número da linha');
+  await vd('ch_numero', '11900000000'); await avancar('Conferir antes dos testes');
+  assert.match(await texto('main'), /vencido há 35 dias\. Com 2 dias de atraso, a linha é bloqueada/);
+  await opcao(0); assert.equal(await travado(), true); await marcar(3); await avancar('Testes no celular');
+  assert.match(await texto('#chip-mensagem'), /APN é isp\.br/); await opcao(1); await marcar(5); assert.equal(await travado(), true, 'ticket só depois de todos os testes'); await clicar('[data-acao="check"][data-i="5"]');
+  await avancar('Abrir ticket na Tip Brasil'); assert.match(await texto('#chip-ticket'), /11900000000[\s\S]*Sem internet[\s\S]*Chip sem internet[\s\S]*Celular reiniciado/);
+  await vd('ch_ticket', 'T-123'); await vd('ch_prazo', 'amanhã'); await marcar(2); await opcao(0);
+  await clicar('[data-acao="avancar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'lembrete do chip');
+  await clicar('dialog button[type="submit"]');
+  const chip = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/ticket T-123/.test(x.observacao))?.id)`), 'chip em andamento');
+  await clicar(`[data-acao="ret-retomar"][data-id="${chip}"]`); await titulo('Conferir se o chip funcionou'); assert.match(await texto('main'), /T-123/);
+  await opcao(2); await avancar('Trocar o chip'); assert.match(await texto('.fala'), /físico novo custa R\$ 10,00, e o virtual não tem custo/);
+  await opcao(0); assert.equal(await travado(), true, 'exige a entrega'); await opcao(1); await marcar(3); await avancar('Conferir se o chip funcionou');
+  await opcao(0); await marcar(1); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /Telefonia móvel[\s\S]*T-123/);
+  // Contratação com chip também vai para o roteiro do chip; internet de casa volta para o suporte certo
+  await ateChip(4); await opcao(6); await vd('ch_numero', '11900000000'); await avancar('Portabilidade'); assert.match(await texto('.fala'), /leva até 48 horas/); await clicar('[data-acao="voltar"]'); await titulo('O que está acontecendo com o chip');
+  await opcao(8); await avancar('Qual é o problema?'); await opcao(8); await avancar('O que está acontecendo com o chip');
+
   // A mesma interface, com a disponibilidade que o servidor informa em modo IXC.
   // As consultas continuam no servidor simulado durante o teste.
   await enviar('Page.addScriptToEvaluateOnNewDocument', { source: `

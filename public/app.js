@@ -278,7 +278,7 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
-    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', ...TELAS_TITULAR].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
     if (t.tipo === 'finalizacao' && !protocoloValido()) return [false, 'Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.'];
     if (TELAS_VENDA.includes(t.tipo)) {
       prepararVenda(t);
@@ -290,6 +290,11 @@
       const falta = (t.tipo === 'mudancaVisita' && faltaEndereco()) || faltaMudanca(t) || (precisaCidade(t) && erroCidade());
       if (falta) return [false, falta];
       if (t.tipo === 'mudancaConferencia' && t.opcoes[st.selecao[st.tela]]?.valor === 'desistiu' && (st.endCarregando || !st.campos.me_end || st.campos.me_end.podeDesfazer)) return [false, 'Volte o endereço antigo antes de finalizar.'];
+    }
+    if (TELAS_CHIP.includes(t.tipo)) {
+      prepararChip();
+      const falta = faltaMudanca(t);
+      if (falta) return [false, falta];
     }
     if (TELAS_TITULAR.includes(t.tipo)) {
       prepararTitular(t);
@@ -328,6 +333,7 @@
     if (t.opcoes) {
       const op = t.opcoes[st.selecao[st.tela]];
       next = op.next;
+      if (op.produto) st.produto = op.produto; // era outro produto
       if (t.salvarComo) st[t.salvarComo] = op.valor;
       if (op.resultado != null) st.resultado = op.resultado || null; // '' apaga o que uma escolha desfeita deixou
     }
@@ -389,7 +395,7 @@
     st.registro.push(passo);
   }
 
-  const categoriasTicket = { s05: 'suporte', s29: 'financeiro', pendente_contratos: 'alteracao', s42: 'cancelamento', s25: 'comercial', s45: 'informacoes', s48: 'instalacao' };
+  const categoriasTicket = { s05: 'suporte', s63: 'suporte', s29: 'financeiro', pendente_contratos: 'alteracao', s42: 'cancelamento', s25: 'comercial', s45: 'informacoes', s48: 'instalacao' };
 
   async function registrarTicket(categoria) {
     if (!categoria || !st.identidadeValidada || !st.contrato) return true;
@@ -441,8 +447,9 @@
       const certa = await conferirCidade();
       if (!certa || st !== pedido || tela() !== t || st.selecao[st.tela] !== escolha || !podeAvancar()[0]) return;
     }
-    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular }[t.tipo]();
-    const categoria = st.tela === 's04' ? categoriasTicket[t.opcoes[st.selecao.s04]?.next] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
+    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular, chipTroca: agendarChip, chipPortabilidade: agendarChip, chipTicket: agendarChip }[t.tipo]();
+    const doMotivo = t.opcoes?.[st.selecao.s04]?.next;
+    const categoria = st.tela === 's04' ? categoriasTicket[typeof doMotivo === 'function' ? doMotivo(st) : doMotivo] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
     if (categoria && !await registrarTicket(categoria)) return;
     registrarPasso();
     // Problema depois da mudança: a visita de reparo é outra OS, não a da mudança
@@ -627,7 +634,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', ...TELAS_TITULAR].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR].includes(t.tipo)) carregarResumo(false);
   }
 
   let numeroBusca = 0;
@@ -2365,9 +2372,55 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     });
   }
 
+  // ---------- chip (a linha é da Tip Brasil: o painel mostra só a fatura e guia o resto) ----------
+  const TELAS_CHIP = ['chip', 'chipConferir', 'chipTestes', 'chipTroca', 'chipPortabilidade', 'chipTicket', 'chipFim'];
+  function prepararChip() {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    if (c.ch_contrato === id) return;
+    Object.keys(c).filter((k) => k.startsWith('ch_')).forEach((k) => delete c[k]);
+    c.ch_contrato = id;
+  }
+  const problemaChip = () => FLUXO.s63.opcoes[st.selecao.s63]?.label || '-';
+
+  function corpoChipConferir(t) {
+    const { diasBloqueio } = window.REGRAS_CHIP; const { itens, maisAntigo } = semFinanceiro() ? { itens: [] } : contaCobranca();
+    const aviso = !itens.length ? '' : maisAntigo.dias >= diasBloqueio
+      ? `Há boleto vencido há ${emDias(maisAntigo.dias)}. Com ${emDias(diasBloqueio)} de atraso, a linha é bloqueada.`
+      : `Há boleto vencido há ${emDias(maisAntigo.dias)}. A linha é bloqueada com ${emDias(diasBloqueio)} de atraso.`;
+    return `${avisosResumo()}${aviso ? `<div class="aviso">${aviso}</div>` : ''}<div class="grade"><div>
+      <div class="painel"><h3>Fatura <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${linhas([['Linha', esc(valorCampo('ch_numero') || '—')], ['Contrato', esc(`${st.contrato.id} · ${st.contrato.plano}`)]])}${tabelaBoletos(false)}<p class="dica">Se o chip for de outro contrato do cliente, confira a fatura daquele contrato.</p></div>
+      <div class="painel"><h3>Conferir na Tip Brasil</h3><ol class="passos-ixc"><li>A linha está <b>ativa</b>?</li><li>Ainda tem <b>internet no plano</b>? Ilimitado é só WhatsApp e ligações.</li><li>A Tip Brasil está com <b>instabilidade</b>?</li></ol></div></div>
+      <div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function corpoChipTestes(t) {
+    const R = window.REGRAS_CHIP;
+    const mensagem = ['Vamos testar, um passo de cada vez:', '', `1. Ligue o modo avião, espere ${R.segundosAviao} segundos e desligue.`, '2. Reinicie o celular.', '3. Se o chip for físico, desligue o celular, tire o chip, coloque de novo e ligue.', '4. Se tiver outro celular, teste o chip nele.',
+      ...(R.apn ? [`5. No Android, abra Configurações > Conexões ou Redes móveis > Pontos de acesso e confira se a APN é ${R.apn}`] : []), '', 'Voltou a funcionar em algum passo? Se não, me envie um print da tela mostrando o sinal.'].join('\n');
+    return `<div class="grade"><div><div class="painel"><h3>Faça nesta ordem</h3><ol class="passos-ixc">
+        <li><b>Modo avião:</b> ligar, esperar ${R.segundosAviao} segundos e desligar.</li><li><b>Reiniciar</b> o celular.</li><li><b>Tirar e colocar o chip</b>, se for físico.</li><li><b>Testar em outro celular.</b> Se funcionar, o problema é o aparelho. Se não funcionar, pode ser o chip.</li>
+        <li><b>APN</b>, principalmente se trocou de celular. No Android: Configurações > Conexões ou Redes móveis > Pontos de acesso.<br>${R.apn ? `Dados: <b>${esc(R.apn)}</b>` : 'Dados da APN: confirmar com o supervisor.'}</li></ol></div>
+      <div class="painel">${caixaCopiar('Mensagem para o cliente', mensagem, 'chip-mensagem')}</div></div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function corpoChipTicket(t) {
+    const testes = (FLUXO.s65.opcoes[st.selecao.s65]?.checks || []).filter((_, i) => (st.checks.s65 || [])[i]);
+    const texto = [`Linha: ${valorCampo('ch_numero')}`, `Problema: ${problemaChip()}`, st.relato && `Relato do cliente: ${st.relato}`, testes.length && 'Testes feitos:', ...testes.map((x) => `- ${x}`)].filter(Boolean).join('\n');
+    return `<div class="grade"><div><div class="painel">${caixaCopiar('Texto para o ticket', texto, 'chip-ticket')}</div>${camposHtml(t)}</div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function agendarChip() {
+    const { ch_ticket: ticket, ch_quando: quando } = st.campos;
+    abrirAgendar({
+      volta: 's69', titulo: 'Agendar a conferência do chip', dica: 'Fica em “Em andamento”. No horário, abra o retorno e confirme com o cliente se o chip funcionou.',
+      dia: dataLocal(somarDias(new Date(), 1)), hora: '10:00', motivo: 'Outro',
+      observacao: `Chip ${valorCampo('ch_numero')}: ${st.tela === 's68' ? `ticket ${ticket} na Tip Brasil, previsão ${valorCampo('ch_prazo')}` : `entrega ${quando}`}`.slice(0, 500),
+    });
+  }
+
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', ...TELAS_TITULAR].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -2404,6 +2457,13 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'melhoria': return corpoMelhoria(t);
       case 'mudancaVisita': return corpoMudancaVisita(t);
       case 'mudancaConferencia': return `${avisoHtml(t)}<div class="grade"><div>${infoHtml(t)}<div id="mudanca-endereco">${painelEndereco()}</div></div><div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+      case 'chipConferir': return corpoChipConferir(t);
+      case 'chipTestes': return corpoChipTestes(t);
+      case 'chipTicket': return corpoChipTicket(t);
+      case 'chip':
+      case 'chipTroca':
+      case 'chipPortabilidade':
+      case 'chipFim': return `${avisoHtml(t)}<div class="grade"><div>${infoHtml(t)}${opcoesHtml(t)}</div><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
       case 'titularNovo': return corpoTitularNovo(t);
       case 'titularCondicoes': return corpoTitularCondicoes(t);
       case 'titularContrato': return corpoTitularContrato(t);
@@ -3705,6 +3765,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       const { s62: _62, ...outras } = selecao; selecao = outras;
       campos = { ...campos, tt_combinado: lerVisitaMudanca().quando };
     }
+    // Chip: depois da entrega ou da resposta da Tip Brasil, confere com o cliente
+    if (volta === 's69') {
+      historico = [...historico, t]; t = 's69';
+      const { s69, ...outrosChecks } = checks; checks = outrosChecks;
+      const { s69: _69, ...outras } = selecao; selecao = outras;
+    }
     if (compromisso || t === 's40') { const { s32, s34, s35, s40, s47, ...resto } = selecao; selecao = compromisso ? { ...resto, s40 } : resto; }
     const { idAtendimento, busca, cliente, contratos, contrato, identidadeValidada, relato, produto, situacao, motivoCancelamento, ativo, venda, credito, titularidade, registro, resultado, inicio } = st;
     // Sem identidade validada, o cadastro consultado não fica guardado: a busca é feita de novo
@@ -4530,6 +4596,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (['me_cep', 'vd_cep', 'me_mapa', 'vd_mapa'].includes(el.dataset.id)) limparCobertura(el.dataset.id);
       if (el.dataset.id.startsWith('vd_')) atualizarVenda();
       if (el.dataset.id === 'me_cidade') mostrarCidade();
+      if (el.dataset.id.startsWith('ch_')) atualizarRodape();
       if (el.dataset.id.startsWith('tt_') || (el.dataset.id.startsWith('me_') && TELAS_TITULAR.includes(tela().tipo))) atualizarTitular();
       else if (el.dataset.id.startsWith('me_')) atualizarMudanca();
       if (el.dataset.id === 'opa_protocolo') { app.querySelector('.resumo-txt').textContent = textoResumo(); atualizarRodape(); mostrarOpa(); }

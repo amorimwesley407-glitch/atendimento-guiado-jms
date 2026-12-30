@@ -22,7 +22,8 @@ test('fluxos unificados preservam comercial, renegociação, desbloqueio e insta
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/flows.js'), 'utf8'), contexto);
   const fluxo = contexto.window.FLUXO;
   assert.equal(fluxo.s01.opcoes.find(o => o.label === 'Quero contratar').next, 's19');
-  assert.equal(fluxo.s04.opcoes.find(o => o.label === 'Contratação').next, 's25');
+  const destino = (label, produto) => fluxo.s04.opcoes.find(o => o.label === label).next({ produto });
+  assert.deepEqual(['Internet', 'TV / Streaming', 'Telefonia móvel'].map(p => [destino('Contratação', p), destino('Suporte técnico', p)]), [['s25', 's05'], ['s25', 's05'], ['s63', 's63']]);
   assert.equal(fluxo.s19.tipo, 'cobertura');
   assert.equal(fluxo.s22.tipo, 'planos');
   assert.equal(fluxo.s27.tipo, 'instalacao');

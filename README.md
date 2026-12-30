@@ -256,6 +256,15 @@ remarcada, a mensagem muda para "remarcada" e o painel pede a confirmação de n
 O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. Plano e
 suspensão ainda são registrados e encaminhados.
 
+## Chip
+
+Com o produto **Telefonia móvel**, suporte e contratação abrem o roteiro do chip (telas 63 a 69), sem passar pelos testes da
+fibra: situação, conferência (fatura, linha, franquia e instabilidade), testes no celular, troca do chip (físico ou eSIM),
+portabilidade e ticket na Tip Brasil. Se era a internet de casa, uma opção leva ao suporte certo, e vice-versa.
+
+O painel não consulta a Tip Brasil: linha, consumo, troca e ticket são vistos no sistema dela. Valor do chip, dias do
+bloqueio, dados da APN e prazo da portabilidade ficam em `window.REGRAS_CHIP`, no `public/flows.js`.
+
 ## Troca de titularidade
 
 Em **Alteração / mudança > Troca de titularidade** (telas 55 a 62), com três caminhos: só muda o titular, novo titular

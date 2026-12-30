@@ -65,6 +65,15 @@ window.REGRAS_MUDANCA = {
   textoCusto: 'A mudança de endereço não tem custo.',
 };
 
+// Chip (telas 63 a 69). A operadora é a Tip Brasil: linha, consumo, troca e ticket são vistos no sistema dela.
+window.REGRAS_CHIP = {
+  valorChip: 10, // chip físico novo, em reais, também quando o antigo deu defeito. O virtual (eSIM) não é cobrado
+  diasBloqueio: 2, // a linha é bloqueada com esse atraso
+  segundosAviao: 30,
+  apn: 'isp.br', // dados da APN da Tip Brasil. Vazio = o painel manda confirmar com o supervisor
+  prazoPortabilidade: 'até 48 horas', // Vazio = confirmar com o supervisor
+};
+
 // Venda (telas 19 a 25 e 27). A taxa de quem é reprovado no crédito e os meses de fidelidade vêm de REGRAS_CANCELAMENTO.
 // Planos e preços de jmstelecom.net.br em 28/12/2026. Se o site mudar, altere aqui também: o painel não lê o site.
 window.COMERCIAL = {
@@ -187,11 +196,11 @@ window.FLUXO = {
     ],
     opcoesTitulo: 'Motivo do contato',
     opcoes: [
-      { label: 'Suporte técnico', desc: 'Diagnóstico', next: 's05' },
+      { label: 'Suporte técnico', desc: 'Diagnóstico', next: (st) => (st.produto === 'Telefonia móvel' ? 's63' : 's05') },
       { label: 'Financeiro', desc: 'Boleto, cobrança, pagamento', next: 's29' },
       { label: 'Alteração / mudança', desc: 'Plano, endereço, suspensão', next: 'pendente_contratos' },
       { label: 'Cancelamento', desc: 'Encerrar contrato', next: 's42' },
-      { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: 's25' },
+      { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: (st) => (st.produto === 'Telefonia móvel' ? 's63' : 's25') },
       { label: 'Informações / reclamação', desc: 'Central ou encaminhamento', next: 's45' },
       { label: 'Instalação / verificação de assinatura', desc: 'Iniciar instalação do contrato selecionado', next: 's48' },
     ],
@@ -226,6 +235,7 @@ window.FLUXO = {
       { valor: 'tv', label: 'TV / aplicativo', desc: 'Falha em serviço específico', next: 's06' },
       { valor: 'wifi', label: 'Senha ou nome do Wi-Fi', desc: 'Alterar rede', next: 's16' },
       { valor: 'outro', label: 'Outro problema', desc: 'Analisar e encaminhar', next: 's45' },
+      { valor: 'chip', label: 'É a internet do celular (chip)', desc: 'Abrir o suporte do chip', next: 's63', produto: 'Telefonia móvel' },
     ],
     botao: 'Executar análise',
   },
@@ -793,6 +803,132 @@ window.FLUXO = {
       { valor: 'instalar', label: 'Titular antigo quer internet em outro endereço', desc: 'Abrir uma contratação nova para ele: começa pela cobertura', next: 's19', resultado: '' },
     ],
     botao: 'Continuar',
+  },
+
+  // ---------------- CHIP (nada é gravado: o atendente confere e resolve no sistema da Tip Brasil) ----------------
+  s63: {
+    num: '63', etapa: 4, area: 'Chip', titulo: 'O que está acontecendo com o chip?', tipo: 'chip',
+    fala: 'Só para eu ajudar certo: é a internet do celular, pelo chip, ou a internet da sua casa? E qual é o número da linha?',
+    aviso: 'Confirme se é o chip mesmo. Muita gente chama no suporte do chip para falar da internet de casa.',
+    opcoesTitulo: 'Selecione a situação',
+    opcoes: [
+      { pedeDados: true, label: 'Sem internet ou internet lenta', desc: 'Dados móveis não funcionam', next: 's64', resultado: '' },
+      { pedeDados: true, label: 'Sem sinal', desc: 'O celular não acha a rede', next: 's64', resultado: '' },
+      { pedeDados: true, label: 'Não faz ou não recebe ligação', desc: 'A chamada cai ou não completa', next: 's64', resultado: '' },
+      { pedeDados: true, label: 'Linha bloqueada', desc: 'Atraso, ou já pagou e não voltou', next: 's64', resultado: '' },
+      { pedeDados: true, label: 'Trocou de celular e parou', desc: 'Conferir o chip e a configuração', next: 's64', resultado: '' },
+      { pedeDados: true, label: 'Perdeu, quebrou ou quer trocar o chip', desc: 'Chip físico ou virtual (eSIM)', next: 's66', resultado: '' },
+      { pedeDados: true, label: 'Portabilidade', desc: 'Trazer ou levar o número', next: 's67', resultado: '' },
+      { label: 'Quer contratar um chip', desc: 'Registrar e encaminhar', next: 's45', resultado: '' },
+      { label: 'É a internet de casa', desc: 'Abrir o suporte da internet', next: 's05', resultado: '', produto: 'Internet' },
+    ],
+    camposTitulo: 'Linha',
+    campos: [{ id: 'ch_numero', label: 'Número da linha, com DDD', placeholder: '(11) 90000-0000', obrigatorio: true, digitos: [10, 13], falta: 'Informe o número da linha com DDD.' }],
+    botao: 'Continuar',
+  },
+
+  s64: {
+    num: '64', etapa: 4, area: 'Chip', titulo: 'Conferir antes dos testes', tipo: 'chipConferir',
+    fala: 'Vou conferir a sua linha, a fatura e o consumo do plano. Só um instante.',
+    opcoesTitulo: 'O que você encontrou?',
+    opcoes: [
+      { label: 'Está tudo certo', desc: 'Seguir para os testes no celular', next: 's65', resultado: '',
+        checks: ['Linha ativa na Tip Brasil', 'Franquia de internet conferida na Tip Brasil: ainda tem saldo', 'Tip Brasil sem instabilidade'] },
+      { label: 'Fatura atrasada', desc: 'Ir para o financeiro', next: 's29', resultado: '' },
+      { label: 'Fatura paga, mas a linha não voltou', desc: 'Conferir a liberação e seguir para os testes', next: 's65', resultado: '',
+        checks: ['Pagamento já aparece no IXC', 'Linha liberada na Tip Brasil'] },
+      { label: 'A franquia de internet acabou', desc: 'Explicar ao cliente e finalizar', next: 's46', resultado: 'Resolvido e confirmado',
+        checks: ['Cliente sabe que a internet do plano acabou, e que ilimitado é só WhatsApp e ligações'] },
+      { label: 'Tip Brasil com instabilidade', desc: 'Registrar e avisar o cliente quando voltar', next: 's45', resultado: '' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s65: {
+    num: '65', etapa: 4, area: 'Chip', titulo: 'Testes no celular', tipo: 'chipTestes',
+    fala: 'Vamos fazer alguns testes rápidos no seu celular. Vou passar um de cada vez, e você me diz se voltou.',
+    opcoesTitulo: 'Resultado',
+    opcoes: [
+      { label: 'Voltou a funcionar', desc: 'Confirmar com o cliente e finalizar', next: 's46', resultado: 'Resolvido e confirmado', checks: ['Cliente confirmou que voltou a funcionar'] },
+      { label: 'Não resolveu: abrir ticket na Tip Brasil', desc: 'Depois de fazer todos os testes', next: 's68', resultado: '',
+        checks: ['Modo avião ligado e desligado', 'Celular reiniciado', 'Chip retirado e colocado de novo, ou é chip virtual', 'Testado em outro celular, ou o cliente não tem outro', 'Configuração da APN conferida', 'Print da tela do celular recebido, ou o cliente não conseguiu enviar'] },
+      { label: 'O problema é o chip', desc: 'Trocar por um novo', next: 's66', resultado: '' },
+    ],
+    botao: 'Registrar resultado',
+  },
+
+  s66: {
+    num: '66', etapa: 4, area: 'Chip', titulo: 'Trocar o chip', tipo: 'chipTroca',
+    fala: () => `O número continua o mesmo, e o chip antigo para de funcionar assim que a troca é feita. O chip físico novo custa R$ ${window.REGRAS_CHIP.valorChip.toFixed(2).replace('.', ',')}, e o virtual não tem custo. O seu chip é físico ou virtual?`,
+    aviso: 'Pergunte primeiro se é chip físico ou virtual (eSIM). Se foi perda ou roubo, bloqueie a linha na Tip Brasil antes da troca.',
+    opcoesTitulo: 'Como será o chip novo?',
+    opcoes: [
+      { pedeDados: true, label: 'Chip físico', desc: 'Com custo. Combinar a entrega e criar um lembrete para conferir', next: 's69', agendar: true,
+        checks: ['Cliente aceitou o valor do chip novo', 'Cliente sabe que o número continua e que o chip antigo para', 'Troca feita na Tip Brasil e entrega combinada'] },
+      { label: 'Chip virtual (eSIM)', desc: 'Sem custo. Gerar e enviar o QR Code', next: 's69', resultado: '',
+        checks: ['Cliente sabe que o número continua e que o chip antigo para', 'QR Code gerado na Tip Brasil e enviado', 'Cliente leu o QR Code conectado a um Wi-Fi'] },
+      { label: 'O cliente não quer trocar', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    camposTitulo: 'Entrega',
+    campos: [
+      { id: 'ch_entrega', label: 'Endereço da entrega', placeholder: 'Ex.: Rua das Flores, 120, Centro', obrigatorio: true },
+      { id: 'ch_quando', label: 'Dia e período combinados', placeholder: 'Ex.: hoje à tarde', obrigatorio: true },
+      { id: 'ch_recebe', label: 'Quem recebe (opcional)', placeholder: 'Nome e telefone' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s67: {
+    num: '67', etapa: 4, area: 'Chip', titulo: 'Portabilidade', tipo: 'chipPortabilidade',
+    fala: () => `Você quer trazer o seu número para a JMS ou já fez o pedido? O número continua o mesmo${window.REGRAS_CHIP.prazoPortabilidade ? `, e a troca leva ${window.REGRAS_CHIP.prazoPortabilidade}` : ''}. O chip da outra operadora para de funcionar quando a troca acontece.`,
+    aviso: 'Entregue o chip da JMS antes de a linha antiga parar. Sem ele, o cliente fica sem telefone.',
+    info: () => [['Prazo da portabilidade', window.REGRAS_CHIP.prazoPortabilidade || 'Confirmar com o supervisor']],
+    opcoesTitulo: 'Qual é a situação?',
+    opcoes: [
+      { pedeDados: true, label: 'Quer trazer o número para a JMS', desc: 'Fazer o pedido e criar um lembrete para conferir', next: 's69', agendar: true,
+        checks: ['A linha está no nome de quem vai contratar', 'Pedido de portabilidade feito na Tip Brasil', 'Entrega do chip combinada para antes da troca', 'Cliente sabe quando a linha antiga vai parar'] },
+      { pedeDados: true, label: 'Ficou sem sinal e ainda não recebeu o chip', desc: 'Entregar com prioridade e criar um lembrete', next: 's69', agendar: true,
+        checks: ['Entrega do chip combinada com prioridade', 'Cliente informado do horário da entrega'] },
+      { label: 'Já está com o chip da JMS e não funciona', desc: 'Fazer os testes no celular', next: 's65', resultado: '' },
+      { label: 'Quer levar o número para outra operadora', desc: 'Registrar e encaminhar', next: 's45', resultado: '' },
+    ],
+    camposTitulo: 'Dados',
+    campos: [
+      { id: 'ch_operadora', label: 'Operadora de onde vem o número', placeholder: 'Ex.: Claro', obrigatorio: true },
+      { id: 'ch_entrega', label: 'Endereço da entrega do chip', placeholder: 'Ex.: Rua das Flores, 120, Centro', obrigatorio: true },
+      { id: 'ch_quando', label: 'Dia e período combinados', placeholder: 'Ex.: amanhã de manhã', obrigatorio: true },
+    ],
+    botao: 'Continuar',
+  },
+
+  s68: {
+    num: '68', etapa: 4, area: 'Chip', titulo: 'Abrir ticket na Tip Brasil', tipo: 'chipTicket',
+    fala: 'Fizemos todos os testes. Vou abrir um chamado com a operadora e acompanho para você. Assim que eu tiver a resposta, entro em contato.',
+    camposTitulo: 'Ticket',
+    campos: [
+      { id: 'ch_ticket', label: 'Número do ticket na Tip Brasil', placeholder: 'Copie do sistema da Tip Brasil', obrigatorio: true },
+      { id: 'ch_prazo', label: 'Previsão de resposta', placeholder: 'Ex.: até amanhã às 12h', obrigatorio: true },
+    ],
+    checks: ['Ticket aberto na Tip Brasil, com o print, se houver', 'Cliente informado da previsão de resposta'],
+    opcoesTitulo: 'Acompanhamento',
+    opcoes: [
+      { label: 'Criar lembrete para conferir', desc: 'Volta em "Em andamento" para falar com o cliente', next: 's69', agendar: true },
+      { label: 'Finalizar sem lembrete', desc: 'Só se outra pessoa já vai acompanhar', next: 's46', resultado: 'Encaminhado / agendado' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s69: {
+    num: '69', etapa: 4, area: 'Chip', titulo: 'Conferir se o chip funcionou', tipo: 'chipFim',
+    fala: 'Olá, {primeiroNome}! Aqui é da JMS. Quero saber do seu chip: a internet e as ligações estão funcionando?',
+    info: (st) => [['Linha', st.campos?.ch_numero || '—'], ['Ticket na Tip Brasil', st.campos?.ch_ticket || '—'], ['Entrega combinada', st.campos?.ch_quando || '—']],
+    opcoesTitulo: 'Como ficou?',
+    opcoes: [
+      { label: 'Está funcionando', desc: 'Finalizar o atendimento', next: 's46', resultado: 'Resolvido e confirmado', checks: ['Cliente confirmou internet e ligações'] },
+      { label: 'Ainda não funciona', desc: 'Repetir os testes no celular', next: 's65', resultado: '' },
+      { label: 'Não recebeu o chip', desc: 'Combinar outra entrega', next: 's66', resultado: '' },
+    ],
+    botao: 'Registrar',
   },
 
   // ---------------- COMERCIAL (o painel não grava: prospecção, cadastro, contrato e OS são feitos no IXC) ----------------
