@@ -86,6 +86,15 @@ window.REGRAS_PLANO = {
   custoAparelho: '', // 'nao' (trocar o aparelho não tem custo)
 };
 
+// Congelamento (o cliente pausa a internet por um tempo). '' ou 0 = ainda sem regra da JMS: o painel pede a resposta do supervisor.
+window.REGRAS_CONGELAMENTO = {
+  prazoMaximoDias: 0, // ex.: 90. Acima disso, só com o supervisor. 0 = confirmar sempre
+  fidelidade: '', // 'aumenta' (o tempo congelado é somado no fim) ou 'igual' (não muda)
+  comVencido: '', // cliente com fatura vencida: 'pode' ou 'pagar' (só depois de pagar)
+  volta: '', // no fim do prazo: 'avisa' (o cliente avisa para religar) ou 'sozinha' (volta na data)
+  diasLembrete: 3, // quantos dias antes da volta o lembrete aparece em "Em andamento"
+};
+
 window.COMERCIAL = {
   // preco: valor cheio. emDia: valor pagando até o vencimento (null = o preço é sempre o mesmo). detalhe: o que explicar
   planos: [
@@ -601,9 +610,89 @@ window.FLUXO = {
       { label: 'Mudança de endereço', desc: 'Levar a internet para outro endereço', next: 's50', resultado: '' },
       { label: 'Troca de titularidade', desc: 'Passar a internet para o nome de outra pessoa, com ou sem mudança de endereço', next: 's55', resultado: '' },
       { label: 'Troca de plano', desc: 'Mais velocidade ou um valor menor, no mesmo contrato', next: 's71', resultado: '' },
-      { label: 'Outra alteração', desc: 'Suspensão e outros pedidos: registrar e encaminhar', next: 's45', resultado: '' },
+      { label: 'Congelar ou descongelar', desc: 'Pausar a internet por um tempo, ou voltar a usar', next: 's78', resultado: '' },
+      { label: 'Outra alteração', desc: 'Registrar e encaminhar', next: 's45', resultado: '' },
     ],
     botao: 'Continuar',
+  },
+
+  // ---------------- CONGELAMENTO (o painel orienta; congelar e religar é feito no IXC) ----------------
+  s78: {
+    num: '78', etapa: 4, area: 'Congelamento', titulo: 'Motivo e datas', tipo: 'congelaPedido',
+    fala: 'Claro, posso ajudar. A partir de qual dia você quer pausar a internet, e quando pretende voltar a usar?',
+    opcoesTitulo: 'O que o cliente quer?',
+    opcoes: [
+      { valor: 'congelar', label: 'Congelar', desc: 'Conferir as faturas e as condições', next: 's79', resultado: '' },
+      { valor: 'voltar', label: 'Já está congelado e quer voltar', desc: 'Religar a internet e testar', next: 's83', resultado: '' },
+      { label: 'Vai mudar de endereço', desc: 'Abrir a mudança de endereço', next: 's50', resultado: '' },
+      { label: 'Prefere cancelar', desc: 'Seguir com o cancelamento', next: 's42', resultado: '' },
+      { label: 'Desistiu do pedido', desc: 'Registrar e finalizar. Nada muda', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s79: {
+    num: '79', etapa: 4, area: 'Congelamento', titulo: 'Conferir antes de congelar', tipo: 'congelaConferir',
+    fala: 'Vou conferir as faturas e as condições do seu contrato. Só um momento, por favor.',
+    opcoesTitulo: 'Próximo passo',
+    opcoes: [
+      { valor: 'segue', label: 'Tudo conferido', desc: 'Combinar as condições com o cliente', next: 's80', resultado: '' },
+      { valor: 'pagar', label: 'Pagar a fatura vencida antes', desc: 'Enviar o Pix ou o boleto. Depois de pagar, o pedido pode seguir', next: 's30', resultado: '' },
+      { valor: 'espera', label: 'O supervisor vai responder depois', desc: 'Registrar e combinar o retorno', next: 's45', resultado: '' },
+      { valor: 'desistiu', label: 'Não vai congelar', desc: 'Não foi autorizado ou o cliente desistiu', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s80: {
+    num: '80', etapa: 4, area: 'Congelamento', titulo: 'Combinar as condições', tipo: 'congelaCondicoes',
+    fala: 'Vou enviar as condições por escrito. Confira as datas e como fica a cobrança. Está tudo certo?',
+    opcoesTitulo: 'Resposta do cliente',
+    opcoes: [
+      { label: 'Aceitou', desc: 'Congelar no IXC', next: 's81', resultado: '', checks: ['Cliente recebeu as condições e aceitou'] },
+      { label: 'Vai pensar', desc: 'Registrar. Para falar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
+      { label: 'Não quer', desc: 'Registrar e finalizar. Nada muda', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar resposta',
+  },
+
+  s81: {
+    num: '81', etapa: 4, area: 'Congelamento', titulo: 'Congelar no IXC', tipo: 'congelaIxc',
+    fala: 'Estou registrando o congelamento. A sua internet para de funcionar na data combinada. Guarde o aparelho e a fonte, porque você vai usar na volta.',
+    aviso: 'Congelar não é cancelar. Não use o cancelamento do contrato.',
+    checks: ['Contrato suspenso no IXC, com as duas datas', 'Boletos do período conferidos', 'Atendimento registrado no IXC'],
+    opcoesTitulo: 'Antes da volta',
+    opcoes: [
+      { label: 'Criar lembrete para a volta', desc: 'Aparece em "Em andamento" antes do fim do prazo', next: 's82', agendar: true },
+      { label: 'Finalizar sem lembrete', desc: 'Só se outra pessoa já vai acompanhar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Confirmar congelamento',
+  },
+
+  s82: {
+    num: '82', etapa: 4, area: 'Congelamento', titulo: 'Falar com o cliente antes da volta', tipo: 'congelaVolta',
+    fala: 'Olá, {primeiroNome}! Aqui é da JMS. O prazo do seu congelamento está terminando. Podemos religar a sua internet na data combinada?',
+    aviso: 'Se o cliente não responder, use “Agendar retorno” para tentar de novo. Não deixe passar a data da volta.',
+    opcoesTitulo: 'Resposta do cliente',
+    opcoes: [
+      { label: 'Vai voltar a usar', desc: 'Religar a internet e testar', next: 's83', resultado: '' },
+      { label: 'Quer mais tempo', desc: 'Combinar outra data. Precisa de nova confirmação', next: 's78', resultado: '' },
+      { label: 'Quer mudar de endereço', desc: 'Abrir a mudança de endereço', next: 's50', resultado: '' },
+      { label: 'Quer cancelar', desc: 'Seguir com o cancelamento', next: 's42', resultado: '' },
+    ],
+    botao: 'Registrar resposta',
+  },
+
+  s83: {
+    num: '83', etapa: 4, area: 'Congelamento', titulo: 'Religar e testar', tipo: 'congelaReligar',
+    fala: 'Vou religar a sua internet. Pode ligar o aparelho na tomada, esperar alguns minutos e testar para mim?',
+    opcoesTitulo: 'Como ficou?',
+    opcoes: [
+      { label: 'Internet funcionando', desc: 'Finalizar o atendimento', next: 's46', resultado: 'Resolvido e confirmado',
+        checks: ['Contrato ativo no IXC, sem a suspensão', 'Próxima fatura conferida, só com os dias depois da volta', 'Cliente testou e confirmou que está funcionando'] },
+      { label: 'Não voltou a funcionar', desc: 'Abrir o suporte técnico', next: 's05', resultado: '', checks: ['Contrato ativo no IXC, sem a suspensão'] },
+    ],
+    botao: 'Registrar conferência',
   },
 
   // ---------------- TROCA DE PLANO (mesmo contrato; o painel orienta e a troca é feita no IXC) ----------------
@@ -1266,6 +1355,7 @@ window.FLUXO = {
       { valor: 'tecnico', label: 'Falha técnica ou atendimento', desc: 'Oferecer solução, se o cliente quiser', next: 's43' },
       { valor: 'preco', label: 'Preço, benefícios ou concorrência', desc: 'Oferecer alternativa, se o cliente quiser', next: 's43' },
       { valor: 'mudanca', label: 'Mudança de endereço', desc: 'Verificar cobertura, se o cliente quiser', next: 's43', so: SEM_CHIP },
+      { valor: 'pausa', label: 'Viagem, obra ou tempo sem usar', desc: 'Oferecer o congelamento, se o cliente quiser', next: 's43', so: SEM_CHIP },
       { valor: 'outro', label: 'Outro motivo ou não quer informar', desc: 'Seguir com o pedido, sem insistir', next: 's44', resultado: 'Pedido concluído' },
     ],
     botao: 'Continuar pedido',
@@ -1279,12 +1369,13 @@ window.FLUXO = {
       tecnico: ['Problema técnico', 'Fazer o diagnóstico e priorizar o reparo'],
       preco: ['Preço ou benefícios', 'Apresentar um plano compatível, só com condição autorizada'],
       mudanca: ['Mudança de endereço', 'Consultar a cobertura no endereço novo'],
+      pausa: ['Tempo sem usar', 'Congelar o contrato até o cliente voltar'],
     }[st.motivoCancelamento] || ['Alternativa', 'Conforme o motivo informado']],
     campos: [{ id: 'alternativa_cancel', label: 'Alternativa oferecida', placeholder: 'Ex.: visita técnica amanhã de manhã' }],
     opcoesTitulo: 'Qual é a decisão do cliente?',
     opcoes: [
       { label: 'Deseja cancelar', desc: 'Seguir na hora, sem nova tentativa', next: 's44', resultado: 'Pedido concluído' },
-      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => (st.produto === CHIP ? (st.motivoCancelamento === 'tecnico' ? 's63' : 's45') : { tecnico: 's05', mudanca: 's50', preco: 's71' }[st.motivoCancelamento] || 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
+      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => (st.produto === CHIP ? (st.motivoCancelamento === 'tecnico' ? 's63' : 's45') : { tecnico: 's05', mudanca: 's50', preco: 's71', pausa: 's78' }[st.motivoCancelamento] || 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
       { label: 'Aceitou a solução e quer manter', desc: 'Confirmar a condição combinada e finalizar', next: 's46', resultado: 'Resolvido e confirmado' },
     ],
     botao: 'Registrar decisão',

@@ -7,6 +7,8 @@ const armazenamento = require('./armazenamento');
 const MOTIVOS = ['Cliente não está em casa', 'Cliente vai testar depois', 'Aguardando técnico', 'Promessa de pagamento', 'Outro'];
 const RESULTADOS = ['Resolvido', 'Virou OS', 'Cliente desistiu', 'Cliente não respondeu'];
 const DIAS_MAXIMO = 90;
+const DIAS_CONGELAMENTO = 270; // o aviso da volta de um congelamento (tela s82) pode ficar para depois
+const limiteDias = (dados) => (dados?.tela === 's82' ? DIAS_CONGELAMENTO : DIAS_MAXIMO);
 const VALIDADE_TRAVA = 60 * 60 * 1000; // "fulano está atendendo" esquecido (aba fechada) deixa de valer
 // O que o navegador precisa para voltar ao mesmo passo. Nada do IXC: é consultado de novo ao retomar
 const CAMPOS_DADOS = ['idAtendimento', 'tela', 'historico', 'selecao', 'checks', 'campos',
@@ -33,11 +35,11 @@ const trava = (x) => (x.atendendo && Date.now() - new Date(x.atendendo.em) < VAL
 function publico({ dados, eventos, estatistica, ...x }) { return { ...x, atendendo: trava(x) }; }
 const evento = (u, tipo, detalhe) => ({ em: agora(), usuario: u.usuario, tipo, ...(detalhe ? { detalhe } : {}) });
 
-function validarQuando(quando) {
+function validarQuando(quando, maximo = DIAS_MAXIMO) {
   const d = new Date(quando || '');
   if (isNaN(d)) throw recusar('Informe a data e o horário combinados');
   if (d < Date.now() - 60000) throw recusar('O horário combinado já passou. Escolha outro.');
-  if (d > Date.now() + DIAS_MAXIMO * 86400000) throw recusar(`Escolha uma data dentro de ${DIAS_MAXIMO} dias`);
+  if (d > Date.now() + maximo * 86400000) throw recusar(`Escolha uma data dentro de ${maximo} dias`);
   return d.toISOString();
 }
 
@@ -73,7 +75,7 @@ function agendar(corpo, u) {
   if (antigo) conferirTrava(antigo, u);
   if (antigo?.idCliente && String(antigo.idCliente) !== String(corpo.idCliente)) throw recusar('O cliente do retorno não pode ser alterado. Crie um novo atendimento.', 409);
   const mudancas = {
-    nome, telefone, motivo: corpo.motivo, observacao: texto(corpo.observacao, 500), quando: validarQuando(corpo.quando),
+    nome, telefone, motivo: corpo.motivo, observacao: texto(corpo.observacao, 500), quando: validarQuando(corpo.quando, limiteDias(dados)),
     contrato: texto(corpo.contrato, 20) || null, idCliente: texto(corpo.idCliente, 20) || null,
     passo: texto(corpo.passo, 120), versaoFluxo: Number(corpo.versaoFluxo) || 0, dados, estatistica: lerEstatistica(corpo.estatistica),
     responsavel: u.usuario, responsavelNome: u.nome, atendendo: null,
@@ -129,7 +131,7 @@ function soltarDe(u) {
 function remarcar(id, corpo, u) {
   const item = achar(id);
   conferirTrava(item, u);
-  const quando = validarQuando(corpo.quando);
+  const quando = validarQuando(corpo.quando, limiteDias(item.dados));
   const naoAtendeu = corpo.naoAtendeu === true;
   return trocar({
     ...item, quando, atendendo: null,

@@ -284,7 +284,7 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
-    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO, ...TELAS_CONGELA].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
     if (t.tipo === 'finalizacao' && !protocoloValido()) return [false, 'Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.'];
     if (TELAS_VENDA.includes(t.tipo)) {
       prepararVenda(t);
@@ -300,6 +300,11 @@
     if (TELAS_CHIP.includes(t.tipo)) {
       prepararChip();
       const falta = faltaMudanca(t);
+      if (falta) return [false, falta];
+    }
+    if (TELAS_CONGELA.includes(t.tipo)) {
+      prepararCongela(t);
+      const falta = faltaCongela(t);
       if (falta) return [false, falta];
     }
     if (TELAS_PLANO.includes(t.tipo)) {
@@ -393,6 +398,7 @@
     if (telaCobertura(t) && coberturaDe(t)) passo.campos.push(`Cobertura: ${textoCobertura(coberturaDe(t))}`);
     if (t.tipo === 'mudancaVisita') passo.campos.unshift(`Visita: ${lerVisitaMudanca().quando}`);
     if (TELAS_TITULAR.includes(t.tipo)) passo.campos.push(...registroTitular(t));
+    if (TELAS_CONGELA.includes(t.tipo)) passo.campos.push(...registroCongela(t));
     if (TELAS_PLANO.includes(t.tipo)) passo.campos.push(...registroPlano(t));
     if (t.tipo === 'titularCredito') { // idem: o resultado da análise não vai para o Opa
       passo.titulo = 'Condições do contrato novo';
@@ -460,7 +466,7 @@
       const certa = await conferirCidade();
       if (!certa || st !== pedido || tela() !== t || st.selecao[st.tela] !== escolha || !podeAvancar()[0]) return;
     }
-    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular, chipTroca: agendarChip, chipPortabilidade: agendarChip, chipTicket: agendarChip, visita: agendarPlano }[t.tipo]();
+    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular, chipTroca: agendarChip, chipPortabilidade: agendarChip, chipTicket: agendarChip, visita: agendarPlano, congelaIxc: agendarCongela }[t.tipo]();
     const doMotivo = t.opcoes?.[st.selecao.s70]?.next;
     const categoria = st.tela === 's70' ? categoriasTicket[typeof doMotivo === 'function' ? doMotivo(st) : doMotivo] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
     if (categoria && !await registrarTicket(categoria)) return;
@@ -650,7 +656,7 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO, ...TELAS_CONGELA].includes(t.tipo)) carregarResumo(false);
   }
 
   let numeroBusca = 0;
@@ -2395,6 +2401,174 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     });
   }
 
+  const grupoEscolha = (id, titulo, opcoes) => `<p class="rotulo-opcoes" id="rot-${id}">${esc(titulo)}</p><div class="opcoes duas" role="group" aria-labelledby="rot-${id}">${opcoes.map(([v, nome, desc]) => botaoVenda(id, v, nome, { desc })).join('')}</div>`;
+
+  // ---------- congelamento (nada é gravado: congelar e religar é feito no IXC) ----------
+  const TELAS_CONGELA = ['congelaPedido', 'congelaConferir', 'congelaCondicoes', 'congelaIxc', 'congelaVolta', 'congelaReligar'];
+  const DIAS_CONGELA = 180;
+  const RESPOSTAS_CONGELA = {
+    cg_prazo: { titulo: 'O prazo pedido está autorizado?', opcoes: [['sim', 'Autorizado'], ['nao', 'Não autorizado', 'Combine outra data']] },
+    cg_vencido: { regra: 'comVencido', titulo: 'Há fatura vencida. Pode congelar?', opcoes: [['pode', 'Pode congelar mesmo assim'], ['pagar', 'Só depois de pagar']] },
+    cg_repetir: { titulo: 'O cliente já congelou antes. Pode de novo?', opcoes: [['sim', 'Autorizado'], ['nao', 'Não autorizado']] },
+    cg_fidelidade: { regra: 'fidelidade', titulo: 'Como fica a fidelidade?', opcoes: [['aumenta', 'Aumenta', 'O tempo congelado é somado no fim'], ['igual', 'Não muda']] },
+    cg_volta: { regra: 'volta', titulo: 'Como a internet volta no fim do prazo?', opcoes: [['avisa', 'O cliente avisa', 'A JMS religa quando ele chamar'], ['sozinha', 'Volta na data', 'Mesmo sem o cliente avisar']] },
+  };
+  const MOTIVOS_CONGELA = ['Viagem', 'Obra ou reforma', 'Dificuldade para pagar', 'Outro'];
+  const regraCongela = (id) => { const { regra } = RESPOSTAS_CONGELA[id]; return regra ? window.REGRAS_CONGELAMENTO[regra] : ''; };
+  const respostaCongela = (id) => regraCongela(id) || st.campos[id] || '';
+  function lerCongela() {
+    const ini = diaLocal(st.campos.cg_inicio); const fim = diaLocal(st.campos.cg_fim);
+    if (!ini) return { falta: 'Informe o dia em que a internet para.' };
+    if (diasEntre(hojeLocal(), ini) < 0) return { falta: 'O dia de parar já passou.' };
+    if (diasEntre(hojeLocal(), ini) > DIAS_COMPROMISSO) return { falta: `Escolha um dia de parar dentro de ${DIAS_COMPROMISSO} dias.` };
+    if (!fim) return { falta: 'Informe o dia da volta.' };
+    const dias = diasEntre(ini, fim);
+    if (dias <= 0) return { falta: 'O dia da volta precisa ser depois do dia de parar.' };
+    return dias > DIAS_CONGELA ? { falta: `O congelamento pode ter até ${DIAS_CONGELA} dias no painel. Confira as datas.` } : { ini, fim, dias };
+  }
+  const vencidosCongela = () => (st.resumo && !semFinanceiro() ? st.resumo.financeiro.vencidos : []);
+  function perguntasCongela() {
+    const max = window.REGRAS_CONGELAMENTO.prazoMaximoDias; const { dias } = lerCongela();
+    const vale = { cg_prazo: !max || dias > max, cg_vencido: vencidosCongela().length > 0, cg_repetir: st.campos.cg_antes === 'sim', cg_fidelidade: true, cg_volta: true };
+    return Object.keys(vale).filter((k) => vale[k]);
+  }
+  const abertasCongela = () => perguntasCongela().filter((id) => !regraCongela(id));
+
+  function prepararCongela(t) {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    if (c.cg_dono !== id) {
+      Object.keys(c).filter((k) => k.startsWith('cg_')).forEach((k) => delete c[k]);
+      c.cg_dono = id;
+    }
+    // Mudaram as datas: a autorização era para o outro período
+    const datas = `${c.cg_inicio || ''}|${c.cg_fim || ''}`;
+    if (c.cg_datas !== datas) {
+      for (const k of ['cg_prazo', 'cg_vencido', 'cg_repetir', 'cg_autorizou']) delete c[k];
+      delete st.selecao.s79; delete st.checks.s81;
+      c.cg_datas = datas;
+    }
+    if (t.tipo !== 'congelaCondicoes') return;
+    const aceite = JSON.stringify([datas, respostaCongela('cg_fidelidade'), respostaCongela('cg_volta')]);
+    if (c.cg_aceite !== aceite) { c.cg_aceite = aceite; delete st.checks[st.tela]; }
+  }
+
+  const faltaPedidoCongela = () => (st.campos.cg_motivo ? lerCongela().falta || '' : 'Marque o motivo.');
+  function faltaConferirCongela() {
+    if (!st.campos.cg_antes) return 'Marque se o cliente já congelou antes.';
+    for (const id of perguntasCongela()) if (!respostaCongela(id)) return `Falta responder: ${RESPOSTAS_CONGELA[id].titulo}`;
+    if (abertasCongela().length && !valorCampo('cg_autorizou')) return 'Informe quem confirmou.';
+    const tem = (id, v) => perguntasCongela().includes(id) && respostaCongela(id) === v;
+    if (tem('cg_prazo', 'nao')) return 'Prazo não autorizado. Volte e combine outra data.';
+    if (tem('cg_repetir', 'nao')) return 'Não foi autorizado congelar de novo. Escolha “Não vai congelar”.';
+    return tem('cg_vencido', 'pagar') ? 'Só segue depois do pagamento. Escolha “Pagar a fatura vencida antes”.' : '';
+  }
+  function faltaCongela(t) {
+    const op = t.opcoes?.[st.selecao[st.tela]];
+    if (t.tipo === 'congelaPedido') return op?.valor === 'congelar' ? faltaPedidoCongela() : '';
+    if (t.tipo === 'congelaConferir') return op?.valor === 'segue' ? faltaPedidoCongela() || faltaConferirCongela() : '';
+    return ['congelaCondicoes', 'congelaIxc'].includes(t.tipo) ? faltaPedidoCongela() || faltaConferirCongela() : '';
+  }
+
+  // Dias usados do boleto a vencer, até a véspera de parar. Estimativa: o valor certo é o do IXC
+  function diasUsadosCongela() {
+    const { ini } = lerCongela();
+    if (!ini || semFinanceiro()) return null;
+    const jaVencidos = new Set(vencidosCongela().map((b) => b.id));
+    const b = st.resumo.financeiro.abertos.find((x) => !jaVencidos.has(x.id) && diaLocal(x.inicio) <= ini && diaLocal(x.inicio) && diaLocal(x.fim) >= ini);
+    if (!b) return null;
+    const total = diasEntre(diaLocal(b.inicio), diaLocal(b.fim)) + 1; const usados = diasEntre(diaLocal(b.inicio), ini);
+    return { total, usados, valor: Math.round(b.valor * usados / total * 100) / 100, cheio: b.valor };
+  }
+  const periodoCongela = () => { const x = lerCongela(); return x.falta ? '—' : `de ${diaBr(x.ini)} a ${diaBr(x.fim)} (${emDias(x.dias)})`; };
+  function mensagemCongela() {
+    const { ini, fim } = lerCongela();
+    return [`${primeiroNome(st.cliente.nome)}, confira como fica o congelamento:`, '', `A internet para em: ${diaBr(ini)}`, `Data da volta: ${diaBr(fim)}`,
+      'Cobrança: você paga só os dias usados antes de parar.',
+      `Fidelidade: ${respostaCongela('cg_fidelidade') === 'aumenta' ? 'o tempo congelado é somado no fim do prazo.' : 'o prazo não muda.'}`,
+      respostaCongela('cg_volta') === 'avisa' ? 'Volta: avise a JMS alguns dias antes, para religarmos a sua internet.' : 'Volta: a internet é religada na data combinada, e a cobrança recomeça nesse dia. Se precisar de mais tempo, avise antes.',
+      '', 'Guarde o aparelho da internet e a fonte. Você vai usar os dois na volta.', '', 'Está tudo certo? Posso congelar?'].join('\n');
+  }
+  const textoIxcCongela = () => { const { ini, fim, dias } = lerCongela(); const u = diasUsadosCongela();
+    return ['CONGELAMENTO DE CONTRATO', `Contrato: ${st.contrato.id}`, `Motivo: ${st.campos.cg_motivo}`, `Início: ${diaBr(ini)}`, `Volta: ${diaBr(fim)} (${emDias(dias)})`, u && `Dias usados a cobrar: ${u.usados} de ${u.total} (conferir o valor)`,
+      `Fidelidade: ${respostaCongela('cg_fidelidade') === 'aumenta' ? 'somar o tempo congelado' : 'não muda'}`, valorCampo('cg_autorizou') && `Autorizado por: ${valorCampo('cg_autorizou')}`, `Atendente: ${nomeAtendente()}`].filter(Boolean).join('\n'); };
+
+  const resumoDatasCongela = () => { const x = lerCongela(); return x.falta ? `<p class="dica">${esc(x.falta)}</p>` : `<p class="dica">São <b>${emDias(x.dias)}</b> congelado.</p>`; };
+  function atualizarCongela() {
+    prepararCongela(tela()); atualizarRodape();
+    const caixa = app.querySelector('#congela-datas'); if (caixa) caixa.innerHTML = resumoDatasCongela();
+  }
+  const situacaoCongela = () => linhas([['Contrato', esc(`${st.contrato.id} · ${st.contrato.plano}`)], ['Internet no IXC', esc(st.resumo.contrato.statusInternetTexto || '—')]]);
+
+  function corpoCongelaPedido(t) {
+    prepararCongela(t);
+    const c = st.campos; const hoje = new Date(); const limite = dataLocal(somarDias(hoje, DIAS_COMPROMISSO + DIAS_CONGELA));
+    return `${avisosResumo()}<div class="grade"><div>
+      <div class="painel"><h3>Hoje</h3>${situacaoCongela()}</div>
+      <div class="painel"><h3>Pedido</h3>${grupoEscolha('cg_motivo', 'Motivo', MOTIVOS_CONGELA.map((x) => [x, x]))}
+        <label class="campo sob"><span>A internet para em</span><input type="date" data-acao="campo" data-id="cg_inicio" min="${dataLocal(hoje)}" max="${dataLocal(somarDias(hoje, DIAS_COMPROMISSO))}" value="${esc(c.cg_inicio || '')}"></label>
+        <label class="campo"><span>Dia da volta</span><input type="date" data-acao="campo" data-id="cg_fim" min="${dataLocal(somarDias(hoje, 1))}" max="${limite}" value="${esc(c.cg_fim || '')}"></label>
+        <div id="congela-datas">${resumoDatasCongela()}</div><p class="dica">Motivo e datas são só para congelar.</p></div></div>${opcoesHtml(t)}</div>`;
+  }
+
+  function corpoCongelaConferir(t) {
+    prepararCongela(t);
+    const perguntas = abertasCongela(); const falta = faltaPedidoCongela();
+    if (falta) return `<div class="aviso">${esc(falta)} Volte à tela das datas.</div>${opcoesHtml(t)}`;
+    return `${avisosResumo()}<div class="grade"><div>
+      <div class="painel"><h3>Faturas em aberto <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${tabelaBoletos(false)}${semFinanceiro() ? '<p class="dica">Se o IXC mostrar fatura vencida, pergunte ao supervisor se pode congelar.</p>' : ''}</div>
+      <div class="painel"><h3>Pedido</h3>${linhas([['Período', esc(periodoCongela())], ['Motivo', esc(st.campos.cg_motivo)]])}${grupoEscolha('cg_antes', 'O cliente já congelou nos últimos 12 meses?', [['nao', 'Não'], ['sim', 'Sim', 'Precisa de autorização']])}<p class="dica">Confira nos atendimentos do cliente no IXC.</p></div></div>
+      <div>${perguntas.length ? `<div class="painel" id="congela-supervisor"><h3>Confirmar com o supervisor</h3>${perguntas.map((id) => grupoEscolha(id, RESPOSTAS_CONGELA[id].titulo, RESPOSTAS_CONGELA[id].opcoes)).join('')}
+        <div class="sob">${campoVenda('cg_autorizou', 'Quem confirmou', 'maxlength="80" placeholder="Nome do supervisor"')}</div></div>` : ''}${opcoesHtml(t)}</div></div>`;
+  }
+
+  function corpoCongelaCondicoes(t) {
+    prepararCongela(t);
+    const falta = faltaPedidoCongela() || faltaConferirCongela(); const u = falta ? null : diasUsadosCongela();
+    return `<div class="grade"><div><div class="painel">${falta ? `<h3>Mensagem para o cliente</h3><p class="dica">${esc(falta)}</p>` : caixaCopiar('Mensagem para o cliente', mensagemCongela(), 'congela-mensagem')}</div>
+      ${u ? `<div class="painel"><h3>Dias usados</h3><p class="dica" id="congela-estimativa">${u.usados} de ${u.total} dias do boleto de ${brl(u.cheio)}: cerca de <b>${brl(u.valor)}</b>. É só uma estimativa. Confira no IXC antes de falar o valor.</p></div>` : ''}</div>
+      <div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  const listaPassos = (passos) => `<div class="painel"><h3>Faça nesta ordem</h3><ol class="passos-ixc">${passos.map((x) => `<li>${x}</li>`).join('')}</ol></div>`;
+  function corpoCongelaIxc(t) {
+    prepararCongela(t);
+    const falta = faltaPedidoCongela() || faltaConferirCongela();
+    if (falta) return `<div class="aviso">${esc(falta)}</div>`;
+    const { ini, fim } = lerCongela();
+    return `${avisoHtml(t)}<div class="grade"><div>${listaPassos([`<b>Contrato:</b> no contrato <b>${esc(st.contrato.id)}</b>, faça a suspensão com início em <b>${esc(diaBr(ini))}</b> e fim em <b>${esc(diaBr(fim))}</b>.`,
+      '<b>Boletos:</b> confira se o boleto cheio foi cancelado e se saiu só o dos dias usados. Os meses congelados não podem ter cobrança.',
+      '<b>Atendimento:</b> registre no IXC com o texto desta tela.', '<b>Sem acesso?</b> Peça ao financeiro para fazer e só marque depois de confirmado.'])}<div class="painel">${caixaCopiar('Texto para o IXC', textoIxcCongela(), 'congela-ixc')}</div></div>
+      <div>${checksHtml(t)}${opcoesHtml(t)}</div></div>`;
+  }
+
+  function corpoCongelaVolta(t) {
+    const c = st.campos; const fim = diaLocal(c.cg_fim); const passou = fim && fim < hojeLocal();
+    return `${avisosResumo()}${avisoHtml(t)}${passou ? `<div class="aviso">A data da volta já passou: ${esc(diaBr(fim))}. Resolva com o cliente agora.</div>` : ''}<div class="grade"><div class="painel"><h3>Congelamento</h3>${situacaoCongela()}${linhas([['Parou em', esc(diaLocal(c.cg_inicio) ? diaBr(diaLocal(c.cg_inicio)) : '—')], ['Data da volta', esc(fim ? diaBr(fim) : '—')], ['Motivo', esc(c.cg_motivo || '—')]])}</div>${opcoesHtml(t)}</div>`;
+  }
+
+  function corpoCongelaReligar(t) {
+    return `${avisosResumo()}<div class="grade"><div>${listaPassos([`<b>Contrato:</b> no contrato <b>${esc(st.contrato.id)}</b>, retire a suspensão. Se você não tiver acesso, peça ao financeiro.`,
+      '<b>Internet:</b> confira se o acesso voltou a ficar ativo.', '<b>Fatura:</b> confira se a próxima cobra só os dias depois da volta.', '<b>Teste:</b> peça para o cliente ligar o aparelho e testar.'])}
+      <div class="painel"><h3>Situação <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${situacaoCongela()}${linhas([['Conexão', st.resumo.conexao[0] ? (st.resumo.conexao[0].online ? 'Online' : 'Offline') : '—', st.resumo.conexao[0]?.online ? 'bom' : 'ruim']])}</div></div>
+      <div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function registroCongela(t) {
+    const op = t.opcoes?.[st.selecao[st.tela]];
+    if (t.tipo === 'congelaPedido') return op.valor === 'congelar' ? [`Motivo: ${st.campos.cg_motivo}`, `Período: ${periodoCongela()}`] : [];
+    if (t.tipo !== 'congelaConferir') return [];
+    return [...perguntasCongela().filter((id) => respostaCongela(id)).map((id) => `${RESPOSTAS_CONGELA[id].titulo} ${RESPOSTAS_CONGELA[id].opcoes.find(([v]) => v === respostaCongela(id))[1]}`), valorCampo('cg_autorizou') && `Confirmado por: ${valorCampo('cg_autorizou')}`].filter(Boolean);
+  }
+
+  function agendarCongela() {
+    const { ini, fim } = lerCongela(); const antes = somarDias(fim, -window.REGRAS_CONGELAMENTO.diasLembrete); const amanha = somarDias(hojeLocal(), 1);
+    abrirAgendar({
+      volta: 's82', maxDias: DIAS_COMPROMISSO + DIAS_CONGELA, titulo: 'Agendar o aviso da volta', dica: 'Fica em “Em andamento”. No dia, abra o retorno e fale com o cliente antes de religar.',
+      dia: dataLocal(antes > amanha ? antes : amanha), hora: '10:00', motivo: 'Outro',
+      observacao: `Congelamento do contrato ${st.contrato.id}: ${periodoCongela()}. Motivo: ${st.campos.cg_motivo}. Falar com o cliente antes de religar`.slice(0, 500),
+    });
+  }
+
   // ---------- troca de plano (nada é gravado: a troca é feita no IXC, no mesmo contrato) ----------
   const TELAS_PLANO = ['planoEscolha', 'planoConferir', 'planoCondicoes', 'planoIxc', 'planoFim'];
   const RESPOSTAS_PLANO = {
@@ -2501,7 +2675,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   function corpoPlanoConferir(t) {
     prepararPlano(t);
     const c = st.campos; const asPerguntas = perguntasPlano().filter(semRegra);
-    const grupo = (id, titulo, opcoes) => `<p class="rotulo-opcoes" id="rot-${id}">${esc(titulo)}</p><div class="opcoes duas" role="group" aria-labelledby="rot-${id}">${opcoes.map(([v, nome, desc]) => botaoVenda(id, v, nome, { desc })).join('')}</div>`;
+    const grupo = grupoEscolha;
     const valor = (id) => (VALORES_PLANO[id] && c[id] === 'sim' ? `<div class="sob">${campoVenda(VALORES_PLANO[id][0], VALORES_PLANO[id][1], 'maxlength="12" inputmode="decimal" placeholder="Ex.: 100,00"')}</div>` : '');
     return `${avisosResumo()}<div class="grade"><div>
       <div class="painel"><h3>Faturas em aberto <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${tabelaBoletos(false)}${semFinanceiro() ? '<p class="dica">Se o IXC mostrar fatura vencida, pergunte ao supervisor se a troca pode seguir.</p>' : ''}</div>
@@ -2597,7 +2771,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
 
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO, ...TELAS_CONGELA].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -2642,6 +2816,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'chipTroca':
       case 'chipPortabilidade':
       case 'chipFim': return `${avisoHtml(t)}<div class="grade"><div>${infoHtml(t)}${opcoesHtml(t)}</div><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
+      case 'congelaPedido': return corpoCongelaPedido(t);
+      case 'congelaConferir': return corpoCongelaConferir(t);
+      case 'congelaCondicoes': return corpoCongelaCondicoes(t);
+      case 'congelaIxc': return corpoCongelaIxc(t);
+      case 'congelaVolta': return corpoCongelaVolta(t);
+      case 'congelaReligar': return corpoCongelaReligar(t);
       case 'planoEscolha': return corpoPlanoEscolha(t);
       case 'planoConferir': return corpoPlanoConferir(t);
       case 'planoCondicoes': return corpoPlanoCondicoes(t);
@@ -3883,7 +4063,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
 
   const opcoesDe = (l, atual) => `<option value="">Escolha…</option>${l.map((x) => `<option ${x === atual ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
   const camposQuando = (pre) => {
-    const limite = new Date(Date.now() + 90 * 86400000);
+    const limite = new Date(Date.now() + (pre?.maxDias || 90) * 86400000);
     return `<div class="form-linha"><label class="campo"><span>Dia combinado</span><input type="date" name="dia" required min="${dataLocal(new Date())}" max="${dataLocal(limite)}" value="${pre?.dia || dataLocal(new Date())}"></label>
       <label class="campo"><span>Horário</span><input type="time" name="hora" required value="${pre?.hora || ''}"></label></div>`;
   };
@@ -3937,6 +4117,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       const { s52, s53, ...outrosChecks } = checks; checks = outrosChecks;
       const { s52: _52, s53: _53, ...outras } = selecao; selecao = outras;
       campos = { ...campos, me_combinado: lerVisitaMudanca().quando, me_os: valorCampo('os_numero') };
+    }
+    // Congelamento: volta na conversa antes de religar
+    if (volta === 's82') {
+      t = 's82'; historico = [...historico, 's81'];
+      const { s82, s83, ...outrosChecks } = checks; checks = outrosChecks;
+      const { s82: _82, s83: _83, ...outras } = selecao; selecao = outras;
     }
     // Troca de plano: volta na conferência da velocidade
     if (volta === 's77') {
@@ -4786,6 +4972,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (['me_cep', 'vd_cep', 'me_mapa', 'vd_mapa'].includes(el.dataset.id)) limparCobertura(el.dataset.id);
       if (el.dataset.id.startsWith('vd_')) atualizarVenda();
       if (el.dataset.id.startsWith('pl_')) atualizarPlano();
+      if (el.dataset.id.startsWith('cg_')) atualizarCongela();
       if (el.dataset.id === 'me_cidade') mostrarCidade();
       if (el.dataset.id.startsWith('ch_')) atualizarRodape();
       if (el.dataset.id.startsWith('tt_') || (el.dataset.id.startsWith('me_') && TELAS_TITULAR.includes(tela().tipo))) atualizarTitular();

@@ -253,8 +253,8 @@ conferir e reiniciar o painel. Desligada, o painel só confere se o endereço no
 O lembrete aparece em **Em andamento** depois da visita, para confirmar com o cliente. Se a visita for
 remarcada, a mensagem muda para "remarcada" e o painel pede a confirmação de novo.
 
-O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. A
-suspensão ainda é registrada e encaminhada.
+O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. Outros
+pedidos ainda são registrados e encaminhados.
 
 ## Chip
 
@@ -294,6 +294,16 @@ supervisor em cada troca, com o nome de quem confirmou. Ao definir a regra, pree
 `public/flows.js`: a pergunta some da tela. O valor da próxima fatura é uma estimativa só para o atendente.
 
 A troca não é gravada pelo painel: é feita no IXC, no mesmo contrato. Só a OS do aparelho pode ser aberta por aqui.
+
+## Congelamento
+
+Em **Alteração / mudança > Congelar ou descongelar**, ou como alternativa no cancelamento (telas 78 a 83): motivo e datas,
+conferência, condições com a mensagem pronta, passo a passo no IXC, lembrete antes da volta, e religar com teste.
+Quem já está congelado e quer voltar entra pela mesma opção.
+
+O que ainda não tem regra da JMS (prazo máximo, fidelidade, fatura vencida e como a internet volta) é perguntado ao supervisor.
+Ao definir, preencha `window.REGRAS_CONGELAMENTO`, no `public/flows.js`. Congelar e religar é feito no IXC: o painel não grava.
+O valor dos dias usados é uma estimativa só para o atendente.
 
 ## Endereço do contrato
 
@@ -459,11 +469,11 @@ public/styles.css  visual
 - Financeiro: boletos em aberto, Pix copia e cola, linha digitável e PDF (telas 28 a 33)
 - Encaminhamento (45) e finalização (46) com resumo pronto para colar no Opa/IXC
 - Comercial (telas 19 a 25 e 27), cobrança, pós-venda e cancelamento
-- Contratos: mudança de endereço, troca de titularidade e troca de plano. Suspensão com registro manual
+- Contratos: mudança de endereço, troca de titularidade, troca de plano e congelamento
 
 ## Próximas etapas
 
 - **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), validar a abertura e o agendamento reais de OS,
   reboot da ONU, desbloqueio de confiança, ocorrência na região, viabilidade.
-- **Etapa 3:** roteiro de suspensão.
+- **Etapa 3:** roteiros de TV e telefone fixo.
 - **Etapa 4:** integração com o Opa Suite (enviar mensagens direto no chat).

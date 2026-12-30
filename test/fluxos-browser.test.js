@@ -410,7 +410,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await avancar('Análise automática'); await avancar('Produto e relato');
   await campo('[data-acao="relato"]', 'Quer cancelar'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
   await opcao(await avaliar(`[...document.querySelectorAll('[data-acao="opcao"]')].find(e=>/Cancel/.test(e.textContent)).dataset.i`)); await avancar('Entender o pedido');
-  await opcao(3); await avancar('Registrar o cancelamento');
+  await opcao(4); await avancar('Registrar o cancelamento');
   await vd('canc_fidelidade', 'sim'); await vd('canc_inicio', await avaliar(`(()=>{const d=new Date();d.setMonth(d.getMonth()-2,1);return d.toLocaleDateString('sv')})()`));
   await clicar('[data-acao="canc-pago"][data-v="0"]');
   assert.match(await texto('#canc-resultado'), /desconto de R\$\s400,00 ÷ 12 × (9|10)\b/);
@@ -512,6 +512,39 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await clicar('[data-acao="voltar"]'); await clicar('[data-acao="voltar"]'); await clicar('[data-acao="voltar"]'); await clicar('[data-acao="voltar"]'); await titulo('Escolher o plano novo');
   await pl('pl_plano', 'Internet 600 Mega'); await avancar('Conferir antes de trocar'); assert.equal(await avaliar('document.querySelector(\'[data-id="pl_autorizou"]\').value'), '', 'outro plano: confirma de novo');
 
+  // Congelamento: datas, supervisor, mensagem, lembrete longo e volta
+  const ateCongela = async (contrato) => {
+    await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+    await opcao(0); await avancar('Identificação');
+    await campo('#busca', contrato); await clicar('form[data-acao="buscar"] button[type="submit"]');
+    await clicar('[data-acao="validar"]'); await clicar(`[data-acao="contrato"][data-id="${contrato}"]`);
+    await avancar('Análise automática'); await avancar('Produto e relato');
+    await campo('[data-acao="relato"]', 'Vai viajar'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
+    await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(3); await avancar('Motivo e datas');
+  };
+  const emN = (n) => avaliar(`(()=>{const d=new Date();d.setDate(d.getDate()+${n});return d.toLocaleDateString('sv')})()`);
+  const brDe = (iso) => iso.split('-').reverse().join('/');
+  const parar = await emN(2); const voltar = await emN(122);
+  await ateCongela('1234'); await opcao(0); assert.match(await texto('.rodape'), /Marque o motivo/); await pl('cg_motivo', 'Viagem');
+  await vd('cg_inicio', voltar); await vd('cg_fim', parar); assert.match(await texto('.rodape'), /dentro de 89 dias|depois do dia de parar/);
+  await vd('cg_inicio', parar); assert.equal(await travado(), true); await vd('cg_fim', voltar); assert.match(await texto('#congela-datas'), /120 dias/);
+  await avancar('Conferir antes de congelar'); await opcao(0); assert.equal(await existe('[data-id="cg_vencido"]'), false);
+  await pl('cg_antes', 'nao'); await pl('cg_prazo', 'nao'); await pl('cg_fidelidade', 'aumenta'); await pl('cg_volta', 'avisa'); await vd('cg_autorizou', 'Supervisor Teste'); assert.match(await texto('.rodape'), /Prazo não autorizado/);
+  await pl('cg_prazo', 'sim'); assert.equal(await travado(), false); await avancar('Combinar as condições'); await opcao(0); await marcar(1);
+  const mensagemPausa = await texto('#congela-mensagem'); assert.match(mensagemPausa, /para em: [\s\S]*só os dias usados[\s\S]*somado no fim[\s\S]*avise a JMS/); assert.doesNotMatch(mensagemPausa, /Supervisor|R\$/);
+  assert.match(await texto('#congela-estimativa'), /25 de 31 dias[\s\S]*R\$\s96,69/);
+  await avancar('Congelar no IXC'); assert.match(await texto('#congela-ixc'), /CONGELAMENTO DE CONTRATO[\s\S]*Contrato: 1234[\s\S]*120 dias/); await marcar(3); await opcao(0);
+  await clicar('[data-acao="avancar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'lembrete da volta');
+  assert.equal(await avaliar('document.querySelector("dialog [name=dia]").value'), await emN(119), 'três dias antes da volta'); await clicar('dialog button[type="submit"]');
+  const pausa = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/Congelamento do contrato/.test(x.observacao))?.id)`), 'congelamento em andamento');
+  await clicar(`[data-acao="ret-retomar"][data-id="${pausa}"]`); await titulo('Falar com o cliente antes da volta'); assert.ok((await texto('main')).includes(brDe(voltar).slice(0, 5)));
+  await opcao(0); await avancar('Religar e testar'); await opcao(0); await marcar(3); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /Motivo: Viagem[\s\S]*Confirmado por: Supervisor Teste/);
+
+  await ateCongela('2001'); await opcao(0); await pl('cg_motivo', 'Outro'); await vd('cg_inicio', parar); await vd('cg_fim', await emN(32)); await avancar('Conferir antes de congelar');
+  await opcao(0); await pl('cg_antes', 'sim'); await pl('cg_repetir', 'sim'); await pl('cg_prazo', 'sim'); await pl('cg_vencido', 'pagar'); await pl('cg_fidelidade', 'igual'); await pl('cg_volta', 'sozinha'); await vd('cg_autorizou', 'Supervisor Teste');
+  assert.match(await texto('.rodape'), /depois do pagamento/); await opcao(1); assert.equal(await travado(), false);
+  await clicar('[data-acao="voltar"]'); await titulo('Motivo e datas'); await opcao(1); await avancar('Religar e testar');
+
   // Chip: troca de titular sem endereço nem visita, e cancelamento sem a conta de multa da internet
   const motivoDoChip = async (motivo, proxima) => {
     await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
@@ -533,7 +566,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await marcar(4); await vd('tt_contrato', '99003'); await avancar('Cancelar o contrato antigo'); assert.match(await texto('main'), /Linha funcionando no nome do novo titular/);
   await marcar(5); await opcao(0); assert.equal(await travado(), false, 'marcar a opção não apaga as verificações'); await avancar('Encerrar o atendimento');
   await motivoDoChip('Cancelamento', 'Entender o pedido'); assert.equal(await existe('[data-acao="opcao"][data-i="2"]'), false, 'chip não tem mudança de endereço');
-  await opcao(3); await avancar('Registrar o cancelamento'); await vd('canc_fidelidade', 'sim');
+  await opcao(4); await avancar('Registrar o cancelamento'); await vd('canc_fidelidade', 'sim');
   assert.match(await texto('#canc-resultado'), /A confirmar pelo financeiro/); assert.doesNotMatch(await texto('#canc-resultado'), /R\$|[Ee]quipamento/); assert.equal(await existe('[data-acao="canc-pago"]'), false);
   await clicar('[data-acao="ir-titularidade"]'); await titulo('Quem será o novo titular');
 
