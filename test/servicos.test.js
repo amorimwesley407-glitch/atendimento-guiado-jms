@@ -10,6 +10,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+test('congelado: usa as datas do IXC, avisa o prazo vencido e ignora data de contrato normal', async () => {
+  const ler = async (id) => (await servicos.resumoDoContrato(id)).contrato;
+  const [noPrazo, passou, normal] = await Promise.all(['2101', '2102', '1234'].map(ler));
+  assert.match(noPrazo.statusInternetTexto, /^Congelado até \d{2}\/\d{2}\/\d{4}$/); assert.equal(noPrazo.congelado.passou, false);
+  assert.match(passou.statusInternetTexto, /prazo acabou em \d{2}\/\d{2}\/\d{4}$/); assert.equal(passou.congelado.passou, true);
+  assert.equal(normal.congelado, null); assert.equal(normal.statusInternetTexto, 'Ativo');
+});
+
 test('todos os destinos do fluxo são válidos', () => {
   const resultado = validarFluxo();
   assert.deepEqual(resultado.erros, []);

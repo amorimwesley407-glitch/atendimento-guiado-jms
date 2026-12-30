@@ -524,26 +524,50 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   };
   const emN = (n) => avaliar(`(()=>{const d=new Date();d.setDate(d.getDate()+${n});return d.toLocaleDateString('sv')})()`);
   const brDe = (iso) => iso.split('-').reverse().join('/');
-  const parar = await emN(2); const voltar = await emN(122);
+  const parar = await emN(2); const voltar = await emN(122); const hojeCg = await emN(0);
   await ateCongela('1234'); await opcao(0); assert.match(await texto('.rodape'), /Marque o motivo/); await pl('cg_motivo', 'Viagem');
   await vd('cg_inicio', voltar); await vd('cg_fim', parar); assert.match(await texto('.rodape'), /dentro de 89 dias|depois do dia de parar/);
   await vd('cg_inicio', parar); assert.equal(await travado(), true); await vd('cg_fim', voltar); assert.match(await texto('#congela-datas'), /120 dias/);
   await avancar('Conferir antes de congelar'); await opcao(0); assert.equal(await existe('[data-id="cg_vencido"]'), false);
-  await pl('cg_antes', 'nao'); await pl('cg_prazo', 'nao'); await pl('cg_fidelidade', 'aumenta'); await pl('cg_volta', 'avisa'); await vd('cg_autorizou', 'Supervisor Teste'); assert.match(await texto('.rodape'), /Prazo não autorizado/);
+  await pl('cg_antes', 'nao'); await pl('cg_prazo', 'nao'); await pl('cg_fidelidade', 'aumenta'); await vd('cg_autorizou', 'Supervisor Teste'); assert.match(await texto('.rodape'), /Prazo não autorizado/);
   await pl('cg_prazo', 'sim'); assert.equal(await travado(), false); await avancar('Combinar as condições'); await opcao(0); await marcar(1);
-  const mensagemPausa = await texto('#congela-mensagem'); assert.match(mensagemPausa, /para em: [\s\S]*só os dias usados[\s\S]*somado no fim[\s\S]*avise a JMS/); assert.doesNotMatch(mensagemPausa, /Supervisor|R\$/);
+  const mensagemPausa = await texto('#congela-mensagem'); assert.match(mensagemPausa, /para em: [\s\S]*só os dias usados[\s\S]*somado no fim[\s\S]*religada na data combinada/); assert.doesNotMatch(mensagemPausa, /Supervisor|R\$/);
   assert.match(await texto('#congela-estimativa'), /25 de 31 dias[\s\S]*R\$\s96,69/);
-  await avancar('Congelar no IXC'); assert.match(await texto('#congela-ixc'), /CONGELAMENTO DE CONTRATO[\s\S]*Contrato: 1234[\s\S]*120 dias/); await marcar(3); await opcao(0);
+  // Data futura: não congela antes da hora, só agenda o dia
+  await avancar('Congelar o contrato'); assert.match(await texto('#congela-acao'), /Ainda não congele/); assert.equal(await existe('[data-acao="congelar"]'), false);
+  await opcao(1); assert.equal(await travado(), true); await opcao(0); await clicar('[data-acao="avancar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'lembrete de congelar');
+  assert.equal(await avaliar('document.querySelector("dialog [name=dia]").value'), parar); await clicar('dialog button[type="submit"]');
+  const marcado = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/Congelar o contrato 1234/.test(x.observacao))?.id)`), 'dia de congelar');
+  await clicar(`[data-acao="ret-retomar"][data-id="${marcado}"]`); await titulo('Congelar o contrato'); await aguardar(() => existe('#congela-acao'), 'botão do dia');
+  // Começa hoje: congela pelo painel, relê o contrato e mostra os boletos
+  await ateCongela('1234'); await opcao(0); await pl('cg_motivo', 'Viagem'); await vd('cg_inicio', hojeCg); await vd('cg_fim', voltar); await avancar('Conferir antes de congelar'); await opcao(0);
+  await pl('cg_antes', 'nao'); await pl('cg_prazo', 'sim'); await pl('cg_fidelidade', 'aumenta'); await vd('cg_autorizou', 'Supervisor Teste'); await avancar('Combinar as condições'); await opcao(0); await marcar(1); await avancar('Congelar o contrato');
+  await opcao(0); assert.match(await texto('.rodape'), /Congele o contrato/);
+  await clicar('[data-acao="congelar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'confirmação');
+  await avaliar('document.querySelector("dialog [name=confirmado]").checked=true'); await clicar('dialog button[type="submit"]');
+  await aguardar(async () => /Contrato congelado até/.test(await texto('#congela-acao')), 'congelado'); assert.match(await texto('.rodape'), /Confira os boletos/);
+  assert.match(await texto('#congela-boletos'), /88,96/); assert.doesNotMatch(await texto('#congela-boletos'), /119,90/);
+  await pl('cg_boletos', 'nao'); assert.equal(await travado(), true); await pl('cg_boletos', 'sim'); assert.equal(await travado(), false);
   await clicar('[data-acao="avancar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'lembrete da volta');
   assert.equal(await avaliar('document.querySelector("dialog [name=dia]").value'), await emN(119), 'três dias antes da volta'); await clicar('dialog button[type="submit"]');
-  const pausa = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/Congelamento do contrato/.test(x.observacao))?.id)`), 'congelamento em andamento');
+  const pausa = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/Congelamento do contrato 1234/.test(x.observacao))?.id)`), 'congelamento em andamento');
   await clicar(`[data-acao="ret-retomar"][data-id="${pausa}"]`); await titulo('Falar com o cliente antes da volta'); assert.ok((await texto('main')).includes(brDe(voltar).slice(0, 5)));
-  await opcao(0); await avancar('Religar e testar'); await opcao(0); await marcar(3); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /Motivo: Viagem[\s\S]*Confirmado por: Supervisor Teste/);
+  await opcao(0); assert.equal(await travado(), false, 'voltar na data não pede para religar'); await opcao(1); await avancar('Religar e testar'); await opcao(0); await marcar(2); assert.match(await texto('.rodape'), /Religue primeiro/);
+  await clicar('[data-acao="religar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'confirmação'); await avaliar('document.querySelector("dialog [name=confirmado]").checked=true'); await clicar('dialog button[type="submit"]');
+  await aguardar(async () => /Contrato sem congelamento/.test(await texto('#congela-acao')), 'religado'); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /Motivo: Viagem[\s\S]*Confirmado por: Supervisor Teste/);
 
   await ateCongela('2001'); await opcao(0); await pl('cg_motivo', 'Outro'); await vd('cg_inicio', parar); await vd('cg_fim', await emN(32)); await avancar('Conferir antes de congelar');
-  await opcao(0); await pl('cg_antes', 'sim'); await pl('cg_repetir', 'sim'); await pl('cg_prazo', 'sim'); await pl('cg_vencido', 'pagar'); await pl('cg_fidelidade', 'igual'); await pl('cg_volta', 'sozinha'); await vd('cg_autorizou', 'Supervisor Teste');
+  await opcao(0); await pl('cg_antes', 'sim'); await pl('cg_repetir', 'sim'); await pl('cg_prazo', 'sim'); await pl('cg_vencido', 'pagar'); await pl('cg_fidelidade', 'igual'); await vd('cg_autorizou', 'Supervisor Teste');
   assert.match(await texto('.rodape'), /depois do pagamento/); await opcao(1); assert.equal(await travado(), false);
   await clicar('[data-acao="voltar"]'); await titulo('Motivo e datas'); await opcao(1); await avancar('Religar e testar');
+
+  // Situação no IXC: congelado no prazo, prazo vencido, desativado e não congelado
+  await ateCongela('2101'); assert.match(await texto('#congela-situacao'), /Congelado até[\s\S]*quer voltar/);
+  await opcao(1); assert.equal(await travado(), false); await avancar('Religar e testar'); assert.match(await texto('main'), /Congelado até/); assert.equal(await existe('#congela-situacao'), false);
+  await ateCongela('2102'); assert.match(await texto('#congela-situacao'), /prazo acabou em[\s\S]*não religou sozinho/);
+  await ateCongela('2103'); await opcao(0); assert.equal(await travado(), true); assert.match(await texto('.rodape'), /desativado/);
+  await opcao(1); assert.equal(await travado(), true); await opcao(4); assert.equal(await travado(), false);
+  await ateCongela('1234'); assert.equal(await existe('#congela-situacao'), false); await opcao(1); assert.match(await texto('#congela-situacao'), /não aparece congelado/); assert.equal(await travado(), false);
 
   // Chip: troca de titular sem endereço nem visita, e cancelamento sem a conta de multa da internet
   const motivoDoChip = async (motivo, proxima) => {

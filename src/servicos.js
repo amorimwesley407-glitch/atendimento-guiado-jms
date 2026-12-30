@@ -174,7 +174,20 @@ function clienteParaIdentificacao(cliente) {
   return { id: cliente.id, nome, documento };
 }
 
+// O dia no Brasil: hojeIso vira o dia às 21h
+const hojeNoBrasil = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+
+// Congelado (contrato_suspenso = S): o IXC mostra só "Bloqueio manual". A data sozinha não vale: há contratos normais com ela preenchida
+function congelamentoDoContrato(c) {
+  if (c.contrato_suspenso !== 'S') return null;
+  const data = (v) => (/^[12]\d{3}-\d{2}-\d{2}/.test(v || '') ? v.slice(0, 10) : '');
+  const inicio = data(c.data_inicial_suspensao); const fim = data(c.data_final_suspensao);
+  const passou = Boolean(fim) && fim < hojeNoBrasil(); const br = fim.split('-').reverse().join('/');
+  return { inicio, fim, passou, texto: !fim ? 'Congelado, sem data de volta' : passou ? `Congelado, mas o prazo acabou em ${br}` : `Congelado até ${br}` };
+}
+
 function mapContrato(c) {
+  const congelado = congelamentoDoContrato(c);
   return {
     id: c.id,
     idCliente: c.id_cliente,
@@ -182,7 +195,8 @@ function mapContrato(c) {
     status: c.status,
     statusTexto: STATUS_CONTRATO[c.status] || c.status || '—',
     statusInternet: c.status_internet,
-    statusInternetTexto: STATUS_INTERNET[c.status_internet] || c.status_internet || '—',
+    statusInternetTexto: congelado?.texto || STATUS_INTERNET[c.status_internet] || c.status_internet || '—',
+    congelado,
     dataAtivacao: c.data_ativacao || '',
     endereco: [c.endereco, c.numero].filter(Boolean).join(', '),
     bairro: c.bairro || '',
@@ -953,7 +967,7 @@ const ixcSemResposta = () => Boolean(fonte.semResposta?.());
 
 module.exports = {
   ixcSemResposta, usaEnderecoDoCliente, estadoSessao, eventosCliente,
-  buscarClientes, clienteParaIdentificacao, mapCliente, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
+  hojeNoBrasil, buscarClientes, clienteParaIdentificacao, mapCliente, contratosDoCliente, resumoDoContrato, financeiroDoContrato,
   pixDoBoleto, pdfDoBoleto, agendaDoDia, osEmAberto, osFinalizadasDoCliente, clientePorId, atendimentosEmAberto, onusNaoAutorizadas,
   conexaoDaOnu, sinalAgora, opcoesAutorizacao, buscarCaixas, portasOcupadas, portasEmUso, buscarLogins, sugerirLogins, nomesDosLogins, loginPorId, fonte,
 };

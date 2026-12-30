@@ -299,10 +299,20 @@ A troca não é gravada pelo painel: é feita no IXC, no mesmo contrato. Só a O
 
 Em **Alteração / mudança > Congelar ou descongelar**, ou como alternativa no cancelamento (telas 78 a 83): motivo e datas,
 conferência, condições com a mensagem pronta, passo a passo no IXC, lembrete antes da volta, e religar com teste.
-Quem já está congelado e quer voltar entra pela mesma opção.
+Quem já está congelado e quer voltar entra pela mesma opção. O painel mostra "Congelado até" a data que está no IXC e avisa
+quando o prazo já acabou. Contrato desativado não segue.
 
-O que ainda não tem regra da JMS (prazo máximo, fidelidade, fatura vencida e como a internet volta) é perguntado ao supervisor.
-Ao definir, preencha `window.REGRAS_CONGELAMENTO`, no `public/flows.js`. Congelar e religar é feito no IXC: o painel não grava.
+O que ainda não tem regra da JMS (prazo máximo, fidelidade e fatura vencida) é perguntado ao supervisor.
+Ao definir, preencha `window.REGRAS_CONGELAMENTO`, no `public/flows.js`.
+
+O botão **Congelar agora** usa o comando oficial do IXC "Suspender temporariamente", com o token de quem está usando. Ele vale na hora
+e gera o boleto dos dias usados. O IXC exige pelo menos um boleto já recebido. Se a data combinada é futura, o painel cria um lembrete para congelar no dia.
+No IXC real vem desligado: use `GRAVACAO_CONGELAMENTO=teste` com `CONGELAMENTO_TESTE_CONTRATO` e, depois do teste, `GRAVACAO_CONGELAMENTO=tela`.
+Se o IXC não confirmar, o painel não tenta de novo naquele contrato até ser reiniciado, para não gerar dois boletos.
+
+No fim do prazo, o IXC religa sozinho pela tarefa "Finalizar suspensão de contrato". **Ela precisa estar ligada** em Ferramentas > Agenda de tarefas.
+Se o prazo passar e o contrato continuar congelado, o painel avisa. **Religar agora** é só para voltar antes da data ou quando o IXC não religou,
+e funciona só no simulado: a documentação da API não traz um comando para isso.
 O valor dos dias usados é uma estimativa só para o atendente.
 
 ## Endereço do contrato

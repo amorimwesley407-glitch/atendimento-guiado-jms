@@ -61,6 +61,11 @@ const config = {
     modo: (process.env.GRAVACAO_ENDERECO || 'desligada').trim().toLowerCase(),
     clienteTeste: (process.env.ENDERECO_TESTE_CLIENTE || '').trim(),
   },
+  // Congelar o contrato: "tela" = todos | "teste" = só CONGELAMENTO_TESTE_CONTRATO | "desligada" = só orienta
+  congelamento: {
+    modo: (process.env.GRAVACAO_CONGELAMENTO || 'desligada').trim().toLowerCase(),
+    contratoTeste: (process.env.CONGELAMENTO_TESTE_CONTRATO || '').trim(),
+  },
   os: {
     agendamento: (process.env.IXC_OS_AGENDAMENTO || 'desligado').trim().toLowerCase(),
     modo: (process.env.GRAVACAO_OS || 'desligada').trim().toLowerCase(),

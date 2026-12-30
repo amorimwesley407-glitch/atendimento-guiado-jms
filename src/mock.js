@@ -22,18 +22,30 @@ const clientes = [
     email: 'carlos@example.com', endereco: 'Av. Brasil', numero: '900', complemento: 'Ap 12',
     bairro: 'Km 18', cep: '06190-000', cidade: '3653', uf: '4', ativo: 'S',
   },
+  {
+    id: '1503', razao: 'Paula Ramos', fantasia: '', cnpj_cpf: '111.222.333-44', tipo_pessoa: 'F', Sexo: 'F',
+    fone: '', telefone_celular: '(11) 96666-2222', whatsapp: '(11) 96666-2222',
+    email: 'paula@example.com', endereco: 'Rua das Palmeiras', numero: '10', complemento: '',
+    bairro: 'Centro', cep: '06010-000', cidade: '3653', uf: '4', ativo: 'S',
+  },
 ];
 
 const contratos = [
   { id: '1234', id_cliente: '1501', contrato: 'Internet 600 Mega', status: 'A', status_internet: 'A', data_ativacao: '2025-06-10', endereco: 'Rua das Flores', numero: '120', bairro: 'Centro' },
   { id: '1235', id_cliente: '1501', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'A', data_ativacao: '2026-02-01', taxa_instalacao: '100.00', fidelidade: '12', endereco: 'Rua das Acácias', numero: '85', bairro: 'Jardim' },
   { id: '2001', id_cliente: '1502', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'FA', data_ativacao: '2024-11-20', endereco_padrao_cliente: 'S', endereco: '', numero: '', bairro: '' },
+  // Congelado no prazo, congelado com o prazo vencido e desativado
+  { id: '2101', id_cliente: '1503', contrato: 'Internet 400 Mega', status: 'A', status_internet: 'CM', contrato_suspenso: 'S', data_inicial_suspensao: dia(-30), data_final_suspensao: dia(60), data_ativacao: '2025-03-10', endereco: 'Rua das Palmeiras', numero: '10', bairro: 'Centro' },
+  { id: '2102', id_cliente: '1503', contrato: 'Internet 600 Mega', status: 'A', status_internet: 'CM', contrato_suspenso: 'S', data_inicial_suspensao: dia(-100), data_final_suspensao: dia(-10), data_ativacao: '2025-03-10', endereco: 'Rua das Palmeiras', numero: '12', bairro: 'Centro' },
+  { id: '2103', id_cliente: '1503', contrato: 'Internet 400 Mega', status: 'I', status_internet: 'D', contrato_suspenso: 'N', data_ativacao: '2024-03-10', endereco: 'Rua das Palmeiras', numero: '14', bairro: 'Centro' },
 ];
 
 const logins = [
   { id: '3001', id_cliente: '1501', id_contrato: '1234', login: 'mariana.souza', online: 'S', ip: '100.64.10.21', mac: 'AA:BB:CC:00:11:22', ativo: 'S', ultima_conexao_inicial: dataHora(-2, '08:01:10') },
   { id: '3002', id_cliente: '1501', id_contrato: '1235', login: 'mariana.acacias', online: 'N', ip: '', mac: 'AA:BB:CC:00:11:33', ativo: 'S', ultima_conexao_final: dataHora(0, '07:42:00') },
   { id: '3003', id_cliente: '1502', id_contrato: '2001', login: 'carlos.pereira', online: 'S', ip: '100.64.10.40', mac: 'AA:BB:CC:00:22:44', ativo: 'S', ultima_conexao_inicial: dataHora(-1, '10:00:00') },
+  { id: '3004', id_cliente: '1503', id_contrato: '2101', login: 'paula.ramos', online: 'N', ip: '', ativo: 'S', ultima_conexao_final: dataHora(-30, '10:00:00') },
+  { id: '3005', id_cliente: '1503', id_contrato: '2102', login: 'paula.palmeiras', online: 'N', ip: '', ativo: 'S', ultima_conexao_final: dataHora(-100, '10:00:00') },
 ];
 
 const fibra = [
@@ -298,10 +310,23 @@ function atualizarEnderecoSimulado(tabela, id, campos) {
   if (registro) Object.assign(registro, campos);
 }
 
+// Como o IXC: suspende na hora, cancela o boleto do período e gera outro só com os dias usados
+function congelarSimulado(id, inicio, fim) {
+  Object.assign(contratos.find((x) => x.id === id), { contrato_suspenso: 'S', status_internet: 'CM', data_inicial_suspensao: inicio, data_final_suspensao: fim });
+  const dias = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+  const b = areceber.find((x) => x.id_contrato === id && x.status === 'A' && x.data_inicial && x.data_inicial <= inicio && x.data_final >= inicio);
+  if (!b) return;
+  b.status = 'C';
+  const usados = dias(b.data_inicial, inicio); if (!usados) return;
+  const valor = (Number(b.valor) * usados / (dias(b.data_inicial, b.data_final) + 1)).toFixed(2);
+  areceber.push({ ...b, id: String(Math.max(...areceber.map((x) => Number(x.id))) + 1), status: 'A', valor, valor_aberto: valor, data_final: inicio });
+}
+const religarSimulado = (id) => Object.assign(contratos.find((x) => x.id === id), { contrato_suspenso: 'N', status_internet: 'A' });
+
 function registrarAtendimentoSimulado(registro) {
   const existente = tickets.find(t => String(t.id) === String(registro.id));
   if (existente) Object.assign(existente, registro);
   else tickets.push({ ...registro });
 }
 
-module.exports = { registrarAtendimentoSimulado, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, registrarOsSimulada, atualizarOsSimulada, atualizarEnderecoSimulado };
+module.exports = { registrarAtendimentoSimulado, listar, gravar, lerPotencia, listarPorGrid, getPix, getBoletoBase64, registrarOsSimulada, atualizarOsSimulada, atualizarEnderecoSimulado, congelarSimulado, religarSimulado };

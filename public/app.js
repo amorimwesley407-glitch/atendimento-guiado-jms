@@ -198,7 +198,7 @@
     if (!podeSalvar) return;
     if (st.tarefa !== 'atendimento' || (st.tela === 's01' && !st.historico.length)) return apagarRascunho();
     // Dados do IXC (resumo, Pix, lista da busca) não são guardados: são consultados de novo
-    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, cobCarregando, cobErro, cobFalhou, cobLocal, endCarregando, endErro, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
+    const { resumo, pix, osFeitas, opa, anteriores, linhaTempoAberta, osCarregando, osErro, ticketCarregando, ticketErro, cobCarregando, cobErro, cobFalhou, cobLocal, endCarregando, endErro, congelando, congelaErro, agenda, clientes, lista, aut, carregando, erro, cliente, contratos, contrato, busca, ...dados } = st;
     if (cliente) dados.cliente = { id: cliente.id, nome: mascararNome(cliente.nome), documento: mascararDoc(cliente.documento) };
     if (contrato) dados.contrato = { id: contrato.id };
     try {
@@ -2403,7 +2403,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
 
   const grupoEscolha = (id, titulo, opcoes) => `<p class="rotulo-opcoes" id="rot-${id}">${esc(titulo)}</p><div class="opcoes duas" role="group" aria-labelledby="rot-${id}">${opcoes.map(([v, nome, desc]) => botaoVenda(id, v, nome, { desc })).join('')}</div>`;
 
-  // ---------- congelamento (nada é gravado: congelar e religar é feito no IXC) ----------
+  // ---------- congelamento (src/congelar.js grava; sem liberação, a tela só orienta) ----------
   const TELAS_CONGELA = ['congelaPedido', 'congelaConferir', 'congelaCondicoes', 'congelaIxc', 'congelaVolta', 'congelaReligar'];
   const DIAS_CONGELA = 180;
   const RESPOSTAS_CONGELA = {
@@ -2441,10 +2441,15 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       c.cg_dono = id;
     }
     // Mudaram as datas: a autorização era para o outro período
+    // O dia marcado passou e ninguém congelou: começa hoje, com a mesma volta já autorizada
+    const hoje = dataLocal(new Date());
+    if (t.tipo === 'congelaIxc' && c.cg_inicio < hoje && c.cg_fim > hoje && c.cg_datas === `${c.cg_inicio}|${c.cg_fim}` && !st.resumo?.contrato.congelado) {
+      c.cg_inicio = hoje; c.cg_datas = `${hoje}|${c.cg_fim}`;
+    }
     const datas = `${c.cg_inicio || ''}|${c.cg_fim || ''}`;
     if (c.cg_datas !== datas) {
-      for (const k of ['cg_prazo', 'cg_vencido', 'cg_repetir', 'cg_autorizou']) delete c[k];
-      delete st.selecao.s79; delete st.checks.s81;
+      for (const k of ['cg_prazo', 'cg_vencido', 'cg_repetir', 'cg_autorizou', 'cg_boletos']) delete c[k];
+      delete st.selecao.s79;
       c.cg_datas = datas;
     }
     if (t.tipo !== 'congelaCondicoes') return;
@@ -2452,7 +2457,19 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (c.cg_aceite !== aceite) { c.cg_aceite = aceite; delete st.checks[st.tela]; }
   }
 
-  const faltaPedidoCongela = () => (st.campos.cg_motivo ? lerCongela().falta || '' : 'Marque o motivo.');
+  const desativado = () => ['I', 'D'].includes(st.resumo?.contrato.status) || st.resumo?.contrato.statusInternet === 'D';
+  const DESATIVADO_CONGELA = 'Contrato desativado no IXC. Não dá para congelar nem descongelar.';
+  // Situação que muda o caminho: contrato desativado, já congelado ou, ao contrário, ainda não congelado
+  function avisoCongelado(t) {
+    const c = st.resumo.contrato; const op = t.opcoes?.[st.selecao[st.tela]];
+    const caixa = (titulo, texto) => `<div class="aviso" id="congela-situacao"><b>${esc(titulo)}</b> ${esc(texto)}</div>`;
+    if (desativado()) return caixa(DESATIVADO_CONGELA, 'Confira se você escolheu o contrato certo. Se for este mesmo, fale com o supervisor.');
+    if (t.tipo !== 'congelaPedido') return '';
+    if (c.congelado) return caixa(`${c.congelado.texto}.`, `${c.congelado.passou ? 'O IXC não religou sozinho. Resolva com o cliente agora: para' : 'No fim do prazo, a internet volta sozinha. Para'} voltar já, escolha “Já está congelado e quer voltar agora”. Para ter mais tempo, escolha “Congelar” e informe as datas novas.`);
+    return op?.valor === 'voltar' ? caixa('No IXC, este contrato não aparece congelado.', 'Confira se é o contrato certo. Se alguém já religou, siga para testar a internet.') : '';
+  }
+
+  const faltaPedidoCongela = () => (desativado() ? DESATIVADO_CONGELA : st.campos.cg_motivo ? lerCongela().falta || '' : 'Marque o motivo.');
   function faltaConferirCongela() {
     if (!st.campos.cg_antes) return 'Marque se o cliente já congelou antes.';
     for (const id of perguntasCongela()) if (!respostaCongela(id)) return `Falta responder: ${RESPOSTAS_CONGELA[id].titulo}`;
@@ -2464,9 +2481,22 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
   function faltaCongela(t) {
     const op = t.opcoes?.[st.selecao[st.tela]];
-    if (t.tipo === 'congelaPedido') return op?.valor === 'congelar' ? faltaPedidoCongela() : '';
+    if (t.tipo === 'congelaPedido') return op?.valor === 'congelar' ? faltaPedidoCongela() : op?.valor === 'voltar' && desativado() ? DESATIVADO_CONGELA : '';
     if (t.tipo === 'congelaConferir') return op?.valor === 'segue' ? faltaPedidoCongela() || faltaConferirCongela() : '';
-    return ['congelaCondicoes', 'congelaIxc'].includes(t.tipo) ? faltaPedidoCongela() || faltaConferirCongela() : '';
+    if (t.tipo === 'congelaVolta') return op?.valor === 'data' && st.resumo.contrato.congelado?.passou ? 'O prazo acabou e o IXC não religou. Escolha “Quer voltar agora”.' : '';
+    if (t.tipo === 'congelaReligar') return st.resumo.contrato.congelado ? 'O contrato ainda está congelado. Religue primeiro.' : desativado() ? DESATIVADO_CONGELA : '';
+    if (!['congelaCondicoes', 'congelaIxc'].includes(t.tipo)) return '';
+    return faltaPedidoCongela() || faltaConferirCongela() || (t.tipo === 'congelaIxc' ? faltaCongelar(op) : '');
+  }
+  // O que vale é o contrato no IXC, e não alguém marcar que fez
+  const jaCongelou = () => { const { congelado } = st.resumo.contrato; return Boolean(congelado) && congelado.fim === dataLocal(lerCongela().fim); };
+  const paraDepois = () => diasEntre(hojeLocal(), lerCongela().ini) > 0;
+  function faltaCongelar(op) {
+    if (st.congelando) return 'Aguarde o IXC…';
+    if (jaCongelou()) return st.campos.cg_boletos === 'sim' ? '' : st.campos.cg_boletos ? 'Peça ao financeiro para acertar os boletos e confira de novo.' : 'Confira os boletos.';
+    if (st.resumo.contrato.congelado) return 'O contrato já está congelado com outra data.';
+    if (!paraDepois()) return 'Congele o contrato para continuar.';
+    return op?.valor === 'lembrete' ? '' : 'O contrato só congela no dia combinado. Escolha “Criar lembrete”.';
   }
 
   // Dias usados do boleto a vencer, até a véspera de parar. Estimativa: o valor certo é o do IXC
@@ -2502,7 +2532,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   function corpoCongelaPedido(t) {
     prepararCongela(t);
     const c = st.campos; const hoje = new Date(); const limite = dataLocal(somarDias(hoje, DIAS_COMPROMISSO + DIAS_CONGELA));
-    return `${avisosResumo()}<div class="grade"><div>
+    return `${avisosResumo()}${avisoCongelado(t)}<div class="grade"><div>
       <div class="painel"><h3>Hoje</h3>${situacaoCongela()}</div>
       <div class="painel"><h3>Pedido</h3>${grupoEscolha('cg_motivo', 'Motivo', MOTIVOS_CONGELA.map((x) => [x, x]))}
         <label class="campo sob"><span>A internet para em</span><input type="date" data-acao="campo" data-id="cg_inicio" min="${dataLocal(hoje)}" max="${dataLocal(somarDias(hoje, DIAS_COMPROMISSO))}" value="${esc(c.cg_inicio || '')}"></label>
@@ -2529,27 +2559,55 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       <div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
-  const listaPassos = (passos) => `<div class="painel"><h3>Faça nesta ordem</h3><ol class="passos-ixc">${passos.map((x) => `<li>${x}</li>`).join('')}</ol></div>`;
+  const painelBoletosCongela = (extra = '') => `<div class="painel" id="congela-boletos"><h3>Boletos em aberto <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${tabelaBoletos(false)}${extra}</div>`;
+  const erroCongela = () => (st.congelaErro ? `<p class="erro" role="alert">${esc(st.congelaErro)}</p>` : '');
   function corpoCongelaIxc(t) {
     prepararCongela(t);
     const falta = faltaPedidoCongela() || faltaConferirCongela();
     if (falta) return `<div class="aviso">${esc(falta)}</div>`;
-    const { ini, fim } = lerCongela();
-    return `${avisoHtml(t)}<div class="grade"><div>${listaPassos([`<b>Contrato:</b> no contrato <b>${esc(st.contrato.id)}</b>, faça a suspensão com início em <b>${esc(diaBr(ini))}</b> e fim em <b>${esc(diaBr(fim))}</b>.`,
-      '<b>Boletos:</b> confira se o boleto cheio foi cancelado e se saiu só o dos dias usados. Os meses congelados não podem ter cobrança.',
-      '<b>Atendimento:</b> registre no IXC com o texto desta tela.', '<b>Sem acesso?</b> Peça ao financeiro para fazer e só marque depois de confirmado.'])}<div class="painel">${caixaCopiar('Texto para o IXC', textoIxcCongela(), 'congela-ixc')}</div></div>
-      <div>${checksHtml(t)}${opcoesHtml(t)}</div></div>`;
+    const { ini, fim } = lerCongela(); const g = modo.gravacaoCongelamento || {}; const { congelado } = st.resumo.contrato;
+    const espera = st.congelando ? 'disabled' : '';
+    const conferir = `<button class="mini" data-acao="atualizar">${icone('atualizar')} Conferir de novo</button>`;
+    const dados = linhas([['Contrato', esc(`${st.contrato.id} · ${st.contrato.plano}`)], ['Internet hoje', esc(st.resumo.contrato.statusInternetTexto)], ['Para em', esc(diaBr(ini))], ['Volta em', esc(diaBr(fim))]]);
+    let acao;
+    if (jaCongelou()) acao = `<div class="aviso novidade sob" role="status"><b>Contrato congelado até ${esc(diaBr(fim))}</b><br>Conferido agora no IXC.</div>`;
+    else if (congelado) acao = `<p class="aviso sob">Este contrato já está congelado, com outra data. Trocar a data pelo painel ainda não está disponível: peça ao financeiro e confira de novo.</p>${conferir}`;
+    else if (paraDepois()) acao = `<p class="aviso sob"><b>Ainda não congele.</b> A internet pararia hoje. Crie o lembrete: em ${esc(diaBr(ini))}, abra o retorno e congele por esta tela.</p>`;
+    else if (g.habilitada) acao = `<button class="primario" data-acao="congelar" ${espera}>${st.congelando ? 'Congelando…' : 'Congelar agora'}</button>`;
+    else acao = `<p class="aviso sob">${esc(g.mensagem || 'Congelar pelo painel não está liberado.')} Envie o texto abaixo ao financeiro e, depois de feito, confira de novo.</p>${conferir}`;
+    const texto = g.habilitada && modo.gravacaoAtendimento?.habilitada ? '' : `<div class="painel">${caixaCopiar(g.habilitada ? 'Texto para registrar no IXC' : 'Pedido para o financeiro', textoIxcCongela(), 'congela-ixc')}</div>`;
+    return `${avisosResumo()}<div class="grade"><div><div class="painel" id="congela-acao"><h3>Congelamento</h3>${dados}${erroCongela()}${acao}</div>${texto}</div>
+      <div>${jaCongelou() ? painelBoletosCongela(grupoEscolha('cg_boletos', 'Ficou só a cobrança dos dias usados?', [['sim', 'Sim, está certo'], ['nao', 'Não', 'Avise o financeiro']])) : ''}${opcoesHtml(t)}</div></div>`;
+  }
+
+  function mexerCongelamento(religar) {
+    const pedido = st; const contrato = String(st.contrato?.id || ''); const { fim, dias } = religar ? {} : lerCongela();
+    if (st.congelando) return;
+    const conferencia = linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(contrato)], ...(religar ? [['Hoje', esc(st.resumo.contrato.statusInternetTexto)]] : [['A internet para', 'Agora'], ['Volta em', esc(`${diaBr(fim)} (${emDias(dias)})`)]])]);
+    abrirJanela(religar ? 'Religar a internet' : 'Congelar o contrato', `<div class="os-conferencia">${conferencia}</div><label class="check sob"><input type="checkbox" name="confirmado" required> ${religar ? 'O cliente confirmou que quer voltar agora.' : 'O cliente confirmou que a internet pode parar agora.'}</label>`, religar ? 'Religar agora' : 'Congelar agora', async (d) => {
+      pedido.congelando = true; pedido.congelaErro = ''; if (st === pedido) render();
+      try {
+        const r = await apiGravar(`/api/contratos/${contrato}/${religar ? 'religar' : 'congelar'}`, { confirmado: d.confirmado === 'on', ...(religar ? {} : { fim: dataLocal(fim) }) });
+        if (r.estado !== 'confirmada') pedido.congelaErro = r.motivo;
+      } finally { pedido.congelando = false; if (st === pedido) render(); }
+      if (st === pedido && String(st.contrato?.id) === contrato) await carregarResumo(true);
+    }, 'os-popup');
   }
 
   function corpoCongelaVolta(t) {
     const c = st.campos; const fim = diaLocal(c.cg_fim); const passou = fim && fim < hojeLocal();
-    return `${avisosResumo()}${avisoHtml(t)}${passou ? `<div class="aviso">A data da volta já passou: ${esc(diaBr(fim))}. Resolva com o cliente agora.</div>` : ''}<div class="grade"><div class="painel"><h3>Congelamento</h3>${situacaoCongela()}${linhas([['Parou em', esc(diaLocal(c.cg_inicio) ? diaBr(diaLocal(c.cg_inicio)) : '—')], ['Data da volta', esc(fim ? diaBr(fim) : '—')], ['Motivo', esc(c.cg_motivo || '—')]])}</div>${opcoesHtml(t)}</div>`;
+    return `${avisosResumo()}${avisoCongelado(t)}${avisoHtml(t)}${passou ? `<div class="aviso">A data da volta já passou: ${esc(diaBr(fim))}. Resolva com o cliente agora.</div>` : ''}<div class="grade"><div class="painel"><h3>Congelamento</h3>${situacaoCongela()}${linhas([['Parou em', esc(diaLocal(c.cg_inicio) ? diaBr(diaLocal(c.cg_inicio)) : '—')], ['Data da volta', esc(fim ? diaBr(fim) : '—')], ['Motivo', esc(c.cg_motivo || '—')]])}</div>${opcoesHtml(t)}</div>`;
   }
 
   function corpoCongelaReligar(t) {
-    return `${avisosResumo()}<div class="grade"><div>${listaPassos([`<b>Contrato:</b> no contrato <b>${esc(st.contrato.id)}</b>, retire a suspensão. Se você não tiver acesso, peça ao financeiro.`,
-      '<b>Internet:</b> confira se o acesso voltou a ficar ativo.', '<b>Fatura:</b> confira se a próxima cobra só os dias depois da volta.', '<b>Teste:</b> peça para o cliente ligar o aparelho e testar.'])}
-      <div class="painel"><h3>Situação <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${situacaoCongela()}${linhas([['Conexão', st.resumo.conexao[0] ? (st.resumo.conexao[0].online ? 'Online' : 'Offline') : '—', st.resumo.conexao[0]?.online ? 'bom' : 'ruim']])}</div></div>
+    const g = modo.gravacaoCongelamento?.religar || {}; const { congelado } = st.resumo.contrato;
+    const login = st.resumo.conexao[0];
+    const acao = !congelado ? (desativado() ? '' : '<div class="aviso novidade sob" role="status"><b>Contrato sem congelamento</b><br>Agora teste a internet com o cliente.</div>')
+      : g.habilitada ? `<button class="primario" data-acao="religar" ${st.congelando ? 'disabled' : ''}>${st.congelando ? 'Religando…' : 'Religar agora'}</button>`
+        : `<p class="aviso sob">${esc(g.mensagem || 'Religar pelo painel não está liberado.')} Peça ao financeiro para retirar a suspensão do contrato ${esc(st.contrato.id)} e confira de novo.</p><button class="mini" data-acao="atualizar">${icone('atualizar')} Conferir de novo</button>`;
+    return `${avisosResumo()}${avisoCongelado(t)}<div class="grade"><div>
+      <div class="painel" id="congela-acao"><h3>Situação <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${situacaoCongela()}${linhas([['Conexão', login ? estadoSessao(login) : '—', corSessao(login)]])}${erroCongela()}${acao}</div>
+      ${painelBoletosCongela('<p class="dica">Quando religa antes do prazo, o IXC não calcula sozinho os dias da volta. Peça ao financeiro para conferir a próxima fatura.</p>')}</div>
       <div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
@@ -2561,11 +2619,15 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
 
   function agendarCongela() {
-    const { ini, fim } = lerCongela(); const antes = somarDias(fim, -window.REGRAS_CONGELAMENTO.diasLembrete); const amanha = somarDias(hojeLocal(), 1);
+    const { ini, fim } = lerCongela();
+    if (paraDepois() && !jaCongelou()) return abrirAgendar({
+      volta: 's81', titulo: 'Agendar o dia de congelar', dica: 'Fica em “Em andamento”. No dia, abra o retorno e aperte “Congelar agora”.', dia: dataLocal(ini), hora: '09:00', motivo: 'Outro',
+      observacao: `Congelar o contrato ${st.contrato.id}: ${periodoCongela()}. Motivo: ${st.campos.cg_motivo}. A internet ainda não parou`.slice(0, 500),
+    }); const antes = somarDias(fim, -window.REGRAS_CONGELAMENTO.diasLembrete); const amanha = somarDias(hojeLocal(), 1);
     abrirAgendar({
-      volta: 's82', maxDias: DIAS_COMPROMISSO + DIAS_CONGELA, titulo: 'Agendar o aviso da volta', dica: 'Fica em “Em andamento”. No dia, abra o retorno e fale com o cliente antes de religar.',
+      volta: 's82', maxDias: DIAS_COMPROMISSO + DIAS_CONGELA, titulo: 'Agendar o aviso da volta', dica: 'Fica em “Em andamento”. No dia, abra o retorno e confirme a volta com o cliente.',
       dia: dataLocal(antes > amanha ? antes : amanha), hora: '10:00', motivo: 'Outro',
-      observacao: `Congelamento do contrato ${st.contrato.id}: ${periodoCongela()}. Motivo: ${st.campos.cg_motivo}. Falar com o cliente antes de religar`.slice(0, 500),
+      observacao: `Congelamento do contrato ${st.contrato.id}: ${periodoCongela()}. Motivo: ${st.campos.cg_motivo}. Falar com o cliente antes da volta`.slice(0, 500),
     });
   }
 
@@ -4138,6 +4200,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       const { s82, s83, ...outrosChecks } = checks; checks = outrosChecks;
       const { s82: _82, s83: _83, ...outras } = selecao; selecao = outras;
     }
+    // Congelamento com data marcada: volta no botão de congelar
+    if (volta === 's81') { const { s81, ...outras } = selecao; selecao = outras; }
     // Troca de plano: volta na conferência da velocidade
     if (volta === 's77') {
       t = 's77'; historico = [...historico, 's76'];
@@ -4831,6 +4895,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'os-preparar': prepararOs(); break;
       case 'os-agendar': abrirAgendamentoOs(); break;
       case 'end-conferir': delete st.campos.me_end; st.endErro = ''; desenharEndereco(); break;
+      case 'congelar': mexerCongelamento(false); break;
+      case 'religar': mexerCongelamento(true); break;
       case 'end-trocar': mudarEnderecoNoCadastro(false); break;
       case 'end-desfazer': mudarEnderecoNoCadastro(true); break;
       case 'os-remarcar': abrirAgendamentoOs(true); break;

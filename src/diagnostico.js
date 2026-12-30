@@ -36,6 +36,8 @@ function diagnosticar({ contrato, conexao, financeiro, consultas }) {
   if (consultas.os === 'indisponivel') alertas.push('Consulta de OS indisponível');
   if (logins.length > 1) alertas.push('O contrato possui múltiplos logins; confirme qual ponto está afetado.');
   const resultado = (nivel, sugestao, motivo, acao) => ({ nivel, sugestao, motivo, acao, alertas, logins });
+  // Congelado a pedido do cliente não é cobrança: não sugere o financeiro
+  if (contrato.congelado) return resultado('atencao', null, contrato.congelado.texto, 'A internet está parada a pedido do cliente. Para voltar, use Alteração / mudança > Congelar ou descongelar.');
   if (['CA', 'FA', 'CM'].includes(contrato.statusInternet) || contrato.status === 'N') return resultado('degradado', 'restricao', `Acesso com restrição: ${contrato.statusInternetTexto}`, 'Confirme a restrição e direcione ao financeiro.');
   if (consultas.conexao === 'indisponivel') return resultado('atencao', null, 'Consulta de conexão indisponível', 'Atualize os dados ou confirme manualmente no IXC.');
   if (!pior) return resultado('atencao', null, 'Nenhum login vinculado ao contrato', 'Confirme o cadastro e a associação do login no IXC.');

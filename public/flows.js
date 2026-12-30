@@ -91,7 +91,7 @@ window.REGRAS_CONGELAMENTO = {
   prazoMaximoDias: 0, // ex.: 90. Acima disso, só com o supervisor. 0 = confirmar sempre
   fidelidade: '', // 'aumenta' (o tempo congelado é somado no fim) ou 'igual' (não muda)
   comVencido: '', // cliente com fatura vencida: 'pode' ou 'pagar' (só depois de pagar)
-  volta: '', // no fim do prazo: 'avisa' (o cliente avisa para religar) ou 'sozinha' (volta na data)
+  volta: 'sozinha', // no fim do prazo: 'avisa' (o cliente avisa para religar) ou 'sozinha' (volta na data)
   diasLembrete: 3, // quantos dias antes da volta o lembrete aparece em "Em andamento"
 };
 
@@ -616,14 +616,14 @@ window.FLUXO = {
     botao: 'Continuar',
   },
 
-  // ---------------- CONGELAMENTO (o painel orienta; congelar e religar é feito no IXC) ----------------
+  // ---------------- CONGELAMENTO (congela pelo painel quando GRAVACAO_CONGELAMENTO está liberada) ----------------
   s78: {
     num: '78', etapa: 4, area: 'Congelamento', titulo: 'Motivo e datas', tipo: 'congelaPedido',
     fala: 'Claro, posso ajudar. A partir de qual dia você quer pausar a internet, e quando pretende voltar a usar?',
     opcoesTitulo: 'O que o cliente quer?',
     opcoes: [
       { valor: 'congelar', label: 'Congelar', desc: 'Conferir as faturas e as condições', next: 's79', resultado: '' },
-      { valor: 'voltar', label: 'Já está congelado e quer voltar', desc: 'Religar a internet e testar', next: 's83', resultado: '' },
+      { valor: 'voltar', label: 'Já está congelado e quer voltar agora', desc: 'Antes da data, ou se o prazo acabou e não religou', next: 's83', resultado: '' },
       { label: 'Vai mudar de endereço', desc: 'Abrir a mudança de endereço', next: 's50', resultado: '' },
       { label: 'Prefere cancelar', desc: 'Seguir com o cancelamento', next: 's42', resultado: '' },
       { label: 'Desistiu do pedido', desc: 'Registrar e finalizar. Nada muda', next: 's46', resultado: 'Pedido concluído' },
@@ -649,7 +649,7 @@ window.FLUXO = {
     fala: 'Vou enviar as condições por escrito. Confira as datas e como fica a cobrança. Está tudo certo?',
     opcoesTitulo: 'Resposta do cliente',
     opcoes: [
-      { label: 'Aceitou', desc: 'Congelar no IXC', next: 's81', resultado: '', checks: ['Cliente recebeu as condições e aceitou'] },
+      { label: 'Aceitou', desc: 'Congelar o contrato', next: 's81', resultado: '', checks: ['Cliente recebeu as condições e aceitou'] },
       { label: 'Vai pensar', desc: 'Registrar. Para falar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
       { label: 'Não quer', desc: 'Registrar e finalizar. Nada muda', next: 's46', resultado: 'Pedido concluído' },
     ],
@@ -657,25 +657,24 @@ window.FLUXO = {
   },
 
   s81: {
-    num: '81', etapa: 4, area: 'Congelamento', titulo: 'Congelar no IXC', tipo: 'congelaIxc',
+    num: '81', etapa: 4, area: 'Congelamento', titulo: 'Congelar o contrato', tipo: 'congelaIxc',
     fala: 'Estou registrando o congelamento. A sua internet para de funcionar na data combinada. Guarde o aparelho e a fonte, porque você vai usar na volta.',
-    aviso: 'Congelar não é cancelar. Não use o cancelamento do contrato.',
-    checks: ['Contrato suspenso no IXC, com as duas datas', 'Boletos do período conferidos', 'Atendimento registrado no IXC'],
-    opcoesTitulo: 'Antes da volta',
+    opcoesTitulo: 'Depois de congelar',
     opcoes: [
-      { label: 'Criar lembrete para a volta', desc: 'Aparece em "Em andamento" antes do fim do prazo', next: 's82', agendar: true },
+      { valor: 'lembrete', label: 'Criar lembrete', desc: 'Aparece em "Em andamento" na data certa', next: 's82', agendar: true },
       { label: 'Finalizar sem lembrete', desc: 'Só se outra pessoa já vai acompanhar', next: 's46', resultado: 'Pedido concluído' },
     ],
-    botao: 'Confirmar congelamento',
+    botao: 'Continuar',
   },
 
   s82: {
     num: '82', etapa: 4, area: 'Congelamento', titulo: 'Falar com o cliente antes da volta', tipo: 'congelaVolta',
-    fala: 'Olá, {primeiroNome}! Aqui é da JMS. O prazo do seu congelamento está terminando. Podemos religar a sua internet na data combinada?',
-    aviso: 'Se o cliente não responder, use “Agendar retorno” para tentar de novo. Não deixe passar a data da volta.',
+    fala: 'Olá, {primeiroNome}! Aqui é da JMS. O prazo do seu congelamento está terminando, e a sua internet volta sozinha na data combinada. Está tudo certo para voltar?',
+    aviso: 'Se o cliente não responder, use “Agendar retorno” para tentar de novo. Na data, a internet volta e a cobrança recomeça.',
     opcoesTitulo: 'Resposta do cliente',
     opcoes: [
-      { label: 'Vai voltar a usar', desc: 'Religar a internet e testar', next: 's83', resultado: '' },
+      { valor: 'data', label: 'Vai voltar na data', desc: 'O IXC religa sozinho. Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+      { valor: 'agora', label: 'Quer voltar agora', desc: 'Antes da data, ou se o prazo acabou e não religou', next: 's83', resultado: '' },
       { label: 'Quer mais tempo', desc: 'Combinar outra data. Precisa de nova confirmação', next: 's78', resultado: '' },
       { label: 'Quer mudar de endereço', desc: 'Abrir a mudança de endereço', next: 's50', resultado: '' },
       { label: 'Quer cancelar', desc: 'Seguir com o cancelamento', next: 's42', resultado: '' },
@@ -689,8 +688,8 @@ window.FLUXO = {
     opcoesTitulo: 'Como ficou?',
     opcoes: [
       { label: 'Internet funcionando', desc: 'Finalizar o atendimento', next: 's46', resultado: 'Resolvido e confirmado',
-        checks: ['Contrato ativo no IXC, sem a suspensão', 'Próxima fatura conferida, só com os dias depois da volta', 'Cliente testou e confirmou que está funcionando'] },
-      { label: 'Não voltou a funcionar', desc: 'Abrir o suporte técnico', next: 's05', resultado: '', checks: ['Contrato ativo no IXC, sem a suspensão'] },
+        checks: ['Próxima fatura conferida, só com os dias depois da volta', 'Cliente testou e confirmou que está funcionando'] },
+      { label: 'Não voltou a funcionar', desc: 'Abrir o suporte técnico', next: 's05', resultado: '' },
     ],
     botao: 'Registrar conferência',
   },
