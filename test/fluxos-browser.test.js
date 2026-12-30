@@ -462,6 +462,49 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await ateChip(3); await opcao(6); await vd('ch_numero', '11900000000'); await avancar('Portabilidade'); assert.match(await texto('.fala'), /leva até 48 horas/); await clicar('[data-acao="voltar"]'); await titulo('O que está acontecendo com o chip');
   await opcao(8); await avancar('Qual é o problema?'); await opcao(8); await avancar('O que está acontecendo com o chip');
 
+  // Troca de plano: mesmo contrato, sem regra definida o supervisor confirma, com e sem troca do aparelho
+  const atePlano = async (contrato) => {
+    await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+    await opcao(0); await avancar('Identificação');
+    await campo('#busca', contrato); await clicar('form[data-acao="buscar"] button[type="submit"]');
+    await clicar('[data-acao="validar"]'); await clicar(`[data-acao="contrato"][data-id="${contrato}"]`);
+    await avancar('Análise automática'); await avancar('Produto e relato');
+    await campo('[data-acao="relato"]', 'Trocar o plano'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
+    await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(2); await avancar('O que o cliente procura');
+    await opcao(0); await avancar('Escolher o plano novo');
+  };
+  const pl = (id, v) => clicar(`[data-acao="venda"][data-id="${id}"][data-v="${v}"]`);
+  await atePlano('1234'); await opcao(0); assert.equal(await travado(), true, 'exige o plano');
+  await pl('pl_plano', 'Internet 800 Mega'); assert.match(await texto('.rodape'), /valor de hoje/); await vd('pl_atual', '119,99');
+  assert.match(await texto('#plano-compara'), /R\$\s30,00 a mais por mês/); await avancar('Conferir antes de trocar');
+  await opcao(0); assert.equal(await travado(), true); assert.equal(await existe('[data-id="pl_multa"]'), false, 'plano mais caro não pergunta multa'); assert.equal(await existe('[data-id="pl_vencido"]'), false);
+  await pl('pl_aparelho', 'troca'); await pl('pl_fidelidade', 'recomeca'); await pl('pl_custo', 'nao'); assert.match(await texto('.rodape'), /quem confirmou/); await vd('pl_autorizou', 'Supervisor Teste'); assert.equal(await travado(), false);
+  await avancar('Combinar as condições'); await opcao(0); await marcar(1);
+  assert.match(await texto('#plano-mensagem'), /Internet 800 Mega[\s\S]*149,99 por mês[\s\S]*12 meses, contados da troca[\s\S]*Aparelho: precisa ser trocado, sem custo[\s\S]*dois valores/); assert.doesNotMatch(await texto('#plano-mensagem'), /Multa pela troca|Supervisor/);
+  assert.match(await texto('#plano-estimativa'), /R\$\s127,99[\s\S]*estimativa/, '8 dias no valor novo');
+  await avancar('Fazer a troca no IXC'); assert.match(await texto('.passos-ixc'), /1234[\s\S]*Internet 800 Mega/); assert.match(await texto('#plano-ixc'), /com troca de aparelho/);
+  await marcar(5); await avancar('Agendar a troca do aparelho'); assert.equal(await travado(), true, 'exige a OS');
+  await clicar('[data-acao="os-preparar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'OS do aparelho');
+  assert.match(await avaliar('document.querySelector("dialog [name=assunto]").selectedOptions[0].textContent'), /Troca de equipamento/);
+  assert.match(await avaliar('document.querySelector("dialog [name=relato]").value'), /TROCA DE APARELHO[\s\S]*Internet 800 Mega/);
+  await avaliar(`(()=>{const f=document.querySelector('dialog form');const s=(n,v)=>{const e=f.elements[n];e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}))};s('tecnico',[...f.elements.tecnico.options].at(-1).value);s('dia','${amanha}');s('horaInicio','16:00');s('horaFim','16:30');f.elements.confirmado.checked=true})()`);
+  await clicar('dialog button[type="submit"]'); await aguardar(() => existe('.os-confirmada'), 'OS do aparelho aberta');
+  assert.equal(await existe('[data-acao="os-remarcar"]'), true); await clicar('[data-acao="check"][data-i="0"]'); await opcao(0); assert.equal(await travado(), false);
+  await clicar('[data-acao="avancar"]'); await aguardar(() => avaliar('Boolean(document.querySelector("dialog form"))'), 'lembrete do plano'); await clicar('dialog button[type="submit"]');
+  const plano = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/Troca de plano/.test(x.observacao))?.id)`), 'plano em andamento');
+  await clicar(`[data-acao="ret-retomar"][data-id="${plano}"]`); await titulo('Conferir a velocidade nova'); assert.match(await texto('main'), /Internet 800 Mega/);
+  await opcao(0); await marcar(2); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /Plano novo: Internet 800 Mega[\s\S]*Confirmado por: Supervisor Teste/);
+
+  await atePlano('2001'); await pl('pl_plano', 'outro'); await vd('pl_outro_nome', 'Internet 200 Mega promocional'); await vd('pl_outro_preco', '60'); await vd('pl_atual', '99,90'); await opcao(0);
+  assert.match(await texto('#plano-compara'), /39,90 a menos/); await avancar('Conferir antes de trocar'); assert.match(await texto('#plano-supervisor'), /não está na lista/);
+  await opcao(0); await pl('pl_aparelho', 'serve'); await pl('pl_vencido', 'pagar'); await pl('pl_fidelidade', 'continua'); await pl('pl_multa', 'sim'); assert.match(await texto('.rodape'), /valor da multa/i);
+  await vd('pl_multa_valor', '50'); await vd('pl_autorizou', 'Supervisor Teste'); assert.match(await texto('.rodape'), /só segue depois do pagamento/);
+  await opcao(1); assert.equal(await travado(), false); await opcao(0); await pl('pl_vencido', 'pode'); await avancar('Combinar as condições');
+  await opcao(0); await marcar(1); assert.match(await texto('#plano-mensagem'), /continua a do contrato[\s\S]*Multa pela troca: R\$\s50,00/); assert.doesNotMatch(await texto('#plano-mensagem'), /Aparelho/);
+  await avancar('Fazer a troca no IXC'); await marcar(5); await avancar('Conferir a velocidade nova'); await opcao(3); assert.equal(await travado(), true, 'não havia aparelho para trocar');
+  await clicar('[data-acao="voltar"]'); await clicar('[data-acao="voltar"]'); await clicar('[data-acao="voltar"]'); await clicar('[data-acao="voltar"]'); await titulo('Escolher o plano novo');
+  await pl('pl_plano', 'Internet 600 Mega'); await avancar('Conferir antes de trocar'); assert.equal(await avaliar('document.querySelector(\'[data-id="pl_autorizou"]\').value'), '', 'outro plano: confirma de novo');
+
   // Chip: troca de titular sem endereço nem visita, e cancelamento sem a conta de multa da internet
   const motivoDoChip = async (motivo, proxima) => {
     await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');

@@ -284,7 +284,7 @@
       const { falta } = contaCancelamento();
       if (falta) return [false, falta];
     }
-    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
+    if (['cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO].includes(t.tipo) && !st.resumo) return [false, 'Aguarde a consulta do contrato.'];
     if (t.tipo === 'finalizacao' && !protocoloValido()) return [false, 'Confira o protocolo do Opa: use só letras, números, ponto, barra e traço.'];
     if (TELAS_VENDA.includes(t.tipo)) {
       prepararVenda(t);
@@ -300,6 +300,11 @@
     if (TELAS_CHIP.includes(t.tipo)) {
       prepararChip();
       const falta = faltaMudanca(t);
+      if (falta) return [false, falta];
+    }
+    if (TELAS_PLANO.includes(t.tipo)) {
+      prepararPlano(t);
+      const falta = faltaPlano(t);
       if (falta) return [false, falta];
     }
     if (TELAS_TITULAR.includes(t.tipo)) {
@@ -388,6 +393,7 @@
     if (telaCobertura(t) && coberturaDe(t)) passo.campos.push(`Cobertura: ${textoCobertura(coberturaDe(t))}`);
     if (t.tipo === 'mudancaVisita') passo.campos.unshift(`Visita: ${lerVisitaMudanca().quando}`);
     if (TELAS_TITULAR.includes(t.tipo)) passo.campos.push(...registroTitular(t));
+    if (TELAS_PLANO.includes(t.tipo)) passo.campos.push(...registroPlano(t));
     if (t.tipo === 'titularCredito') { // idem: o resultado da análise não vai para o Opa
       passo.titulo = 'Condições do contrato novo';
       passo.escolha = { aprovado: 'Pode seguir', reprovado: 'Pode seguir', revisao: 'Encaminhado ao responsável' }[t.opcoes[st.selecao[st.tela]].valor] || passo.escolha;
@@ -454,13 +460,16 @@
       const certa = await conferirCidade();
       if (!certa || st !== pedido || tela() !== t || st.selecao[st.tela] !== escolha || !podeAvancar()[0]) return;
     }
-    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular, chipTroca: agendarChip, chipPortabilidade: agendarChip, chipTicket: agendarChip }[t.tipo]();
+    if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular, chipTroca: agendarChip, chipPortabilidade: agendarChip, chipTicket: agendarChip, visita: agendarPlano }[t.tipo]();
     const doMotivo = t.opcoes?.[st.selecao.s70]?.next;
     const categoria = st.tela === 's70' ? categoriasTicket[typeof doMotivo === 'function' ? doMotivo(st) : doMotivo] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
     if (categoria && !await registrarTicket(categoria)) return;
     registrarPasso();
     // Problema depois da mudança: a visita de reparo é outra OS, não a da mudança
     if (t.tipo === 'mudancaConferencia' && t.opcoes[st.selecao[st.tela]].next === 's05') { limparDadosOs(); st.campos.os_apos_mudanca = true; }
+    // A OS do aparelho é só da troca de plano: outra visita do mesmo atendimento tem a própria OS
+    if (t.tipo === 'planoIxc' && !st.campos.os_do_plano) { limparDadosOs(); st.campos.os_do_plano = true; }
+    if (t.tipo === 'planoFim' && t.opcoes[st.selecao[st.tela]].next === 's05' && st.campos.os_numero) { limparDadosOs(); st.campos.os_apos_mudanca = true; }
     direcao = 1;
     const next = proximaTela();
     if (t.tipo === 'finalizacao' && !next) {
@@ -641,13 +650,13 @@
 
   function carregarSeNecessario() {
     const t = tela();
-    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR].includes(t.tipo)) carregarResumo(false);
+    if (['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO].includes(t.tipo)) carregarResumo(false);
   }
 
   let numeroBusca = 0;
   function limparDadosOs() {
     if (st.campos.os_estado === 'confirmada' && st.checks.s45) st.checks.s45[0] = false;
-    for (const k of ['os_numero', 'os_janela', 'os_confirmado', 'os_estado', 'os_contrato', 'os_agendada', 'os_periodo_confirmado', 'os_dia', 'os_inicio', 'os_apos_mudanca', 'os_atendimento']) delete st.campos[k];
+    for (const k of ['os_numero', 'os_janela', 'os_confirmado', 'os_estado', 'os_contrato', 'os_agendada', 'os_periodo_confirmado', 'os_dia', 'os_inicio', 'os_apos_mudanca', 'os_do_plano', 'os_atendimento']) delete st.campos[k];
     st.osErro = ''; st.osCarregando = false; delete st.checks.s17;
   }
   async function buscarCliente() {
@@ -1480,7 +1489,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   function corpoVisita(t) {
     if (!st.agenda) carregarAgenda(dataLocal(new Date()));
     return `${avisoHtml(t)}<div class="grade"><div class="painel painel-agenda"><h3>Agenda dos técnicos</h3><div id="agenda-tecnicos">${agendaHtml()}</div></div>
-      <div>${painelAbrirOs()}${infoHtml(t)}${camposHtml(t)}${checksHtml(t)}</div></div>`;
+      <div>${painelAbrirOs()}${infoHtml(t)}${camposHtml(t)}${checksHtml(t)}${opcoesHtml(t)}</div></div>`;
   }
 
   function encaminhamentoTecnico() {
@@ -1488,7 +1497,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
 
   // Cada identificador abre uma OS só
-  const idDaOs = () => (st.tela !== 's52' && st.campos.os_apos_mudanca ? `${st.idAtendimento}-rep` : st.idAtendimento);
+  const idDaOs = () => (st.tela === 's76' ? `${st.idAtendimento}-pla` : st.tela !== 's52' && st.campos.os_apos_mudanca ? `${st.idAtendimento}-rep` : st.idAtendimento);
 
   function painelAbrirOs() {
     if (!st.identidadeValidada || !st.contrato) return '';
@@ -1500,7 +1509,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return `<div class="painel painel-abrir-os"><h3>Ordem de serviço e agendamento</h3>
       ${resultado ? `<div class="os-confirmada"><span>${icone('check')} ${agendada ? 'Visita agendada' : resultado === 'existente' ? 'OS já existente' : situ.simulada ? 'OS simulada criada' : 'OS criada no IXC'}</span><strong>#${esc(numero)}</strong><button class="mini" data-acao="copiar-texto" data-texto="${esc(numero)}">${icone('copiar')} Copiar número</button></div>${st.campos.os_atendimento ? `<p class="dica os-atendimento">Ligada ao atendimento <b>#${esc(st.campos.os_atendimento.id)}</b>${st.campos.os_atendimento.protocolo ? ` · Protocolo ${esc(st.campos.os_atendimento.protocolo)}` : ''}</p>` : ''}${agendada ? `<div class="os-horario-confirmado"><b>${esc(st.campos.os_janela)}</b>${st.campos.responsavel ? `<small>${esc(st.campos.responsavel)}</small>` : ''}</div>` : '<p class="dica">A OS está registrada. Confirme a data e o horário da visita.</p>'}` : `<p class="dica">Prepare a OS e selecione um horário disponível na agenda.</p>${situ.habilitada === false ? `<p class="aviso">${esc(situ.mensagem)}</p>` : `<button class="primario" data-acao="os-preparar" ${st.osCarregando ? 'disabled' : ''}>${icone('mais')} ${st.osCarregando ? 'Consultando dados…' : 'Preparar abertura de OS'}</button>`}`}
       ${podeAgendarExistente ? `<button class="${resultado ? 'primario' : 'secundario'}" data-acao="os-agendar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Agendar OS #${esc(numero)}</button>` : ''}
-      ${['s17', 's52'].includes(st.tela) && agendada && situ.agendaHabilitada ? `<button class="secundario" data-acao="os-remarcar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Remarcar visita</button>` : ''}
+      ${['s17', 's52', 's76'].includes(st.tela) && agendada && situ.agendaHabilitada ? `<button class="secundario" data-acao="os-remarcar" ${st.osCarregando ? 'disabled' : ''}>${icone('agenda')} Remarcar visita</button>` : ''}
       ${st.osErro ? `<p class="aviso" role="alert">${esc(st.osErro)}</p>` : ''}</div>`;
   }
 
@@ -1527,8 +1536,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (responsavel) st.campos.responsavel = responsavel;
       const checks = st.checks[st.tela] || [];
       // A abertura confirmada comprova apenas a existência da OS, não o acordo com o cliente.
-      if (st.tela === 's17') checks[1] = true;
-      if (st.tela === 's17' && resultado.agendada) checks[2] = true;
+      if (['s17', 's76'].includes(st.tela)) checks[1] = true;
+      if (['s17', 's76'].includes(st.tela) && resultado.agendada) checks[2] = true;
       if (st.tela === 's49' && resultado.agendada) checks[1] = true;
       if (st.tela === 's45') checks[0] = true;
       st.checks[st.tela] = checks;
@@ -1540,7 +1549,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       st.checks.s52 = [true, Boolean(st.checks.s52?.[1])];
     }
     render();
-    if (resultado.agendada && resultado.agendamento?.dia && ['s17', 's49', 's52'].includes(st.tela)) carregarAgenda(resultado.agendamento.dia);
+    if (resultado.agendada && resultado.agendamento?.dia && ['s17', 's49', 's52', 's76'].includes(st.tela)) carregarAgenda(resultado.agendamento.dia);
   }
 
   function camposAgendaOs(obrigatorio, dia = '', inicio = '') {
@@ -1604,7 +1613,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const telaInicial = st.tela;
     const contrato = String(st.contrato?.id || '');
     if (!contrato || !st.identidadeValidada || st.osCarregando) return;
-    const daMudanca = telaInicial === 's52';
+    const daMudanca = telaInicial === 's52'; const doPlano = telaInicial === 's76';
     const faltaDados = daMudanca && faltaEndereco() || daMudanca && faltaMudanca(tela(), { semOs: true, semVisita: true });
     if (faltaDados) { st.osErro = `Antes de abrir a OS: ${faltaDados}`; return render(); }
     st.osCarregando = true; st.osErro = ''; render();
@@ -1619,12 +1628,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       }
       if (!dados.habilitada || !dados.ativo) { st.osErro = dados.mensagem || 'O contrato precisa estar ativo.'; return render(); }
       if (!dados.logins.length || !dados.assuntos.length || !dados.tecnicos.length) { st.osErro = 'Não encontrei login, assunto ou responsável elegível. Confira os dados no IXC.'; return render(); }
-      const sugestoes = dados.assuntos.filter((a) => (daMudanca ? /mudan[çc]a de endere[çc]o/i : /reparo|sem conex|fibra|sinal/i).test(a.nome));
+      const sugestoes = dados.assuntos.filter((a) => (daMudanca ? /mudan[çc]a de endere[çc]o/i : doPlano ? /^troca de equipamento\s*$/i : /reparo|sem conex|fibra|sinal/i).test(a.nome));
       const opcoes = (lista, escolhido) => `<option value="">Selecione…</option>${lista.map((x) => `<option value="${esc(x.id)}" ${x.id === escolhido ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}`;
       const existentes = dados.abertas.filter((o) => o.doContrato);
       const periodo = st.campos.os_janela || st.campos.proxima_acao || '';
       render();
-      const querAgendar = (telaInicial === 's17' || daMudanca) && dados.agendaHabilitada;
+      const querAgendar = (telaInicial === 's17' || daMudanca || doPlano) && dados.agendaHabilitada;
       const dialog = abrirJanela(dados.simulada ? 'Conferir abertura e agendamento' : 'Conferir ordem de serviço', `<div class="os-conferencia">${linhas([['Cliente', esc(st.cliente.nome)], ['Contrato', esc(`${contrato} · ${st.contrato.plano || ''}`)], daMudanca ? ['Endereço novo', esc(enderecoNovo())] : ['Endereço', esc(st.resumo?.contrato?.endereco || st.contrato.endereco || 'Confirme no IXC')]])}</div>
         ${existentes.length ? `<div class="aviso">Já existem OS em aberto neste contrato:<br>${existentes.map((o) => `#${esc(o.id)} · ${esc(o.assunto)}`).join('<br>')}</div>` : ''}
         <div class="form-linha os-form"><label class="campo"><span>Login</span><select name="login" required>${opcoes(dados.logins, dados.logins.length === 1 ? dados.logins[0].id : '')}</select></label>
@@ -1632,7 +1641,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         <label class="campo"><span>Técnico responsável</span><select name="tecnico" required>${opcoes(dados.tecnicos, dados.tecnicos.find((t) => t.nome === st.campos.responsavel)?.id)}</select></label></div>
         ${dados.agendaHabilitada ? camposAgendaOs(querAgendar, querAgendar ? (daMudanca && st.campos.me_dia) || st.agenda?.dia || dataLocal(new Date()) : '', daMudanca ? valorCampo('me_hora') : '') : ''}
         ${!querAgendar ? `<label class="campo"><span>${dados.agendaHabilitada ? 'Período ou prazo, se abrir sem agendamento' : 'Período combinado'}</span><input name="periodo" value="${esc(periodo)}" maxlength="120" ${dados.agendaHabilitada ? '' : 'required'} placeholder="Ex.: retorno amanhã"></label>` : ''}
-        <label class="campo"><span>${daMudanca ? 'Texto da OS' : 'Relato, diagnóstico e testes'}</span><textarea name="relato" required maxlength="3500" rows="5">${esc(daMudanca ? textoOsMudanca(false) : relatoParaOs())}</textarea></label>
+        <label class="campo"><span>${daMudanca || doPlano ? 'Texto da OS' : 'Relato, diagnóstico e testes'}</span><textarea name="relato" required maxlength="3500" rows="5">${esc(daMudanca ? textoOsMudanca(false) : doPlano ? textoOsPlano() : relatoParaOs())}</textarea></label>
         <label class="campo"><span>Protocolo do Opa (opcional)</span><input name="protocoloOpa" maxlength="40" value="${esc(protocoloOpa())}" placeholder="Ex.: OPA20261234567" autocomplete="off"></label>
         <p class="dica sob">${dados.agendaHabilitada ? 'Se houver uma OS aberta para o mesmo assunto e login, o painel reaproveitará o registro. Confira a data e o horário com o cliente.' : 'A OS será aberta com o período registrado. O agendamento precisa ser confirmado no IXC.'}${dados.ligaAtendimento ? ' O atendimento é aberto junto e fica ligado à OS.' : ''}</p>
         <label class="check"><input type="checkbox" name="confirmado" required> Conferi os dados e autorizo ${querAgendar ? 'a abertura e o agendamento' : 'a operação'} da OS.</label>`, querAgendar ? 'Abrir e agendar OS' : 'Confirmar abertura', async (d) => {
@@ -1683,13 +1692,13 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
 
   // O plano marcado na lista, ou o digitado em "Outro plano"
-  function lerPlano() {
-    const id = st.campos.vd_plano;
-    const daLista = window.COMERCIAL.planos.find((p) => p.nome === id);
+  function lerPlano(p = 'vd') {
+    const id = st.campos[`${p}_plano`];
+    const daLista = window.COMERCIAL.planos.find((x) => x.nome === id);
     if (daLista) return { plano: { nome: daLista.nome, preco: daLista.preco, emDia: daLista.emDia ?? null } };
     if (id !== 'outro') return { falta: 'Marque o plano que o cliente escolheu.' };
-    const nome = valorCampo('vd_outro_nome'); const preco = lerReais(valorCampo('vd_outro_preco'));
-    const semDesconto = !valorCampo('vd_outro_emdia'); const emDia = semDesconto ? null : lerReais(valorCampo('vd_outro_emdia'));
+    const nome = valorCampo(`${p}_outro_nome`); const preco = lerReais(valorCampo(`${p}_outro_preco`));
+    const semDesconto = !valorCampo(`${p}_outro_emdia`); const emDia = semDesconto ? null : lerReais(valorCampo(`${p}_outro_emdia`));
     if (!nome) return { falta: 'Informe o nome do plano.' };
     if (!preco) return { falta: 'Informe o valor do plano. Ex.: 119,99' };
     if (!semDesconto && !(emDia > 0 && emDia <= preco)) return { falta: 'O valor pagando em dia precisa ser menor que o valor normal.' };
@@ -1783,15 +1792,18 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       <div class="painel"><h3>O uso</h3>${USO.slice(3).map(grupo).join('')}<p class="dica">Se o cliente não souber responder, pode seguir sem marcar.</p></div></div>`;
   }
 
-  function corpoPlanos(t) {
-    const uso = linhasUso(); const { planos } = window.COMERCIAL; const outro = st.campos.vd_plano === 'outro';
+  function listaPlanos(id = 'vd') {
+    const { planos } = window.COMERCIAL; const outro = st.campos[`${id}_plano`] === 'outro';
     const mensagem = planos.map((p) => `${p.nome}${p.detalhe ? ` (${p.detalhe})` : ''}: ${precoPlano(p)}`).join('\n');
-    const troca = st.venda === 'upgrade';
-    return `${troca ? '<div class="aviso">Troca de plano de quem já é cliente: antes de fechar, confira com o supervisor se muda a fidelidade e a partir de quando vale o novo valor.</div>' : ''}<div class="grade"><div>
-      <div class="painel"><h3>Planos <button class="mini" data-acao="copiar-texto" data-texto="${esc(mensagem)}">${icone('copiar')} Copiar lista</button></h3>
-        <div class="opcoes" role="group" aria-label="Planos">${planos.map((p) => botaoVenda('vd_plano', p.nome, p.nome, { desc: [precoPlano(p), p.detalhe].filter(Boolean).join(' · ') })).join('')}${botaoVenda('vd_plano', 'outro', 'Outro plano', { desc: 'Não está na lista' })}</div>
-        ${outro ? `<div class="venda-outro">${campoVenda('vd_outro_nome', 'Nome do plano', 'maxlength="80" placeholder="Ex.: Internet 600 Mega"')}${campoVenda('vd_outro_preco', 'Valor por mês (R$)', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 119,99"')}${campoVenda('vd_outro_emdia', 'Valor pagando até o vencimento (R$, se tiver)', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 100,00"')}</div>` : ''}</div></div>
-      <div>${troca && st.contrato ? `<div class="painel"><h3>Hoje</h3>${linhas([['Contrato', esc(st.contrato.id)], ['Plano atual', esc(st.contrato.plano)]])}</div>` : uso.length ? `<div class="painel"><h3>O que o cliente contou</h3>${linhas(uso.map(([k, v]) => [k, esc(v)]))}</div>` : ''}${opcoesHtml(t)}</div></div>`;
+    return `<div class="painel"><h3>Planos <button class="mini" data-acao="copiar-texto" data-texto="${esc(mensagem)}">${icone('copiar')} Copiar lista</button></h3>
+        <div class="opcoes" role="group" aria-label="Planos">${planos.map((p) => botaoVenda(`${id}_plano`, p.nome, p.nome, { desc: [precoPlano(p), p.detalhe].filter(Boolean).join(' · ') })).join('')}${botaoVenda(`${id}_plano`, 'outro', 'Outro plano', { desc: 'Não está na lista' })}</div>
+        ${outro ? `<div class="venda-outro">${campoVenda(`${id}_outro_nome`, 'Nome do plano', 'maxlength="80" placeholder="Ex.: Internet 600 Mega"')}${campoVenda(`${id}_outro_preco`, 'Valor por mês (R$)', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 119,99"')}${campoVenda(`${id}_outro_emdia`, 'Valor pagando até o vencimento (R$, se tiver)', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 100,00"')}</div>` : ''}</div>`;
+  }
+
+  function corpoPlanos(t) {
+    const uso = linhasUso();
+    return `<div class="grade"><div>${listaPlanos()}</div>
+      <div>${uso.length ? `<div class="painel"><h3>O que o cliente contou</h3>${linhas(uso.map(([k, v]) => [k, esc(v)]))}</div>` : ''}${opcoesHtml(t)}</div></div>`;
   }
 
   function corpoCredito(t) {
@@ -2383,6 +2395,160 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     });
   }
 
+  // ---------- troca de plano (nada é gravado: a troca é feita no IXC, no mesmo contrato) ----------
+  const TELAS_PLANO = ['planoEscolha', 'planoConferir', 'planoCondicoes', 'planoIxc', 'planoFim'];
+  const RESPOSTAS_PLANO = {
+    pl_vencido: { regra: 'comVencido', titulo: 'Há fatura vencida. A troca pode seguir?', opcoes: [['pode', 'Pode trocar mesmo assim'], ['pagar', 'Só depois de pagar']] },
+    pl_fidelidade: { regra: 'fidelidade', titulo: 'Como fica a fidelidade?', opcoes: [['recomeca', 'Recomeça', '12 meses, contados da troca'], ['continua', 'Continua a de hoje', 'Vale o prazo do contrato atual']] },
+    pl_multa: { regra: 'multaMenor', titulo: 'O plano novo é mais barato. Tem multa?', opcoes: [['nao', 'Sem multa'], ['sim', 'Tem multa', 'Informe o valor confirmado']] },
+    pl_custo: { regra: 'custoAparelho', titulo: 'Trocar o aparelho tem custo?', opcoes: [['nao', 'Sem custo'], ['sim', 'Tem custo', 'Informe o valor confirmado']] },
+  };
+  const VALORES_PLANO = { pl_multa: ['pl_multa_valor', 'Valor da multa (R$)'], pl_custo: ['pl_custo_valor', 'Custo do aparelho (R$)'] };
+  const respostaPlano = (id) => window.REGRAS_PLANO[RESPOSTAS_PLANO[id].regra] || st.campos[id] || '';
+  const valorHoje = () => lerReais(valorCampo('pl_atual'));
+  const planoNovo = () => lerPlano('pl').plano || null;
+  const diferencaPlano = () => { const p = planoNovo(); const v = valorHoje(); return p && v ? Math.round((p.preco - v) * 100) / 100 : null; };
+  const vencidosPlano = () => (st.resumo && !semFinanceiro() ? st.resumo.financeiro.vencidos : []);
+  // Só o que vale para este cliente e ainda não tem regra definida
+  function perguntasPlano() {
+    const vale = { pl_vencido: vencidosPlano().length > 0, pl_fidelidade: true, pl_multa: diferencaPlano() < 0, pl_custo: st.campos.pl_aparelho === 'troca' };
+    return Object.keys(vale).filter((k) => vale[k]);
+  }
+  const semRegra = (id) => !window.REGRAS_PLANO[RESPOSTAS_PLANO[id].regra];
+  const precisaSupervisor = () => st.campos.pl_plano === 'outro' || perguntasPlano().some(semRegra);
+
+  function prepararPlano(t) {
+    const c = st.campos; const id = String(st.contrato?.id || '');
+    if (c.pl_dono !== id) {
+      Object.keys(c).filter((k) => k.startsWith('pl_')).forEach((k) => delete c[k]);
+      c.pl_dono = id;
+    }
+    // Mudou o plano ou o valor: a resposta do supervisor era para a outra troca
+    const troca = JSON.stringify([planoNovo(), valorHoje()]);
+    if (c.pl_troca !== troca) {
+      for (const k of ['pl_vencido', 'pl_fidelidade', 'pl_multa', 'pl_multa_valor', 'pl_custo', 'pl_custo_valor', 'pl_aparelho', 'pl_autorizou']) delete c[k];
+      delete st.selecao.s73; delete st.checks.s75;
+      c.pl_troca = troca;
+    }
+    c.pl_nome = planoNovo()?.nome || '';
+    if (t.tipo !== 'planoCondicoes') return;
+    // O cliente aceitou aquelas condições: se algo mudou, confirma de novo
+    const aceite = JSON.stringify([troca, ...['pl_fidelidade', 'pl_multa', 'pl_custo'].map(respostaPlano), c.pl_multa_valor, c.pl_custo_valor, c.pl_aparelho]);
+    if (c.pl_aceite !== aceite) { c.pl_aceite = aceite; delete st.checks[st.tela]; }
+  }
+
+  function faltaEscolhaPlano() {
+    if (!st.campos.pl_plano) return 'Marque o plano que o cliente escolheu.';
+    return lerPlano('pl').falta || (valorHoje() ? '' : 'Informe o valor de hoje por mês. Ex.: 99,99');
+  }
+  function faltaConferirPlano() {
+    if (!st.campos.pl_aparelho) return 'Marque se o aparelho serve para o plano novo.';
+    for (const id of perguntasPlano()) {
+      const r = respostaPlano(id);
+      if (!r) return `Falta responder: ${RESPOSTAS_PLANO[id].titulo}`;
+      if (r === 'sim' && !lerReais(valorCampo(VALORES_PLANO[id][0]))) return `Preencha: ${VALORES_PLANO[id][1]}.`;
+    }
+    if (precisaSupervisor() && !valorCampo('pl_autorizou')) return 'Informe quem confirmou.';
+    return perguntasPlano().includes('pl_vencido') && respostaPlano('pl_vencido') === 'pagar' ? 'A troca só segue depois do pagamento. Escolha “Pagar a fatura vencida antes”.' : '';
+  }
+  function faltaPlano(t) {
+    const op = t.opcoes?.[st.selecao[st.tela]];
+    if (t.tipo === 'planoEscolha') return op?.valor === 'escolheu' ? faltaEscolhaPlano() : '';
+    if (t.tipo === 'planoConferir') return op?.valor === 'segue' ? faltaConferirPlano() : '';
+    if (t.tipo === 'planoFim' && op?.aparelho && st.campos.pl_aparelho !== 'troca') return 'Nesta troca, o aparelho continua o mesmo.';
+    return t.tipo === 'planoFim' ? '' : faltaEscolhaPlano() || faltaConferirPlano();
+  }
+
+  const textoDiferenca = () => { const d = diferencaPlano(); return d === null ? '—' : d === 0 ? 'O mesmo valor' : `${brl(Math.abs(d))} a ${d > 0 ? 'mais' : 'menos'} por mês`; };
+  // Prática vista no IXC: valor de hoje pelos dias já usados e o novo pelos dias até o vencimento, num mês de 30 dias
+  function estimativaFatura() {
+    if (semFinanceiro() || diferencaPlano() === null) return null;
+    const jaVencidos = new Set(vencidosPlano().map((b) => b.id));
+    const venc = st.resumo.financeiro.abertos.filter((b) => !jaVencidos.has(b.id)).map((b) => diaLocal(b.vencimento)).filter(Boolean).sort((a, b) => a - b)[0];
+    const dias = venc ? diasEntre(hojeLocal(), venc) : -1;
+    return dias >= 0 && dias <= 30 ? { venc, valor: Math.round((valorHoje() + diferencaPlano() * dias / 30) * 100) / 100 } : null;
+  }
+
+  function condicoesPlano() {
+    const p = planoNovo(); const trocaAparelho = st.campos.pl_aparelho === 'troca';
+    const custo = respostaPlano('pl_custo') === 'sim' ? `custo de ${brl(lerReais(valorCampo('pl_custo_valor')))}` : 'sem custo';
+    return [`Plano de hoje: ${st.contrato.plano} · ${brl(valorHoje())} por mês`, `Plano novo: ${p.nome}`, `Valor novo: ${precoPlano(p)}`,
+      respostaPlano('pl_fidelidade') === 'recomeca' ? `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses, contados da troca. ${window.COMERCIAL.textoMulta}` : 'Fidelidade: continua a do contrato de hoje.',
+      diferencaPlano() < 0 && `Multa pela troca: ${respostaPlano('pl_multa') === 'sim' ? brl(lerReais(valorCampo('pl_multa_valor'))) : 'não tem'}`,
+      trocaAparelho && `Aparelho: precisa ser trocado, ${custo}. Vamos combinar a visita.`].filter(Boolean);
+  }
+  const mensagemPlano = () => [`${primeiroNome(st.cliente.nome)}, confira as condições da troca de plano:`, '', ...condicoesPlano(), '',
+    ...(diferencaPlano() ? ['A próxima fatura pode vir com os dois valores: o de hoje pelos dias já usados e o novo pelos dias seguintes.', ''] : []), 'Está tudo certo? Posso fazer a troca?'].join('\n');
+  const textoIxcPlano = () => [`PLANO ANTIGO: ${st.contrato.plano} · ${brl(valorHoje())}`, `NOVO PLANO: ${planoNovo().nome} · ${brl(planoNovo().preco)}`,
+    `OBSERVAÇÃO: ${st.campos.pl_aparelho === 'troca' ? 'com' : 'sem'} troca de aparelho`, valorCampo('pl_autorizou') && `Confirmado por: ${valorCampo('pl_autorizou')}`, `Atendente: ${nomeAtendente()}`].filter(Boolean).join('\n');
+  const textoOsPlano = () => ['TROCA DE APARELHO POR TROCA DE PLANO', textoIxcPlano(), `Custo para o cliente: ${respostaPlano('pl_custo') === 'sim' ? brl(lerReais(valorCampo('pl_custo_valor'))) : 'sem custo'}`].join('\n');
+
+  const comparaPlano = () => `<h3>Comparação</h3>${linhas([['Contrato', esc(st.contrato.id)], ['Plano de hoje', esc(st.contrato.plano)], ['Plano novo', esc(planoNovo()?.nome || '—')], ['Diferença', esc(textoDiferenca())]])}<p class="dica">Compara os valores cheios, sem o desconto por pagar em dia.</p>`;
+  // A cada tecla só a comparação e o rodapé mudam: o campo não perde o foco
+  function atualizarPlano() {
+    atualizarRodape();
+    const caixa = app.querySelector('#plano-compara'); if (caixa) caixa.innerHTML = comparaPlano();
+  }
+
+  function corpoPlanoEscolha(t) {
+    prepararPlano(t);
+    const ultimo = semFinanceiro() ? null : st.resumo.financeiro.abertos[0];
+    return `${avisosResumo()}<div class="grade"><div>${listaPlanos('pl')}</div><div>
+      <div class="painel"><h3>Plano de hoje</h3>${campoVenda('pl_atual', 'Valor de hoje por mês (R$), confira no IXC', 'maxlength="12" inputmode="decimal" placeholder="Ex.: 99,99"')}${ultimo ? `<p class="dica">O boleto em aberto é de ${brl(ultimo.valor)}. Use o valor cheio do plano.</p>` : ''}</div>
+      <div class="painel" id="plano-compara">${comparaPlano()}</div>${opcoesHtml(t)}</div></div>`;
+  }
+
+  function corpoPlanoConferir(t) {
+    prepararPlano(t);
+    const c = st.campos; const asPerguntas = perguntasPlano().filter(semRegra);
+    const grupo = (id, titulo, opcoes) => `<p class="rotulo-opcoes" id="rot-${id}">${esc(titulo)}</p><div class="opcoes duas" role="group" aria-labelledby="rot-${id}">${opcoes.map(([v, nome, desc]) => botaoVenda(id, v, nome, { desc })).join('')}</div>`;
+    const valor = (id) => (VALORES_PLANO[id] && c[id] === 'sim' ? `<div class="sob">${campoVenda(VALORES_PLANO[id][0], VALORES_PLANO[id][1], 'maxlength="12" inputmode="decimal" placeholder="Ex.: 100,00"')}</div>` : '');
+    return `${avisosResumo()}<div class="grade"><div>
+      <div class="painel"><h3>Faturas em aberto <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${tabelaBoletos(false)}${semFinanceiro() ? '<p class="dica">Se o IXC mostrar fatura vencida, pergunte ao supervisor se a troca pode seguir.</p>' : ''}</div>
+      <div class="painel"><h3>Aparelho</h3>${grupo('pl_aparelho', 'O aparelho do cliente serve para o plano novo?', [['serve', 'Serve', 'Continua o mesmo'], ['troca', 'Precisa trocar', 'Vamos agendar a visita']])}<p class="dica">Nas trocas recentes, quem saiu do plano de 50 Mega costumou precisar de outro aparelho. Na dúvida, pergunte ao suporte.</p></div></div>
+      <div>${precisaSupervisor() ? `<div class="painel" id="plano-supervisor"><h3>Confirmar com o supervisor</h3>${c.pl_plano === 'outro' ? `<p class="aviso">${esc(planoNovo()?.nome || 'O plano')} não está na lista. Confirme também o preço de ${esc(planoNovo() ? brl(planoNovo().preco) : '—')}.</p>` : ''}${asPerguntas.map((id) => grupo(id, RESPOSTAS_PLANO[id].titulo, RESPOSTAS_PLANO[id].opcoes) + valor(id)).join('')}
+        <div class="sob">${campoVenda('pl_autorizou', 'Quem confirmou', 'maxlength="80" placeholder="Nome do supervisor"')}</div></div>` : ''}${opcoesHtml(t)}</div></div>`;
+  }
+
+  function corpoPlanoCondicoes(t) {
+    prepararPlano(t);
+    const falta = faltaEscolhaPlano() || faltaConferirPlano(); const e = falta ? null : estimativaFatura();
+    return `<div class="grade"><div><div class="painel">${falta ? `<h3>Mensagem para o cliente</h3><p class="dica">${esc(falta)}</p>` : caixaCopiar('Mensagem para o cliente', mensagemPlano(), 'plano-mensagem')}</div>
+      <div class="painel">${comparaPlano()}${e ? `<p class="dica" id="plano-estimativa">Próxima fatura, com vencimento em ${esc(diaBr(e.venc))}: cerca de <b>${brl(e.valor)}</b>. É só uma estimativa. Confira no IXC antes de falar o valor.</p>` : ''}</div></div>
+      <div>${opcoesHtml(t)}${checksHtml(t)}</div></div>`;
+  }
+
+  function corpoPlanoIxc(t) {
+    prepararPlano(t);
+    const falta = faltaEscolhaPlano() || faltaConferirPlano();
+    if (falta) return `<div class="aviso">${esc(falta)}</div>`;
+    const passos = [`<b>Plano:</b> no contrato <b>${esc(st.contrato.id)}</b>, altere o plano para <b>${esc(planoNovo().nome)}</b>.`, '<b>Assinatura:</b> envie o contrato para o cliente assinar.',
+      '<b>Atendimento:</b> abra um com o assunto “Alteração de contrato” e conclua as etapas que ele cria.', '<b>Velocidade:</b> ajuste para o plano novo. Se você não tiver acesso, peça ao suporte.',
+      '<b>Fatura:</b> confira se a próxima já saiu com o valor certo.', ...(/chip/i.test(planoNovo().nome) ? ['<b>Chip:</b> este plano inclui chip. Confirme com o supervisor como liberar a linha.'] : [])];
+    return `${avisoHtml(t)}<div class="grade"><div><div class="painel"><h3>Faça nesta ordem</h3><ol class="passos-ixc">${passos.map((x) => `<li>${x}</li>`).join('')}</ol></div></div>
+      <div><div class="painel">${caixaCopiar('Texto para o IXC', textoIxcPlano(), 'plano-ixc')}</div>${checksHtml(t)}</div></div>`;
+  }
+
+  function registroPlano(t) {
+    const op = t.opcoes?.[st.selecao[st.tela]]; const p = planoNovo();
+    if (t.tipo === 'planoEscolha') return op.valor === 'escolheu' ? [`Plano novo: ${p.nome} · ${precoPlano(p)}`, `Diferença: ${textoDiferenca()}`] : [];
+    if (t.tipo === 'planoConferir') {
+      const nomes = perguntasPlano().filter((id) => respostaPlano(id)).map((id) => `${RESPOSTAS_PLANO[id].titulo} ${RESPOSTAS_PLANO[id].opcoes.find(([v]) => v === respostaPlano(id))[1]}${respostaPlano(id) === 'sim' ? ` (${valorCampo(VALORES_PLANO[id][0])})` : ''}`);
+      return [st.campos.pl_aparelho && `Aparelho: ${st.campos.pl_aparelho === 'troca' ? 'precisa trocar' : 'continua o mesmo'}`, ...nomes, valorCampo('pl_autorizou') && `Confirmado por: ${valorCampo('pl_autorizou')}`].filter(Boolean);
+    }
+    return [];
+  }
+
+  function agendarPlano() {
+    const c = st.campos; const cedo = !c.os_inicio || String(c.os_inicio).slice(11, 16) < '15:00';
+    const dia = diaLocal(c.os_dia); const d = dataLocal(dia ? (cedo ? dia : somarDias(dia, 1)) : somarDias(new Date(), 1)); const h = cedo && dia ? '17:00' : '10:00';
+    abrirAgendar({
+      volta: 's77', titulo: 'Agendar a conferência da troca', dica: 'Fica em “Em andamento”. Depois da visita, abra o retorno e teste a velocidade com o cliente.',
+      dia: d, hora: new Date(`${d}T${h}`) > new Date() ? h : '', motivo: 'Aguardando técnico',
+      observacao: `Troca de plano para ${c.pl_nome}: troca do aparelho em ${valorCampo('os_janela')}. OS ${valorCampo('os_numero')}`.slice(0, 500),
+    });
+  }
+
   // ---------- chip (a linha é da Tip Brasil: o painel mostra só a fatura e guia o resto) ----------
   const TELAS_CHIP = ['chip', 'chipConferir', 'chipTestes', 'chipTroca', 'chipPortabilidade', 'chipTicket', 'chipFim'];
   function prepararChip() {
@@ -2431,7 +2597,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
 
   // ---------- corpo de cada tipo de tela ----------
   function corpo(t) {
-    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR].includes(t.tipo);
+    const precisaResumo = ['resumo', 'diagnostico', 'semConexao', 'quedas', 'financeiro', 'financeiroInfo', 'segundaVia', 'cancelamento', 'cobranca', 'compromisso', 'posVenda', 'acordo', 'desbloqueio', 'melhoria', 'chipConferir', ...TELAS_TITULAR, ...TELAS_PLANO].includes(t.tipo);
     if (precisaResumo && !st.resumo) {
       return st.carregando || !st.erro ? carregandoHtml('Consultando contrato, conexão e financeiro no IXC…') : erroHtml() + `<button class="mini" data-acao="atualizar">Tentar novamente</button>`;
     }
@@ -2476,6 +2642,10 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'chipTroca':
       case 'chipPortabilidade':
       case 'chipFim': return `${avisoHtml(t)}<div class="grade"><div>${infoHtml(t)}${opcoesHtml(t)}</div><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
+      case 'planoEscolha': return corpoPlanoEscolha(t);
+      case 'planoConferir': return corpoPlanoConferir(t);
+      case 'planoCondicoes': return corpoPlanoCondicoes(t);
+      case 'planoIxc': return corpoPlanoIxc(t);
       case 'titularNovo': return corpoTitularNovo(t);
       case 'titularCondicoes': return corpoTitularCondicoes(t);
       case 'titularContrato': return corpoTitularContrato(t);
@@ -3768,6 +3938,12 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       const { s52: _52, s53: _53, ...outras } = selecao; selecao = outras;
       campos = { ...campos, me_combinado: lerVisitaMudanca().quando, me_os: valorCampo('os_numero') };
     }
+    // Troca de plano: volta na conferência da velocidade
+    if (volta === 's77') {
+      t = 's77'; historico = [...historico, 's76'];
+      const { s77, ...outrosChecks } = checks; checks = outrosChecks;
+      const { s77: _77, ...outras } = selecao; selecao = outras;
+    }
     // Troca de titularidade: depois da visita, falta cancelar o contrato antigo
     if (volta === 's62') {
       t = 's62'; historico = [...historico, 's61'];
@@ -4419,7 +4595,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'venda': {
         const { id, v, varias } = el.dataset; const c = st.campos;
         if (varias) { const m = c[id] || []; c[id] = m.includes(v) ? m.filter((x) => x !== v) : [...m, v]; } else c[id] = USO.some((u) => u.id === id) && c[id] === v ? '' : v; // clicar de novo no uso desmarca
-        if (id === 'vd_plano') { const i = t.opcoes.findIndex((o) => o.valor === 'escolheu'); if (i >= 0) st.selecao[st.tela] = i; }
+        if (['vd_plano', 'pl_plano'].includes(id)) { const i = t.opcoes.findIndex((o) => o.valor === 'escolheu'); if (i >= 0) st.selecao[st.tela] = i; }
         render(); app.querySelector(`[data-acao="venda"][data-id="${id}"][data-v="${CSS.escape(v)}"]`)?.focus({ preventScroll: true }); break;
       }
       case 'tt-boleto': {
@@ -4590,14 +4766,14 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     if (acao === 'campo') {
       st.campos[el.dataset.id] = el.value;
       if (el.dataset.id === 'os_numero') {
-        if (st.campos.os_confirmado && st.campos.os_confirmado !== el.value) { delete st.campos.os_confirmado; delete st.campos.os_atendimento; delete st.campos.os_estado; delete st.campos.os_contrato; delete st.campos.os_agendada; delete st.campos.os_periodo_confirmado; if (st.checks.s17) { st.checks.s17[2] = false; const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false; } }
+        if (st.campos.os_confirmado && st.campos.os_confirmado !== el.value) { delete st.campos.os_confirmado; delete st.campos.os_atendimento; delete st.campos.os_estado; delete st.campos.os_contrato; delete st.campos.os_agendada; delete st.campos.os_periodo_confirmado; const marcados = st.checks[st.tela]; if (marcados && ['s17', 's76'].includes(st.tela)) { marcados[2] = false; const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false; } }
         const painel = app.querySelector('.painel-abrir-os');
         if (painel) painel.outerHTML = painelAbrirOs();
         if (st.tela === 's52') atualizarMudanca();
       }
       if (el.dataset.id === 'os_janela' && st.campos.os_agendada && st.campos.os_periodo_confirmado !== el.value) {
         st.campos.os_agendada = false; delete st.campos.os_periodo_confirmado;
-        if (st.checks.s17) st.checks.s17[2] = false;
+        if (['s17', 's76'].includes(st.tela) && st.checks[st.tela]) st.checks[st.tela][2] = false;
         const check = app.querySelector('[data-acao="check"][data-i="2"]'); if (check) check.checked = false;
         const painel = app.querySelector('.painel-abrir-os');
         if (painel) painel.outerHTML = painelAbrirOs();
@@ -4607,6 +4783,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       if (el.dataset.id.startsWith('neg_')) atualizarAcordo(el.dataset.id);
       if (['me_cep', 'vd_cep', 'me_mapa', 'vd_mapa'].includes(el.dataset.id)) limparCobertura(el.dataset.id);
       if (el.dataset.id.startsWith('vd_')) atualizarVenda();
+      if (el.dataset.id.startsWith('pl_')) atualizarPlano();
       if (el.dataset.id === 'me_cidade') mostrarCidade();
       if (el.dataset.id.startsWith('ch_')) atualizarRodape();
       if (el.dataset.id.startsWith('tt_') || (el.dataset.id.startsWith('me_') && TELAS_TITULAR.includes(tela().tipo))) atualizarTitular();

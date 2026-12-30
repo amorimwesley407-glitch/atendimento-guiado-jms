@@ -31,6 +31,9 @@ test('fluxos unificados preservam comercial, renegociação, desbloqueio e insta
   assert.match(motivos('Telefonia móvel'), /Portabilidade[\s\S]*Contratar um chip/); assert.doesNotMatch(motivos('Telefonia móvel'), /mudança|Instalação/);
   assert.equal(fluxo.s19.tipo, 'cobertura');
   assert.equal(fluxo.s22.tipo, 'planos');
+  assert.equal(fluxo.s22.opcoes[0].next, 's23');
+  assert.equal(fluxo.s25.opcoes.find(o => o.label === 'Plano maior').next, 's72');
+  assert.equal(fluxo.s43.opcoes[1].next({ motivoCancelamento: 'preco' }), 's71');
   assert.equal(fluxo.s27.tipo, 'instalacao');
   assert.equal(fluxo.s32.tipo, 'acordo');
   assert.equal(fluxo.s47.tipo, 'desbloqueio');

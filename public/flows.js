@@ -76,6 +76,15 @@ window.REGRAS_CHIP = {
 
 // Venda (telas 19 a 25 e 27). A taxa de quem é reprovado no crédito e os meses de fidelidade vêm de REGRAS_CANCELAMENTO.
 // Planos e preços de jmstelecom.net.br em 28/12/2026. Se o site mudar, altere aqui também: o painel não lê o site.
+// Troca de plano. '' = ainda sem regra da JMS: o painel pede a resposta do supervisor em cada atendimento.
+// Quando a regra for definida, preencha aqui e a pergunta some da tela.
+window.REGRAS_PLANO = {
+  fidelidade: '', // 'recomeca' (12 meses a partir da troca) ou 'continua' (vale a do contrato de hoje)
+  multaMenor: '', // plano mais barato: 'nao' (sem multa)
+  comVencido: '', // cliente com fatura vencida: 'pode' ou 'pagar' (só depois de pagar)
+  custoAparelho: '', // 'nao' (trocar o aparelho não tem custo)
+};
+
 window.COMERCIAL = {
   // preco: valor cheio. emDia: valor pagando até o vencimento (null = o preço é sempre o mesmo). detalhe: o que explicar
   planos: [
@@ -590,9 +599,103 @@ window.FLUXO = {
     opcoes: [
       { label: 'Mudança de endereço', desc: 'Levar a internet para outro endereço', next: 's50', resultado: '' },
       { label: 'Troca de titularidade', desc: 'Passar a internet para o nome de outra pessoa, com ou sem mudança de endereço', next: 's55', resultado: '' },
-      { label: 'Outra alteração', desc: 'Plano ou suspensão: registrar e encaminhar', next: 's45', resultado: '' },
+      { label: 'Troca de plano', desc: 'Mais velocidade ou um valor menor, no mesmo contrato', next: 's71', resultado: '' },
+      { label: 'Outra alteração', desc: 'Suspensão e outros pedidos: registrar e encaminhar', next: 's45', resultado: '' },
     ],
     botao: 'Continuar',
+  },
+
+  // ---------------- TROCA DE PLANO (mesmo contrato; o painel orienta e a troca é feita no IXC) ----------------
+  s71: {
+    num: '71', etapa: 4, area: 'Troca de plano', titulo: 'O que o cliente procura?', tipo: 'melhoria',
+    fala: 'Claro, posso ajudar com isso. Você quer mais velocidade ou um valor menor? E como está a sua internet hoje?',
+    campos: [{ id: 'vd_necessidade', label: 'O que o cliente precisa (opcional)', placeholder: 'Ex.: mais velocidade para trabalhar' }],
+    opcoesTitulo: 'Pedido do cliente',
+    opcoes: [
+      { label: 'Quer mais velocidade', desc: 'Escolher o plano novo', next: 's72', resultado: '' },
+      { label: 'Quer pagar menos', desc: 'Escolher o plano novo', next: 's72', resultado: '' },
+      { label: 'A internet está com problema', desc: 'Ir para o suporte antes de trocar o plano', next: 's05', resultado: '' },
+      { label: 'Prefere manter como está', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s72: {
+    num: '72', etapa: 4, area: 'Troca de plano', titulo: 'Escolher o plano novo', tipo: 'planoEscolha',
+    fala: 'Vou mostrar as opções e comparar com o seu plano de hoje. O contrato continua o mesmo, só muda o plano.',
+    opcoesTitulo: 'Resposta do cliente',
+    opcoes: [
+      { valor: 'escolheu', label: 'Escolheu um plano', desc: 'Conferir antes de trocar', next: 's73', resultado: '' },
+      { label: 'Vai pensar', desc: 'Registrar. Para falar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
+      { label: 'Não quer', desc: 'Registrar e finalizar. O plano não muda', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar escolha',
+  },
+
+  s73: {
+    num: '73', etapa: 4, area: 'Troca de plano', titulo: 'Conferir antes de trocar', tipo: 'planoConferir',
+    fala: 'Vou conferir algumas informações do seu contrato para passar as condições certas. Só um momento, por favor.',
+    opcoesTitulo: 'Próximo passo',
+    opcoes: [
+      { valor: 'segue', label: 'Tudo conferido', desc: 'Combinar as condições com o cliente', next: 's74', resultado: '' },
+      { valor: 'pagar', label: 'Pagar a fatura vencida antes', desc: 'Enviar o Pix ou o boleto. Depois de pagar, a troca pode seguir', next: 's30', resultado: '' },
+      { valor: 'espera', label: 'O supervisor vai responder depois', desc: 'Registrar e combinar o retorno', next: 's45', resultado: '' },
+      { valor: 'desistiu', label: 'O cliente não quer seguir', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Continuar',
+  },
+
+  s74: {
+    num: '74', etapa: 4, area: 'Troca de plano', titulo: 'Combinar as condições', tipo: 'planoCondicoes',
+    fala: 'Vou enviar as condições da troca por escrito. Confira o plano, o valor e a fidelidade. Está tudo certo?',
+    opcoesTitulo: 'Resposta do cliente',
+    opcoes: [
+      { label: 'Aceitou', desc: 'Fazer a troca no IXC', next: 's75', resultado: '', checks: ['Cliente recebeu as condições e aceitou'] },
+      { label: 'Vai pensar', desc: 'Registrar. Para falar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
+      { label: 'Não quer', desc: 'Registrar e finalizar. O plano não muda', next: 's46', resultado: 'Pedido concluído' },
+    ],
+    botao: 'Registrar resposta',
+  },
+
+  s75: {
+    num: '75', etapa: 4, area: 'Troca de plano', titulo: 'Fazer a troca no IXC', tipo: 'planoIxc',
+    fala: 'Estou fazendo a troca e vou enviar o contrato para você assinar. Assim que assinar, me avise por aqui.',
+    aviso: 'A troca é no mesmo contrato. Não crie um contrato novo.',
+    checks: ['Plano trocado no contrato', 'Cliente assinou', 'Atendimento “Alteração de contrato” registrado', 'Velocidade ajustada para o plano novo', 'Próxima fatura conferida'],
+    botao: 'Continuar', next: (st) => (st.campos?.pl_aparelho === 'troca' ? 's76' : 's77'),
+  },
+
+  s76: {
+    num: '76', etapa: 4, area: 'Troca de plano', titulo: 'Agendar a troca do aparelho', tipo: 'visita',
+    fala: 'Para usar a velocidade nova, precisamos trocar o seu aparelho. Qual dia e horário ficam melhores para receber o técnico?',
+    aviso: 'Confira a agenda, combine o horário com o cliente e abra a OS. O horário é uma previsão.',
+    info: (st) => [['Plano novo', st.campos?.pl_nome || '—'], ['Endereço', st.resumo?.contrato?.endereco || '—']],
+    campos: [
+      { id: 'os_numero', label: 'Número da OS criada no IXC', placeholder: 'Ex.: 123456' },
+      { id: 'os_janela', label: 'Data e horário confirmado', placeholder: 'Ex.: 22/12 · 09:00 às 10:00' },
+    ],
+    checks: ['Cliente confirmou o horário e o acesso ao local', 'OS de troca de aparelho criada', 'Agendamento confirmado na agenda'],
+    opcoesTitulo: 'Depois da visita',
+    opcoes: [
+      { label: 'Criar lembrete para conferir', desc: 'Volta em "Em andamento" depois da visita, para testar com o cliente', next: 's77', agendar: true },
+      { label: 'O aparelho já foi trocado', desc: 'Conferir a velocidade agora', next: 's77', resultado: '' },
+      { label: 'Finalizar sem lembrete', desc: 'Só se outra pessoa já vai acompanhar', next: 's46', resultado: 'Encaminhado / agendado' },
+    ],
+    botao: 'Confirmar visita',
+  },
+
+  s77: {
+    num: '77', etapa: 4, area: 'Troca de plano', titulo: 'Conferir a velocidade nova', tipo: 'planoFim',
+    fala: 'A troca do plano foi feita. Pode reiniciar o aparelho da internet e fazer um teste de velocidade, perto dele, para confirmar?',
+    info: (st) => [['Plano novo', st.campos?.pl_nome || '—'], ...(st.campos?.pl_aparelho === 'troca' ? [['OS do aparelho', st.campos?.os_numero || '—']] : [])],
+    opcoesTitulo: 'Como ficou?',
+    opcoes: [
+      { label: 'Está tudo certo', desc: 'Finalizar o atendimento', next: 's46', resultado: 'Resolvido e confirmado', checks: ['Cliente testou e confirmou que está funcionando', 'Cliente sabe quando vem a próxima fatura'] },
+      { label: 'Continua na velocidade antiga', desc: 'Voltar e conferir o ajuste da velocidade', next: 's75', resultado: '' },
+      { label: 'A internet está com problema', desc: 'Abrir o suporte técnico', next: 's05', resultado: '' },
+      { label: 'O aparelho ainda não foi trocado', desc: 'Combinar outro dia', next: 's76', resultado: '', aparelho: true },
+    ],
+    botao: 'Registrar conferência',
   },
 
   // ---------------- MUDANÇA DE ENDEREÇO (a OS abre pelo painel quando GRAVACAO_OS está liberada; o endereço do cadastro é trocado pelo painel quando GRAVACAO_ENDERECO está liberada) ----------------
@@ -1013,7 +1116,7 @@ window.FLUXO = {
     fala: 'Com base no que me contou, vou mostrar as opções que atendem você. Posso explicar o que está incluso e comparar os valores.',
     opcoesTitulo: 'Resposta do cliente',
     opcoes: [
-      { valor: 'escolheu', label: 'Escolheu um plano', desc: 'Seguir com o plano marcado', next: (st) => (st.venda === 'upgrade' ? 's45' : 's23'), resultado: '' },
+      { valor: 'escolheu', label: 'Escolheu um plano', desc: 'Seguir com o plano marcado', next: 's23', resultado: '' },
       { label: 'Vai pensar', desc: 'Registrar. Para ligar depois, use "Agendar retorno"', next: 's46', resultado: 'Encaminhado / agendado' },
       { label: 'Não quer', desc: 'Agradecer e finalizar, sem insistir', next: 's46', resultado: 'Pedido concluído' },
     ],
@@ -1057,7 +1160,7 @@ window.FLUXO = {
     salvarComo: 'venda',
     opcoes: [
       { valor: 'upgrade', label: 'Há uma falha para resolver', desc: 'Ir para o suporte antes de oferecer plano', next: 's05', resultado: '' },
-      { valor: 'upgrade', label: 'Plano maior', desc: 'Mostrar os planos', next: 's22', resultado: '' },
+      { valor: 'upgrade', label: 'Plano maior', desc: 'Trocar o plano no mesmo contrato', next: 's72', resultado: '' },
       { valor: 'upgrade', label: 'Wi-Fi não chega em todo lugar', desc: 'Encaminhar um ponto adicional, informando o custo antes', next: 's45', resultado: '' },
       { valor: 'novo', label: 'Internet em outro endereço', desc: 'Nova contratação: começa pela cobertura', next: 's19', resultado: '' },
       { valor: 'upgrade', label: 'Prefere manter como está', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
@@ -1180,7 +1283,7 @@ window.FLUXO = {
     opcoesTitulo: 'Qual é a decisão do cliente?',
     opcoes: [
       { label: 'Deseja cancelar', desc: 'Seguir na hora, sem nova tentativa', next: 's44', resultado: 'Pedido concluído' },
-      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => (st.produto === CHIP ? (st.motivoCancelamento === 'tecnico' ? 's63' : 's45') : { tecnico: 's05', mudanca: 's50' }[st.motivoCancelamento] || 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
+      { label: 'Quer avaliar a alternativa', desc: 'Abrir o procedimento do motivo informado', next: (st) => (st.produto === CHIP ? (st.motivoCancelamento === 'tecnico' ? 's63' : 's45') : { tecnico: 's05', mudanca: 's50', preco: 's71' }[st.motivoCancelamento] || 'pendente_contratos'), resultado: 'Encaminhado / agendado' },
       { label: 'Aceitou a solução e quer manter', desc: 'Confirmar a condição combinada e finalizar', next: 's46', resultado: 'Resolvido e confirmado' },
     ],
     botao: 'Registrar decisão',

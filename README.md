@@ -253,8 +253,8 @@ conferir e reiniciar o painel. Desligada, o painel só confere se o endereço no
 O lembrete aparece em **Em andamento** depois da visita, para confirmar com o cliente. Se a visita for
 remarcada, a mensagem muda para "remarcada" e o painel pede a confirmação de novo.
 
-O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. Plano e
-suspensão ainda são registrados e encaminhados.
+O texto sobre custo fica em `window.REGRAS_MUDANCA`, no `public/flows.js`. A
+suspensão ainda é registrada e encaminhada.
 
 ## Chip
 
@@ -282,6 +282,18 @@ não quiser, do novo; sem acordo a troca não segue. O novo titular passa pela a
 
 Nada é gravado no IXC: o painel mostra os boletos, a ordem dos passos e os textos prontos, e o atendente faz o cadastro,
 o contrato, a OS e o cancelamento lá. Com visita, o lembrete volta em **Em andamento** para cancelar o contrato antigo.
+
+## Troca de plano
+
+Em **Alteração / mudança > Troca de plano**, em **Contratação > Plano maior** ou na alternativa de preço do cancelamento
+(telas 71 a 77): pedido, plano novo e diferença de valor, conferência, condições com a mensagem pronta, passo a passo no IXC,
+OS para trocar o aparelho, quando precisa, e teste da velocidade.
+
+O que ainda não tem regra da JMS (fidelidade, multa no plano mais barato, fatura vencida e custo do aparelho) é perguntado ao
+supervisor em cada troca, com o nome de quem confirmou. Ao definir a regra, preencha `window.REGRAS_PLANO`, no
+`public/flows.js`: a pergunta some da tela. O valor da próxima fatura é uma estimativa só para o atendente.
+
+A troca não é gravada pelo painel: é feita no IXC, no mesmo contrato. Só a OS do aparelho pode ser aberta por aqui.
 
 ## Endereço do contrato
 
@@ -446,11 +458,11 @@ public/styles.css  visual
 - Financeiro: boletos em aberto, Pix copia e cola, linha digitável e PDF (telas 28 a 33)
 - Encaminhamento (45) e finalização (46) com resumo pronto para colar no Opa/IXC
 - Comercial (telas 19 a 25 e 27), cobrança, pós-venda e cancelamento
-- Contratos: mudança de endereço e troca de titularidade. Plano e suspensão com registro manual
+- Contratos: mudança de endereço, troca de titularidade e troca de plano. Suspensão com registro manual
 
 ## Próximas etapas
 
 - **Etapa 2 (ações no IXC):** registrar atendimento (`su_ticket`), validar a abertura e o agendamento reais de OS,
   reboot da ONU, desbloqueio de confiança, ocorrência na região, viabilidade.
-- **Etapa 3:** roteiros de plano e suspensão.
+- **Etapa 3:** roteiro de suspensão.
 - **Etapa 4:** integração com o Opa Suite (enviar mensagens direto no chat).
