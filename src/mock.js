@@ -51,6 +51,9 @@ const fibra = [
 // O login 3001 já tem ONU instalada (caso de troca de equipamento)
 Object.assign(fibra[0], { ponid: '0/1/7', id_perfil: '21', vlan: '100', onu_numero: '33', id_projeto: '5', id_transmissor: '1', id_caixa_ftth: '139', porta_ftth: '7' });
 
+// ONU de número 0 (a primeira da PON). Na mesma PON, a primeira tentativa de autorizar falha
+Object.assign(fibra[2], { id_transmissor: '1', ponid: '0/2/13', onu_numero: '0', vlan: '100', id_perfil: '21', id_projeto: '3' });
+
 // Cenário simulado de ocorrência na PON do contrato 1235: cinco vizinhos offline e um online.
 Object.assign(fibra[1], { id_transmissor: '2', ponid: '0/2/3', id_caixa_ftth: '201', porta_ftth: '1' });
 for (let i = 1; i <= 6; i++) {
@@ -159,6 +162,7 @@ const tickets = [
 const onusPendentes = [
   { id: '51', id_olt: '1', mac: '54504C47AA0001', ponid: '0/1/7', onu_tipo: 'XC220-G3', data: dataHora(0, '08:45:00') },
   { id: '52', id_olt: '2', mac: 'ZTEGAA000002', ponid: '0/2/3', onu_tipo: 'F670L', data: dataHora(0, '09:10:00') },
+  { id: '53', id_olt: '1', mac: '54504C47AA0013', ponid: '0/2/13', onu_tipo: 'XC220-G3', data: dataHora(0, '09:20:00') },
 ];
 const olts = [
   { id: '1', descricao: '1° OLT OSASCO', login: 'admin', senha: 'nao-pode-vazar' },
@@ -240,6 +244,7 @@ async function listarPorGrid(tabela, grid) {
 
 // Imita as três etapas da autorização, só na memória
 let proximoIdFibra = 34900;
+const agoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ');
 async function gravar(metodo, caminho, corpo) {
   if (caminho === 'fh_onu_nao_autorizadas_22396') {
     const o = onusPendentes.find((x) => x.id === corpo.get_id);
@@ -253,7 +258,9 @@ async function gravar(metodo, caminho, corpo) {
     return { type: 'success', message: 'Registro atualizado (simulado)' };
   }
   if (caminho === 'botao_excluir_dispositivo_22434') {
-    fibra.find((x) => x.id === corpo.id).onu_numero = '';
+    const f = fibra.find((x) => x.id === corpo.id);
+    if (f.onu_numero !== '0') f.onu_numero = '';
+    const l = logins.find((x) => x.id === f.id_login); if (l) l.online = 'N'; // o cliente cai
     return 'ONU desautorizada com sucesso! Number of ONTs that can be deleted: 1, success: 1 (simulado)';
   }
   if (metodo === 'DELETE') {
@@ -261,8 +268,11 @@ async function gravar(metodo, caminho, corpo) {
     return { type: 'success', message: 'Registro deletado (simulado)' };
   }
   const nova = fibra.find((x) => x.id === corpo.id);
-  nova.onu_numero = '52';
-  setTimeout(() => { logins.find((l) => l.id === nova.id_login).online = 'S'; }, 3000).unref();
+  if (nova.ponid === '0/2/13') {
+    nova.onu_numero = '0';
+    if (!nova._tentou) { nova._tentou = true; return 'Falha ao autorizar ONU! OLT-1(config-if-gpon-0/2)# Error: N\uFFFDo foi poss\uFFFDvel encontrar um n\uFFFDmero de ONU dispon\uFFFDvel. Verifique a disponibilidade na OLT.'; }
+  } else nova.onu_numero = '52';
+  setTimeout(() => Object.assign(logins.find((l) => l.id === nova.id_login), { online: 'S', ultima_conexao_inicial: agoraLocal() }), 3000).unref();
   onusPendentes.splice(onusPendentes.findIndex((x) => x.mac === fibra.find((f) => f.id === corpo.id).mac), 1);
   return { type: 'success', message: 'Dispositivo gravado (simulado)' };
 }

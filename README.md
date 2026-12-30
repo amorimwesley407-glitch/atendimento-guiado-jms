@@ -386,6 +386,10 @@ São três processos, cada um com seu passo a passo:
   caixa e a porta mudam no IXC. Se for outra, desautoriza e apaga a antiga e
   autoriza no lugar novo.
 
+O número **0** é o da primeira ONU de cada PON, e não "sem número". Como a OLT retira a ONU pela posição, o painel só tira
+uma ONU de número 0 se ela já teve sinal lido e se nenhum outro cadastro da mesma PON também estiver com 0. Se o IXC responder que
+não achou número para a ONU nova, o botão **Tentar de novo** repete só a autorização, até duas vezes. A resposta do IXC fica no histórico.
+
 Se a caixa da rua não tem etiqueta, o botão "Caixa sem identificação" deixa a
 caixa e a porta em branco no IXC. Na mudança com a mesma primária, isso apaga a
 caixa antiga do cadastro. Para listar esses casos, busque "sem identificação" no

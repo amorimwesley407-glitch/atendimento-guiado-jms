@@ -36,4 +36,27 @@ test('instalação, troca e mudança de ONU preservam a autorização e a leitur
   const mudanca = { ...troca, idAntigo: substituida, processo: 'mudanca', tentativa: 'mudanca', semCaixa: false, idCaixa: '139', porta: '8' };
   await executar(mudanca, ['caixa']);
   assert.equal(autorizar.historico(usuario).itens.filter(item => item.resultado === 'autorizada').length, 3);
+
+  // Número 0 é a primeira ONU da PON: tem de sair da OLT antes de apagar o cadastro
+  const mock = require(path.join(pasta, 'src', 'mock')); const fonte = require(path.join(pasta, 'src', 'servicos')).fonte;
+  const chamadas = []; const original = fonte.gravar; fonte.gravar = (...a) => { chamadas.push(a[1]); return original(...a); };
+  const ler = async (id) => (await mock.listar('radpop_radio_cliente_fibra', { query: id, oper: '=' })).registros[0];
+  const zero = { ...comum, serial: '54504C47AA0013', confirma: '0013', idLogin: '3003', idAntigo: '4003', processo: 'troca', tentativa: 'zero', idOlt: '1', idPerfil: '21' };
+  const passo = (etapa) => autorizar.executar(etapa, zero, usuario, token);
+  await autorizar.liberar(zero, usuario, token);
+  const antiga = await ler('4003'); const vizinha = await ler('4103'); const guardada = { ...vizinha };
+  // Outro cliente com o mesmo número na PON, ou número que nunca foi lido: não mexe na OLT
+  Object.assign(vizinha, { ponid: '0/2/13', onu_numero: '0' });
+  const parada = await passo('desautorizar'); assert.deepEqual([parada.ok, parada.incerta], [false, true]); assert.match(parada.mensagem, /4103.*outro cliente/);
+  Object.assign(vizinha, guardada); if (!('onu_numero' in guardada)) delete vizinha.onu_numero;
+  const leitura = antiga.data_sinal; antiga.data_sinal = '0000-00-00 00:00:00';
+  assert.match((await passo('desautorizar')).mensagem, /nunca leu o sinal/); antiga.data_sinal = leitura;
+  assert.equal(chamadas.length, 0); await assert.rejects(passo('apagar'), /ainda não foi desautorizada/);
+  assert.equal((await passo('desautorizar')).ok, true); assert.deepEqual(chamadas, ['botao_excluir_dispositivo_22434'], 'a antiga sai da OLT');
+  for (const etapa of ['apagar', '1', '2']) assert.equal((await passo(etapa)).ok, true, etapa);
+  // O erro visto no IXC em 2026-12-30: explica, guarda a resposta e deixa repetir
+  const falha = await passo('3'); assert.deepEqual([falha.ok, falha.podeTentar], [false, true]); assert.match(falha.mensagem, /não deu um número/);
+  const guardado = autorizar.historico(usuario).itens.find((x) => x.tentativa === 'zero'); assert.equal(guardado.resultado, 'falhou'); assert.match(guardado.resposta, /Falha ao autorizar ONU/);
+  const certa = await passo('3'); assert.equal(certa.ok, true); assert.match(certa.mensagem, /Número 0/);
+  assert.equal(autorizar.historico(usuario).itens.find((x) => x.tentativa === 'zero').resultado, 'autorizada');
 });

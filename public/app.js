@@ -3612,6 +3612,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     const retirada = comAntiga() && !a.mesma && feitas > 0;
     const t = a.login.atual;
     const duvida = falhou?.incerta && etapas[feitas] === 'desautorizar';
+    const repetir = falhou?.podeTentar && etapas[feitas] === '3' && !a.gravando && (a.repetiu || 0) < 2;
     return `<div class="painel"><ol class="etapas">${etapas.map((n, i) => {
     const e = ETAPAS_ONU[n]; const p = a.passos[i]; const vez = i === feitas && !falhou;
     return `<li class="${p ? (p.ok ? 'ok' : 'falhou') : ''}"><div><b>${i + 1}. ${esc(e.nome)}</b><small>${esc(e.desc)}</small>
@@ -3623,8 +3624,10 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }).join('')}</ol>
       ${duvida ? `<div class="aviso">Abra o cadastro ${esc(t.id)} no IXC e veja se a ONU antiga saiu da OLT. Se não saiu, desautorize por lá. Depois continue aqui.
         <p><button class="secundario" data-acao="antiga-conferida">Conferi: a antiga está desautorizada</button></p></div>`
+    : repetir ? `<div class="aviso"><b>Dá para tentar de novo por aqui.</b> Os dados já estão salvos.${retirada ? ' O cliente está sem internet até a ONU entrar.' : ''}
+        <p><button class="primario" data-acao="repetir-onu">Tentar de novo</button></p></div>`
     : falhou ? `<div class="erro"><b>Parado.</b> ${falhou.semCadastro ? 'Nada ficou gravado para a ONU nova. Confira se ela ainda está pendente e comece de novo.' : id ? `O cadastro ${esc(id)} ficou no IXC. Confira ou conclua por lá antes de tentar de novo.` : 'Confira no IXC antes de tentar de novo.'} Mande a mensagem acima para ajuste.</div>` : ''}
-      ${falhou && retirada ? `<div class="erro"><b>O cliente está sem internet.</b> Conclua pelo IXC agora. ${etapas[feitas] === 'apagar' ? '' : 'Se for recomeçar por aqui, use o processo Instalação, porque a antiga já foi apagada.'}
+      ${falhou && retirada && !repetir ? `<div class="erro"><b>O cliente está sem internet.</b> Conclua pelo IXC agora. ${etapas[feitas] === 'apagar' ? '' : 'Se for recomeçar por aqui, use o processo Instalação, porque a antiga já foi apagada.'}
         ${linhas([['ONU antiga', esc(t.serial)], ['Caixa / porta antigas', `${esc(nomeDaCaixa(t.idCaixa))} / ${esc(t.porta || '—')}`], ['Perfil antigo', esc(nomeDoPerfil(t.idPerfil))], ['VLAN antiga', esc(t.vlan || '—')]])}</div>` : ''}</div>`;
   }
 
@@ -3672,6 +3675,17 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     render();
     // As etapas do meio seguem sozinhas: menos tempo sem internet e nenhum cadastro pela metade
     if (r.ok && ETAPAS_ONU[n].segue) await gravarEtapa(etapas[a.passos.length]);
+  }
+
+  // Só quando o IXC disse que não chegou a cadastrar a ONU. No máximo duas vezes
+  async function repetirOnu() {
+    const a = st.aut; const ultimo = a.passos.at(-1);
+    if (a.gravando || !ultimo?.podeTentar || (a.repetiu || 0) >= 2) return;
+    a.passos.pop();
+    await gravarEtapa('3');
+    if (a.passos.at(-1) === undefined || a.passos.length < etapasDoProcesso().length) { a.passos.push(ultimo); if (st.aut === a) render(); return; } // desistiu na pergunta
+    a.repetiu = (a.repetiu || 0) + 1;
+    if (st.aut === a && !processoConcluido()) render();
   }
 
   // A OLT não deu resposta clara e a pessoa conferiu no IXC que a antiga saiu
@@ -3738,7 +3752,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   ])}
       ${f.erro ? `<div class="aviso sob">Consulta falhou: ${esc(f.erro)}</div>` : ''}
       ${s?.resposta ? `<details><summary>Resposta do IXC (mande para ajuste)</summary><pre class="resumo-txt">${esc(s.resposta)}</pre></details>` : ''}
-      ${f.fase === 'pronto' && !f.online ? `<p class="dica">${st.aut.mesma ? 'A caixa foi trocada, mas o login está offline.' : 'A ONU está autorizada.'} Confira se o roteador está ligado e com o login e a senha PPPoE certos, e verifique de novo.</p>` : ''}
+      ${f.fase === 'pronto' && !f.online ? `<p class="dica">${st.aut.mesma ? 'A caixa foi trocada, mas o login está offline.' : 'O IXC aceitou a autorização, mas o cliente ainda não conectou.'} Confira se o roteador está ligado e com o login e a senha PPPoE certos, e verifique de novo.</p>` : ''}
       ${pendencias.length ? `<div class="aviso sob"><b>Atenção:</b> ${esc(pendencias.join(' e '))}. Resolva no IXC antes de finalizar, porque o cliente pode ficar sem internet.</div>` : ''}
       ${f.fase === 'pronto' && f.online && !antiga && s?.status === 'bom' && contratoOk && acessoOk ? '<div class="aviso novidade sob" data-entra="tudo-certo">Tudo certo: contrato e acesso ativos, cliente online e sinal bom.</div>' : ''}`;
   }
@@ -3794,7 +3808,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         <td><b>${esc(x.cliente || x.login)}</b>${x.cliente ? `<br><small>${esc(x.login)}</small>` : ''}</td>
         <td>${esc(x.serial)}<br><small>${esc([x.olt, x.pon && `PON ${x.pon}`, x.idFibra && `cadastro ${x.idFibra}`].filter(Boolean).join(' · '))}</small></td>
         <td>${esc(x.caixa || `cód. ${x.idCaixa}`)} / ${esc(x.porta || '—')}</td>
-        <td><span class="situacao ${selo[x.resultado][0]}">${selo[x.resultado][1]}</span>${x.resultado === 'autorizada' ? '' : `<br><small>${esc(x.mensagem || '')}</small>`}</td>
+        <td><span class="situacao ${selo[x.resultado][0]}">${selo[x.resultado][1]}</span>${x.resultado === 'autorizada' ? '' : `<br><small>${esc(x.mensagem || '')}</small>${x.resposta ? `<details><summary>Resposta do IXC</summary><small>${esc(x.resposta)}</small></details>` : ''}`}</td>
         <td class="${x.rx != null ? x.status : ''}">${x.rx != null ? esc(textoSinal(x)) : '—'}${x.online === false ? '<br><small>não conectou na hora</small>' : ''}</td></tr>`).join('')}
     </tbody></table></div>${h.dados.total > h.dados.itens.length ? `<p class="dica">Mostrando as ${h.dados.itens.length} mais recentes de ${h.dados.total}.</p>` : ''}`;
   }
@@ -4836,6 +4850,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       case 'passo-voltar': if (!st.aut.gravando && !st.aut.passos.length) mudarPasso(-1); break;
       case 'recarregar-opcoes': carregarOpcoes(onuDoProcesso()); break;
       case 'antiga-conferida': antigaConferida(); break;
+      case 'repetir-onu': repetirOnu(); break;
       case 'copiar-registro': copiar(textoRegistro(), el); break;
       case 'concluir-processo': st.aut = null; carregarLista(); window.scrollTo(0, 0); break;
       case 'verificar-onu': acompanharConexao(); break;

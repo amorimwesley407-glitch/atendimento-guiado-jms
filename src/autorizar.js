@@ -15,6 +15,7 @@ const path = require('path');
 const config = require('./env');
 const servicos = require('./servicos');
 const usuarios = require('./usuarios');
+const falhasOs = require('./falhas-os');
 
 const REGISTRO = path.join(__dirname, '..', 'dados', 'autorizacoes.jsonl');
 const AJUSTES = path.join(__dirname, '..', 'dados', 'ajustes.json');
@@ -26,6 +27,10 @@ const emAndamento = new Set();
 
 const igual = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 const vazio = (v) => ['', '0', 'null', 'undefined'].includes(String(v ?? '').trim());
+// Na Huawei, 0 é o número da primeira ONU da PON. O IXC também mostra 0 em quem nunca entrou na OLT: só a leitura de sinal separa os dois
+const zero = (r) => String(r?.onu_numero ?? '').trim() === '0';
+const jaLida = (r) => /^[12]\d{3}-/.test(String(r?.data_sinal ?? ''));
+const numeroOnu = (r) => (zero(r) ? (jaLida(r) ? '0' : null) : vazio(r?.onu_numero) ? null : String(r.onu_numero).trim());
 const recusar = (msg) => Object.assign(new Error(msg), { status: 400 });
 const esperar = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -114,7 +119,7 @@ function registrar(dados) {
 
 // Resposta do IXC para mostrar na tela, sem senhas e sem textos enormes
 function resumir(resposta) {
-  if (typeof resposta === 'string') return resposta.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500);
+  if (typeof resposta === 'string') return resposta.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500);
   return JSON.stringify(resposta, (k, v) => (/senha|password|token|secret/i.test(k) ? '***' : v), 1)?.slice(0, 1500) || '';
 }
 
@@ -217,6 +222,15 @@ async function pendenteAgora(p) {
   return achadas[0];
 }
 
+// O acento pode chegar quebrado do IXC ("N\uFFFDo foi poss\uFFFDvel")
+const FALHA = /falha|failure|\berror\s*:|\berro\b|n\S{1,6}o foi poss/i;
+function motivoDaFalha(texto) {
+  if (/n\S{1,6}mero de onu/i.test(texto)) return { podeTentar: true, mensagem: 'A OLT não deu um número para a ONU, e ela não foi autorizada. Espere 1 minuto e tente de novo.' };
+  if (/already\s+exist/i.test(texto)) return { mensagem: 'A OLT diz que esta ONU já está registrada. A equipe de rede precisa tirar o registro antigo.' };
+  if (/too many/i.test(texto)) return { mensagem: 'A PON está cheia. A equipe de rede precisa liberar espaço.' };
+  return { mensagem: 'O IXC respondeu com erro, e a ONU não foi confirmada. Mande a resposta do IXC para a equipe de rede.' };
+}
+
 const semSenhas = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !/senha|password|token|secret|comando|credential/i.test(k)));
 
 const ETAPAS = {
@@ -226,15 +240,24 @@ const ETAPAS = {
     const [antigo] = await lerPorId(p.idAntigo);
     if (!antigo || !igual(antigo.id_login, login.id)) throw recusar('O cadastro antigo não foi encontrado para este login');
     registrar({ evento: 'copia-do-antigo', tentativa: p.tentativa, modo: config.modo, registro: semSenhas(antigo) }); // para refazer à mão, se precisar
-    if (vazio(antigo.onu_numero)) {
+    const nada = String(antigo.onu_numero ?? '').trim() === '';
+    if (nada) {
       desautorizadas.add(String(antigo.id));
       return { ok: true, mensagem: `O cadastro ${antigo.id} já estava sem número de ONU. Nada a desautorizar.` };
+    }
+    if (zero(antigo)) {
+      // A OLT tira a ONU pela posição, sem olhar o serial: se o 0 for de outro cliente, é ele que cai
+      const parar = (mensagem) => ({ ok: false, incerta: true, mensagem });
+      if (!numeroOnu(antigo)) return parar('O IXC mostra o número 0, mas nunca leu o sinal desta ONU. Não dá para saber se ela está na OLT. Nada foi alterado.');
+      const naPon = (await servicos.fonte.listar(FIBRA, { qtype: `${FIBRA}.ponid`, query: antigo.ponid, oper: '=', rp: 1000 })).registros;
+      const outra = naPon.find((x) => String(x.id) !== String(antigo.id) && igual(x.id_transmissor, antigo.id_transmissor) && zero(x));
+      if (outra) return parar(`O cadastro ${outra.id} também tem o número 0 nesta PON. Para não derrubar outro cliente, nada foi alterado.`);
     }
     const c = await chamar('POST', 'botao_excluir_dispositivo_22434', { id: String(antigo.id) }, conferirPermissao);
     const [lido] = await lerPorId(antigo.id);
     const texto = c.resposta || '';
     const confirmou = /desautorizad|success\s*:\s*[1-9]|exclu[ií]d[ao]? com sucesso/i.test(texto) && !/failure|falha|\berro\b/i.test(texto);
-    const ok = !c.recusada && !c.falhou && (confirmou || (lido && vazio(lido.onu_numero)));
+    const ok = !c.recusada && !c.falhou && (confirmou || (lido && (zero(antigo) ? String(lido.onu_numero ?? '').trim() === '' : vazio(lido.onu_numero))));
     if (ok) desautorizadas.add(String(antigo.id));
     return {
       ...c, ok, incerta: !ok && !c.recusada,
@@ -249,7 +272,7 @@ const ETAPAS = {
     const [antigo] = await lerPorId(p.idAntigo);
     if (!antigo) return { ok: true, mensagem: `O cadastro ${p.idAntigo} já não existe no IXC.` };
     if (!igual(antigo.id_login, login.id)) throw recusar('O cadastro antigo não é deste login');
-    if (!desautorizadas.has(String(antigo.id)) && !vazio(antigo.onu_numero) && p.confirmado !== true) throw recusar('A ONU antiga ainda não foi desautorizada');
+    if (!desautorizadas.has(String(antigo.id)) && String(antigo.onu_numero ?? '').trim() !== '' && p.confirmado !== true) throw recusar('A ONU antiga ainda não foi desautorizada');
     const c = await chamar('DELETE', `${FIBRA}/${antigo.id}`, {}, conferirPermissao);
     const [lido] = await lerPorId(antigo.id);
     const ok = !lido;
@@ -286,7 +309,7 @@ const ETAPAS = {
 
   async 2(p, { campos, comando, conferirPermissao }) {
     const atual = await cadastroCriado(p.serial, campos);
-    if (!vazio(atual.onu_numero)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
+    if (numeroOnu(atual)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
     // O IXC espera o cadastro inteiro: parte do que está gravado e troca só os campos escolhidos
     const { id, ...resto } = atual;
     const c = await chamar('PUT', `${FIBRA}/${id}`, { ...resto, ...campos, ...(comando ? { comandos: comando } : {}) }, conferirPermissao);
@@ -298,18 +321,21 @@ const ETAPAS = {
 
   async 3(p, { campos, conferirPermissao }) {
     const atual = await cadastroCriado(p.serial, campos);
-    if (!vazio(atual.onu_numero)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
+    if (numeroOnu(atual)) throw recusar(`O cadastro ${atual.id} já tem número de ONU (${atual.onu_numero}): ela já foi autorizada`);
     if (!atual.comandos || comparar(campos, atual).some((x) => !x.ok)) throw recusar('O cadastro mudou desde a etapa 2. Salve de novo antes de autorizar.');
     const c = await chamar('POST', 'botao_gravar_dispositivo_22408', { id: String(atual.id) }, conferirPermissao);
     let lido = null;
     for (let i = 0; i < 3 && vazio(lido?.onu_numero); i++) { if (i) await esperar(2000); [lido] = await lerPorId(atual.id); }
-    const numero = vazio(lido?.onu_numero) ? null : lido.onu_numero;
+    let numero = numeroOnu(lido); const resposta = c.resposta || '';
+    const erro = !numero && !c.falhou && (c.recusada || FALHA.test(resposta));
+    // Primeira ONU da PON: o número é 0 mesmo. Sem erro na resposta, quem prova é a conexão, que a tela acompanha em seguida
+    if (!numero && !erro && !c.falhou && zero(lido)) numero = '0';
     const ok = Boolean(numero) && !c.recusada;
     return {
-      ...c, ok, idFibra: atual.id,
-      mensagem: ok ? `ONU autorizada: número ${numero} na PON. Confira se o cliente conectou.`
-        : c.recusada ? 'O IXC recusou a autorização.'
-          : 'Não deu para confirmar. Não tente de novo: abra o cadastro no IXC e veja se a ONU foi autorizada.',
+      ...c, ok, idFibra: atual.id, ...(erro ? motivoDaFalha(resposta) : {
+        mensagem: ok ? (numero === '0' ? 'O IXC enviou para a OLT sem apontar erro. Número 0: é a primeira ONU desta PON. Confira se o cliente conectou.' : `ONU autorizada: número ${numero} na PON. Confira se o cliente conectou.`)
+          : c.recusada ? 'O IXC recusou a autorização.'
+            : 'O IXC não respondeu a tempo. Não tente de novo: abra o cadastro no IXC e veja se a ONU foi autorizada.' }),
     };
   },
 };
@@ -355,6 +381,7 @@ function historico(u) {
       const concluiu = r.evento === 'fim' && r.ok && /^(3|caixa)/.test(r.etapa);
       if (t.resultado === 'autorizada') continue; // um clique repetido depois não apaga o sucesso
       t.resultado = concluiu ? 'autorizada' : r.evento === 'fim' && r.ok ? 'incompleta' : 'falhou';
+      t.resposta = t.resultado === 'falhou' ? r.resposta : undefined;
       t.mensagem = t.resultado === 'incompleta' ? `Parou depois de: ${r.mensagem}` : r.mensagem;
     }
   }
@@ -380,7 +407,7 @@ async function executar(etapa, p, u, token) {
     registrar({ evento: 'inicio', ...base }); // se não conseguir registrar, não grava no IXC
     try {
       const r = await ETAPAS[etapa](p, dados);
-      registrar({ evento: 'fim', ...base, ok: r.ok, idFibra: r.idFibra, mensagem: r.mensagem });
+      registrar({ evento: 'fim', ...base, ok: r.ok, idFibra: r.idFibra, mensagem: r.mensagem, resposta: r.ok ? undefined : falhasOs.limpar(r.resposta) || undefined });
       if ((etapa === '3' || etapa === 'caixa') && r.ok) liberadas.delete(u.usuario); // concluiu: a próxima ONU precisa de nova liberação
       return { etapa, ...r };
     } catch (e) {
