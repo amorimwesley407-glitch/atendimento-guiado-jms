@@ -283,6 +283,9 @@ async function financeiroDoContrato(idContrato, idCliente) {
         valorPago: Number(b.pagamento_valor || b.valor_recebido || 0) || null,
         statusTexto: pago ? 'Pago' : b.status === 'A' ? (b.data_vencimento < hoje ? 'Vencido' : 'A vencer') : b.status === 'P' ? 'Pago parcialmente' : b.status,
         linhaDigitavel: b.linha_digitavel || '',
+        // Período que o boleto cobre: a troca de titularidade cobra só os dias usados
+        inicio: String(b.data_inicial || '').startsWith('0000') ? '' : b.data_inicial || '',
+        fim: String(b.data_final || '').startsWith('0000') ? '' : b.data_final || '',
       };
     })
     .sort((x, y) => String(y.vencimento).localeCompare(String(x.vencimento)));

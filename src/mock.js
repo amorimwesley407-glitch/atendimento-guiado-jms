@@ -126,10 +126,10 @@ const radacct = [
 const areceber = [
   { id: '9001', id_contrato: '1234', id_cliente: '1501', data_vencimento: dia(-60), valor: '119.90', valor_aberto: '0.00', status: 'R', linha_digitavel: '', pagamento_data: dia(-58) },
   { id: '9002', id_contrato: '1234', id_cliente: '1501', data_vencimento: dia(-30), valor: '119.90', valor_aberto: '0.00', status: 'R', linha_digitavel: '' },
-  { id: '9003', id_contrato: '1234', id_cliente: '1501', data_vencimento: dia(8), valor: '119.90', valor_aberto: '119.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 1 00000000011990' },
+  { id: '9003', id_contrato: '1234', id_cliente: '1501', data_inicial: dia(-23), data_final: dia(7), data_vencimento: dia(8), valor: '119.90', valor_aberto: '119.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 1 00000000011990' },
   { id: '9101', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-35), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 2 00000000009990' },
   { id: '9102', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(-5), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 3 00000000009990' },
-  { id: '9103', id_contrato: '2001', id_cliente: '1502', data_vencimento: dia(25), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 4 00000000009990' },
+  { id: '9103', id_contrato: '2001', id_cliente: '1502', data_inicial: dia(-5), data_final: dia(24), data_vencimento: dia(25), valor: '99.90', valor_aberto: '99.90', status: 'A', linha_digitavel: '23790.00009 00000.000003 00000.000000 4 00000000009990' },
 ];
 
 const os = [

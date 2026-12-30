@@ -362,32 +362,36 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await vd('tt_nascimento', '20/05/1990');
   };
   await ateTitularidade('1234'); await opcao(0); await avancar('Boleto em aberto e novo titular');
-  await opcao(1); assert.match(await texto('.rodape'), /Há boleto em aberto/); assert.equal(await travado(), true);
-  await opcao(2); await marcar(1); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /não aceitou/);
+  const boleto = (grupo, v) => clicar(`[data-acao="tt-boleto"][data-id="${grupo}"][data-v="${v}"]`);
+  assert.match(await texto('.dias-usados'), /cobrar 24 de 31 dias = R\$\s92,83/); assert.equal(await existe('[data-id="tt_vencido"]'), false);
+  assert.match(await texto('.fala'), /cerca de R\$\s92,83/);
+  await opcao(0); assert.match(await texto('.rodape'), /quem paga/); assert.equal(await travado(), true);
+  await boleto('tt_vencer', 'ninguem'); await marcar(1); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /ninguém aceitou/);
   await clicar('[data-acao="voltar"]'); await titulo('Boleto em aberto e novo titular');
-  await opcao(0); await novoTitular(); await avancar('Análise de crédito');
-  await opcao(0); await avancar('Combinar o contrato novo'); await opcao(0);
+  await opcao(0); assert.equal(await travado(), true, 'sem acordo não segue');
+  await boleto('tt_vencer', 'antigo'); await novoTitular(); await avancar('Análise de crédito');
+  await opcao(1); await avancar('Combinar o contrato novo'); await opcao(0);
   assert.equal(await travado(), true, 'exige plano e vencimento');
   await vd('tt_plano', 'atual'); await vd('tt_vencimento', '10'); assert.match(await texto('.rodape'), /valor do plano/);
   await vd('tt_valor', '99,99'); await marcar(1); assert.equal(await travado(), false);
-  assert.match(await texto('#titular-mensagem'), /Pessoa,[\s\S]*R\$\s99,99 por mês[\s\S]*Fidelidade: 12 meses[\s\S]*até R\$ 400,00, proporcional[\s\S]*boleto em aberto/);
+  assert.match(await texto('#titular-mensagem'), /Pessoa,[\s\S]*R\$\s99,99 por mês[\s\S]*Fidelidade: 12 meses[\s\S]*até R\$ 400,00, proporcional/); assert.doesNotMatch(await texto('#titular-mensagem'), /dias já usados|Taxa/, 'o antigo paga os dias');
   await vd('tt_vencimento', '15'); assert.equal(await travado(), true, 'mudou a condição: confirma de novo'); await marcar(1);
   await avancar('Fazer o contrato novo'); await marcar(4); await vd('tt_contrato', '1234'); assert.equal(await travado(), true, 'contrato novo não pode ser o antigo');
   await vd('tt_contrato', '99001'); assert.match(await texto('.passos-ixc'), /mariana\.souza/);
-  await avancar('Cancelar o contrato antigo'); assert.match(await texto('main'), /1234[\s\S]*99001[\s\S]*Não cobrar/);
-  await marcar(4); await opcao(0); await avancar('Encerrar o atendimento');
+  await avancar('Cancelar o contrato antigo'); assert.match(await texto('main'), /1234[\s\S]*99001[\s\S]*Não cobrar[\s\S]*92,83[\s\S]*Titular antigo/);
+  await marcar(5); await opcao(0); await avancar('Encerrar o atendimento');
   const resumoTroca = await texto('.resumo-txt');
-  assert.match(resumoTroca, /Boletos em aberto:[\s\S]*Contrato antigo: 1234[\s\S]*Contrato novo: 99001/);
-  assert.doesNotMatch(resumoTroca, /529\.982\.247-25|20\/05\/1990|Aprovado|crédito/, 'CPF inteiro e resultado da análise não vão para o Opa');
+  assert.match(resumoTroca, /Dias usados do boleto a vencer: cerca de R\$\s92,83 · titular antigo[\s\S]*Contrato antigo: 1234[\s\S]*Contrato novo: 99001/);
+  assert.doesNotMatch(resumoTroca, /529\.982\.247-25|20\/05\/1990|provado|crédito/, 'CPF inteiro e resultado da análise não vão para o Opa');
 
   await ateTitularidade('2001'); await opcao(1); await avancar('Endereço do novo titular');
   await coberturaCep('me_cep', '06020-000', /Tem cobertura/);
   await vd('me_endereco', 'Rua Nova'); await vd('me_numero', '70'); await vd('me_bairro', 'Jardim'); await vd('me_cidade', 'Osasco'); await opcao(0);
   await avancar('Boleto em aberto e novo titular');
-  await opcao(0); if (/Não há boleto/.test(await texto('.rodape'))) await opcao(1);
+  await boleto('tt_vencido', 'novo'); assert.equal(await travado(), true, 'falta o boleto a vencer'); await boleto('tt_vencer', 'novo');
   await novoTitular(); await avancar('Análise de crédito'); await opcao(0); await avancar('Combinar o contrato novo');
   await vd('tt_plano', 'Internet 200 Mega'); await vd('tt_vencimento', '5'); await opcao(0); await marcar(1);
-  assert.match(await texto('#titular-mensagem'), /Rua Nova, 70/);
+  assert.match(await texto('#titular-mensagem'), /Rua Nova, 70[\s\S]*boleto vencido do contrato atual, de R\$\s199,80[\s\S]*dias já usados[\s\S]*19,98/);
   await avancar('Fazer o contrato novo'); await marcar(4); await vd('tt_contrato', '99002'); await avancar('Combinar a visita no endereço novo');
   await vd('me_dia', amanha); await vd('me_hora', '10:00'); await vd('me_recebe', 'Pessoa de teste'); await vd('me_telefone', '11900000000'); await vd('tt_os', '900200');
   assert.match(await texto('#titular-os'), /TROCA DE TITULARIDADE[\s\S]*99002[\s\S]*Rua Nova, 70/); await marcar(2); await opcao(0);
@@ -396,7 +400,7 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   const troca = await aguardar(() => avaliar(`fetch('/api/andamento').then(r=>r.json()).then(d=>d.itens.find(x=>/Troca de titularidade/.test(x.observacao))?.id)`), 'troca em andamento');
   await clicar(`[data-acao="ret-retomar"][data-id="${troca}"]`); await titulo('Cancelar o contrato antigo');
   assert.match(await texto('main'), /99002[\s\S]*a partir das 10:00[\s\S]*900200/);
-  await marcar(4); await opcao(1); await avancar('Consultar a cobertura');
+  await marcar(5); await opcao(1); await avancar('Consultar a cobertura');
 
   // Cancelamento com multa: a conta parte de R$ 400 e o painel lembra da troca de titularidade
   await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');

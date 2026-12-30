@@ -261,8 +261,9 @@ suspensão ainda são registrados e encaminhados.
 Em **Alteração / mudança > Troca de titularidade** (telas 55 a 62), com três caminhos: só muda o titular, novo titular
 em outro endereço (começa pela cobertura e tem visita) e titular atual que se muda enquanto outra pessoa fica.
 
-Regras: o titular antigo não paga multa; com boleto em aberto, o novo titular aceita assumir ou a troca não segue; o novo
-titular passa pela análise de crédito; reprovado vai ao supervisor. O contrato novo começa com 12 meses de fidelidade, e o antigo é cancelado por último.
+Regras: o titular antigo não paga multa; o boleto vencido precisa ser assumido pelo novo titular; do boleto a
+vencer são cobrados só os dias usados (valor ÷ dias do período × dias usados, contando o dia da troca), do titular antigo ou, se ele
+não quiser, do novo; sem acordo a troca não segue. O novo titular passa pela análise de crédito, e reprovado segue sem taxa. O contrato novo começa com 12 meses de fidelidade, e o antigo é cancelado por último.
 
 Nada é gravado no IXC: o painel mostra os boletos, a ordem dos passos e os textos prontos, e o atendente faz o cadastro,
 o contrato, a OS e o cancelamento lá. Com visita, o lembrete volta em **Em andamento** para cancelar o contrato antigo.

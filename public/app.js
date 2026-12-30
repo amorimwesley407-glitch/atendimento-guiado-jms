@@ -235,7 +235,7 @@
 
   const tela = () => FLUXO[st.tela];
   const falaDe = (t) => {
-    const txt = typeof t.fala === 'function' ? t.fala(st) : t.fala || '';
+    const txt = (t.tipo === 'titularNovo' && falaBoletos()) || (typeof t.fala === 'function' ? t.fala(st) : t.fala || '');
     return txt
       .replace(/\{atendente\}/g, nomeAtendente() || '[nome do atendente]')
       .replace(/\{primeiroNome\}/g, primeiroNome(st.cliente?.nome) || 'cliente')
@@ -377,7 +377,7 @@
     if (TELAS_TITULAR.includes(t.tipo)) passo.campos.push(...registroTitular(t));
     if (t.tipo === 'titularCredito') { // idem: o resultado da análise não vai para o Opa
       passo.titulo = 'Condições do contrato novo';
-      passo.escolha = { aprovado: 'Pode seguir', revisao: 'Encaminhado ao responsável' }[t.opcoes[st.selecao[st.tela]].valor] || passo.escolha;
+      passo.escolha = { aprovado: 'Pode seguir', reprovado: 'Pode seguir', revisao: 'Encaminhado ao responsável' }[t.opcoes[st.selecao[st.tela]].valor] || passo.escolha;
     }
     if (t.tipo === 'credito') { // o resumo vai para o Opa: leva a condição, não o resultado da análise
       passo.titulo = 'Condições da instalação';
@@ -2160,7 +2160,41 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   const TELAS_TITULAR = ['titularNovo', 'titularCredito', 'titularCondicoes', 'titularContrato', 'titularVisita', 'titularFim'];
   const paraOutroEndereco = () => st.titularidade === 'outro';
   const enderecoTitular = () => (paraOutroEndereco() ? enderecoNovo() : st.resumo?.contrato?.endereco || st.contrato?.endereco || '');
-  const respostaBoleto = () => FLUXO.s57.opcoes[st.selecao.s57]?.valor;
+  // Boleto vencido: valor cheio, assumido pelo novo titular. A vencer: só os dias usados até hoje, contando hoje, como o IXC faz
+  function boletosDaTroca() {
+    if (!st.resumo || semFinanceiro()) return { vencidos: [], aVencer: [] };
+    const { abertos, vencidos } = st.resumo.financeiro; const hoje = hojeLocal(); const jaVencidos = new Set(vencidos.map((b) => b.id));
+    const aVencer = abertos.filter((b) => !jaVencidos.has(b.id)).map((b) => {
+      const ini = diaLocal(b.inicio); const fim = diaLocal(b.fim);
+      if (!ini || !fim || fim < ini) return { ...b, total: null, usados: null, proporcional: null };
+      const total = diasEntre(ini, fim) + 1; const usados = Math.min(total, Math.max(0, diasEntre(ini, hoje) + 1));
+      return { ...b, total, usados, proporcional: Math.max(0, Math.round((b.valor * usados / total - (b.valor - b.valorAberto)) * 100) / 100) };
+    });
+    return { vencidos, aVencer };
+  }
+  const GRUPOS_BOLETO = {
+    tt_vencido: { titulo: 'Boleto vencido: quem paga?', opcoes: [['novo', 'O novo titular aceitou assumir', 'O boleto passa para o nome dele'], ['ninguem', 'O novo titular não aceitou', 'A troca não segue']] },
+    tt_vencer: { titulo: 'Dias usados do boleto a vencer: quem paga?', opcoes: [['antigo', 'O titular antigo', 'Pergunte primeiro para ele'], ['novo', 'O novo titular', 'Só se o antigo não quiser'], ['ninguem', 'Nenhum dos dois', 'A troca não segue']] },
+  };
+  // Período que ainda não começou não tem o que cobrar
+  function gruposBoleto() {
+    const { vencidos, aVencer } = boletosDaTroca();
+    return [vencidos.length && 'tt_vencido', aVencer.some((b) => b.proporcional !== 0) && 'tt_vencer'].filter(Boolean);
+  }
+  const somaDias = (lista) => (lista.some((b) => b.proporcional === null) ? null : Math.round(lista.reduce((s, b) => s + b.proporcional, 0) * 100) / 100);
+  function falaBoletos() {
+    const g = gruposBoleto(); const { vencidos, aVencer } = boletosDaTroca(); const soma = somaDias(aVencer);
+    return [g.includes('tt_vencido') && `Existe boleto vencido neste contrato, no total de ${brl(vencidos.reduce((s, b) => s + b.valorAberto, 0))}. O novo titular deseja assumir esse pagamento?`,
+      g.includes('tt_vencer') && `Do boleto que ainda vai vencer, é cobrado só o período usado até a troca${soma === null ? '' : `, cerca de ${brl(soma)}`}. O titular atual quer pagar esses dias, ou o novo titular assume?`].filter(Boolean).join(' ');
+  }
+  // Guardado ao sair da tela: depois da troca os boletos do contrato antigo mudam
+  function acertoBoletos() {
+    const { vencidos, aVencer } = boletosDaTroca(); const c = st.campos; const g = gruposBoleto();
+    return { em: dataLocal(new Date()), semConsulta: semFinanceiro(), vencido: g.includes('tt_vencido') ? vencidos.reduce((s, b) => s + b.valorAberto, 0) : 0,
+      vencer: g.includes('tt_vencer') ? { valor: somaDias(aVencer), quem: c.tt_vencer } : null };
+  }
+  const acerto = () => st.campos.tt_acerto || {};
+  const valorDias = (v) => (v.valor === null ? 'valor a conferir no IXC' : `cerca de ${brl(v.valor)}`);
   const soDocumento = (v) => String(v || '').toUpperCase().replace(/[^A-Z\d]/g, '');
 
   function lerPlanoTitular() {
@@ -2183,7 +2217,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       c.tt_dono = id;
     }
     // O cliente aceitou aquelas condições, ou aquela visita: se algo mudou, confirma de novo
-    const partes = { titularCondicoes: [c.tt_plano, c.tt_plano === 'atual' && c.tt_valor, c.tt_vencimento, c.tt_nome, enderecoTitular()], titularVisita: [c.me_dia, c.me_hora, c.me_recebe, c.me_telefone, enderecoNovo()] }[t.tipo];
+    const partes = { titularCondicoes: [c.tt_plano, c.tt_plano === 'atual' && c.tt_valor, c.tt_vencimento, c.tt_nome, enderecoTitular(), c.tt_acerto], titularVisita: [c.me_dia, c.me_hora, c.me_recebe, c.me_telefone, enderecoNovo()] }[t.tipo];
     if (!partes) return;
     const chave = `tt_aceite_${t.tipo}`; const agora = JSON.stringify(partes);
     if (c[chave] !== agora) { c[chave] = agora; delete st.checks[st.tela]; }
@@ -2192,11 +2226,11 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   function faltaTitular(t, { semOs = false } = {}) {
     const op = t.opcoes?.[st.selecao[st.tela]]; const c = st.campos;
     if (t.tipo === 'titularNovo') {
+      const g = gruposBoleto(); const recusou = g.some((k) => c[k] === 'ninguem');
+      if (!recusou && g.some((k) => !c[k])) return 'Marque quem paga o boleto em aberto.';
       if (!op) return '';
-      const n = st.resumo.financeiro.abertos.length;
-      if (!semFinanceiro() && op.valor === 'semBoleto' && n) return 'Há boleto em aberto neste contrato. Pergunte se o novo titular aceita assumir.';
-      if (!semFinanceiro() && op.valor !== 'semBoleto' && !n) return 'Não há boleto em aberto neste contrato. Escolha essa opção.';
-      if (op.valor === 'recusa') return '';
+      if (op.valor === 'para') return recusou || semFinanceiro() ? '' : 'Só pare a troca se ninguém quiser assumir o boleto.';
+      if (recusou) return 'Sem acordo sobre o boleto, a troca não segue.';
     }
     for (const x of camposVisiveis(t)) {
       if (semOs && x.id === 'tt_os') continue;
@@ -2230,7 +2264,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       const falta = lerPlanoTitular().falta || (vencimentoTitular() ? '' : 'Escolha o dia do vencimento.');
       if (falta) return `<h3>Mensagem para o novo titular</h3><p class="dica">${esc(falta)}</p>`;
       return caixaCopiar('Mensagem para o novo titular', [`${primeiroNome(valorCampo('tt_nome'))}, confira as condições do seu contrato:`, '', ...condicoesTitular(),
-        ...(respostaBoleto() === 'assume' ? ['', 'O boleto em aberto do contrato atual passa para o seu nome, como combinamos.'] : []), '', ...(paraOutroEndereco() ? avisoCheia('me_') : []), 'Está tudo certo? Posso seguir com o contrato?'].join('\n'), 'titular-mensagem');
+        ...(acerto().vencido ? ['', `O boleto vencido do contrato atual, de ${brl(acerto().vencido)}, passa para o seu nome, como combinamos.`] : []),
+        ...(acerto().vencer?.quem === 'novo' ? ['', `Você também assume os dias já usados do boleto a vencer: ${valorDias(acerto().vencer)}. O valor final depende do dia da troca.`] : []), '', ...(paraOutroEndereco() ? avisoCheia('me_') : []), 'Está tudo certo? Posso seguir com o contrato?'].join('\n'), 'titular-mensagem');
     }
     const falta = faltaTitular(t, { semOs: true });
     if (falta) return `<h3>Textos prontos</h3><p class="dica">Aparecem quando os dados da visita estiverem completos. ${esc(falta)}</p>`;
@@ -2255,11 +2290,14 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
   }
 
   function corpoTitularNovo(t) {
-    const fin = st.resumo.financeiro;
+    const fin = st.resumo.financeiro; const { aVencer } = boletosDaTroca();
+    const grupo = (id) => `<div class="painel"><h3 id="rot-${id}">${GRUPOS_BOLETO[id].titulo}</h3><div class="opcoes" role="group" aria-labelledby="rot-${id}">${GRUPOS_BOLETO[id].opcoes.map(([v, nome, desc]) => `<button type="button" class="opcao ${st.campos[id] === v ? 'sel' : ''}" aria-pressed="${st.campos[id] === v}" data-acao="tt-boleto" data-id="${id}" data-v="${v}"><span class="radio"></span><span><b>${nome}</b><small>${desc}</small></span></button>`).join('')}</div></div>`;
     return `${avisosResumo()}<div class="grade"><div>
       <div class="painel"><h3>Boletos do titular atual <button class="mini" data-acao="atualizar" aria-label="Atualizar" title="Atualizar">${icone('atualizar')}</button></h3>${semFinanceiro() ? '<p class="aviso">Não consegui consultar os boletos. Atualize ou confira no IXC antes de seguir.</p>' : tabelaBoletos(false)}
-        ${fin.abertos.length ? '<p class="dica">Se o novo titular não aceitar assumir, a troca não segue. Se o boleto for pago, atualize e continue.</p>' : ''}</div>
-      ${opcoesHtml(t)}</div><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
+        ${aVencer.map((b) => `<p class="dica dias-usados">A vencer em ${esc(dataBr(b.vencimento))}: ${b.proporcional === null ? 'o IXC não informa o período. Confira os dias usados.' : b.usados ? `cobrar ${b.usados} de ${b.total} dias = <b>${brl(b.proporcional)}</b>` : 'o período ainda não começou. Não cobrar.'}</p>`).join('')}
+        ${aVencer.length ? '<p class="dica">Conta até hoje. Se o contrato for cancelado em outro dia, o valor muda.</p>' : ''}
+        ${fin.vencidos.length ? '<p class="dica">Se o boleto vencido for pago agora, atualize e continue.</p>' : ''}</div>
+      ${gruposBoleto().map(grupo).join('')}${opcoesHtml(t)}</div><div>${camposHtml(t)}${checksHtml(t)}</div></div>`;
   }
 
   function corpoTitularCondicoes(t) {
@@ -2281,7 +2319,7 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
       .concat(`Endereço: ${enderecoTitular()}`, `Plano: ${p.nome || '—'}${p.preco ? ` · ${p.preco}` : ''}`, `Vencimento: dia ${vencimentoTitular() || '—'}`, `Fidelidade: ${window.REGRAS_CANCELAMENTO.mesesFidelidade} meses`, 'Taxa de instalação: R$ 0,00').join('\n');
     const passos = ['<b>Cadastro:</b> procure o CPF ou CNPJ do novo titular no IXC. Se já existe, use o mesmo cadastro. Se não, crie um.', '<b>Contrato novo:</b> crie no cadastro do novo titular, com os dados desta tela, e envie para assinatura.',
       `<b>Login:</b> passe o login ${logins ? `<b>${esc(logins)}</b>` : ''} do contrato ${esc(st.contrato.id)} para o contrato novo.`,
-      ...(respostaBoleto() === 'assume' ? ['<b>Boleto:</b> confira se o boleto em aberto já está no nome do novo titular.'] : []), '<b>Número:</b> anote aqui o número do contrato novo.'];
+      ...(acerto().vencido ? [`<b>Boleto vencido (${brl(acerto().vencido)}):</b> confira se já está no nome do novo titular.`] : []), '<b>Número:</b> anote aqui o número do contrato novo.'];
     return `${avisoHtml(t)}<div class="grade"><div><div class="painel"><h3>Faça nesta ordem</h3><ol class="passos-ixc">${passos.map((x) => `<li>${x}</li>`).join('')}</ol></div>${camposHtml(t)}${checksHtml(t)}</div>
       <div class="painel">${caixaCopiar('Dados para o IXC', cadastro, 'titular-cadastro')}<p class="dica">Preencha também o gênero e o WhatsApp no cadastro: sem eles, o IXC recusa mudanças depois.</p></div></div>`;
   }
@@ -2302,11 +2340,16 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return `${avisoHtml(t)}<div class="grade"><div><div class="painel"><h3>Conferir antes de cancelar</h3>${linhas([
       ['Cancelar o contrato', `<b>${esc(st.contrato.id)}</b> · ${esc(st.cliente?.nome || '')}`], ['Contrato que fica', `<b>${esc(valorCampo('tt_contrato') || '—')}</b> · ${esc(valorCampo('tt_nome'))}`],
       ...(paraOutroEndereco() ? [['Visita', esc(c.tt_combinado || lerVisitaMudanca().quando || '—')], ['OS', esc(valorCampo('tt_os') || '—')]] : []), ['Motivo no IXC', 'Troca de titularidade'], ['Multa', 'Não cobrar', 'bom'],
+      ...(acerto().vencer ? [['Boleto a vencer', `Cobrar só os dias usados: ${valorDias(acerto().vencer)}, conta de ${esc(dataBr(acerto().em))}`], ['Quem paga esses dias', acerto().vencer.quem === 'novo' ? 'Novo titular' : 'Titular antigo']] : []),
     ])}</div>${checksHtml(t)}</div>${opcoesHtml(t)}</div>`;
   }
 
   function registroTitular(t) {
-    if (t.tipo === 'titularNovo') return respostaBoleto() === 'assume' && !semFinanceiro() ? [`Boletos em aberto: ${st.resumo.financeiro.abertos.map((b) => `${dataBr(b.vencimento)} · ${brl(b.valorAberto)}`).join('; ')}`] : [];
+    if (t.tipo === 'titularNovo') {
+      const a = st.campos.tt_acerto = acertoBoletos(); const quem = { antigo: 'titular antigo', novo: 'novo titular', ninguem: 'ninguém aceitou' };
+      return [a.semConsulta && 'Boletos: consulta indisponível, conferir no IXC', a.vencido && `Boleto vencido: ${brl(a.vencido)} · ${quem[st.campos.tt_vencido] || 'sem resposta'}`,
+        a.vencer && `Dias usados do boleto a vencer: ${valorDias(a.vencer)} · ${quem[a.vencer.quem] || 'sem resposta'}`].filter(Boolean);
+    }
     if (t.tipo === 'titularCondicoes') return st.selecao.s59 === 0 ? condicoesTitular() : [];
     if (t.tipo === 'titularVisita') return [`Visita: ${lerVisitaMudanca().quando}`];
     return t.tipo === 'titularFim' ? [`Contrato antigo: ${st.contrato.id}`, `Contrato novo: ${valorCampo('tt_contrato')}`] : [];
@@ -4302,6 +4345,14 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         if (varias) { const m = c[id] || []; c[id] = m.includes(v) ? m.filter((x) => x !== v) : [...m, v]; } else c[id] = USO.some((u) => u.id === id) && c[id] === v ? '' : v; // clicar de novo no uso desmarca
         if (id === 'vd_plano') { const i = t.opcoes.findIndex((o) => o.valor === 'escolheu'); if (i >= 0) st.selecao[st.tela] = i; }
         render(); app.querySelector(`[data-acao="venda"][data-id="${id}"][data-v="${CSS.escape(v)}"]`)?.focus({ preventScroll: true }); break;
+      }
+      case 'tt-boleto': {
+        const c = st.campos; c[el.dataset.id] = el.dataset.v;
+        const g = gruposBoleto(); const valor = g.some((k) => c[k] === 'ninguem') ? 'para' : g.every((k) => c[k]) ? 'segue' : null;
+        const i = t.opcoes.findIndex((o) => o.valor === valor);
+        if (st.selecao[st.tela] !== i) delete st.checks[st.tela];
+        if (i >= 0) st.selecao[st.tela] = i; else delete st.selecao[st.tela];
+        render(); app.querySelector(`[data-acao="tt-boleto"][data-id="${el.dataset.id}"][data-v="${el.dataset.v}"]`)?.focus({ preventScroll: true }); break;
       }
       case 'ir-titularidade': st.historico.push(st.tela); st.tela = 's55'; st.resultado = null; direcao = 1; render(); window.scrollTo(0, 0); break;
       case 'copiar-cadastro': copiar(textoCadastro(), el); break;

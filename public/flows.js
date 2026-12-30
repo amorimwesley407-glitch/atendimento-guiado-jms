@@ -662,7 +662,8 @@ window.FLUXO = {
   },
 
   // ---------------- TROCA DE TITULARIDADE (o painel guia e confere: cadastro, contrato, OS e cancelamento são feitos no IXC) ----------------
-  // Regras da JMS: o titular antigo não paga multa; o novo assume o boleto em aberto ou a troca não segue; o novo passa pela análise de crédito.
+  // Regras da JMS: o titular antigo não paga multa; o boleto vencido precisa ser assumido pelo novo; do boleto a vencer
+  // cobra só os dias usados, do antigo ou, se ele não quiser, do novo; sem acordo a troca não segue; o crédito reprovado não cobra taxa.
   s55: {
     num: '55', etapa: 4, area: 'Troca de titularidade', titulo: 'Quem fica com a internet?',
     fala: 'Claro, posso ajudar com a troca. A internet vai continuar no mesmo endereço ou vai para outro lugar? E quem será o novo titular?',
@@ -706,14 +707,11 @@ window.FLUXO = {
 
   s57: {
     num: '57', etapa: 4, area: 'Troca de titularidade', titulo: 'Boleto em aberto e novo titular', tipo: 'titularNovo',
-    fala: (st) => (st.resumo?.financeiro?.abertos?.length
-      ? 'Existe boleto em aberto neste contrato. O novo titular deseja assumir esse pagamento? Se aceitar, o boleto passa para o nome dele.'
-      : 'Agora preciso dos dados do novo titular: nome completo, CPF ou CNPJ, data de nascimento, telefone e e-mail.'),
-    opcoesTitulo: 'E o boleto em aberto?',
+    fala: 'Agora preciso dos dados do novo titular: nome completo, CPF ou CNPJ, data de nascimento, telefone e e-mail.', // com boleto em aberto, o painel troca pela pergunta do boleto
+    opcoesTitulo: 'Próximo passo',
     opcoes: [
-      { valor: 'assume', pedeDados: true, label: 'O novo titular aceitou assumir', desc: 'O boleto passa para o nome dele', next: 's58', resultado: '' },
-      { valor: 'semBoleto', pedeDados: true, label: 'Não há boleto em aberto', desc: 'Seguir com os dados do novo titular', next: 's58', resultado: '' },
-      { valor: 'recusa', label: 'O novo titular não aceitou', desc: 'A troca não segue. Registrar e finalizar', next: 's46', resultado: 'Pedido concluído',
+      { valor: 'segue', pedeDados: true, label: 'Seguir com a troca', desc: 'Boletos combinados, ou não há boleto', next: 's58', resultado: '' },
+      { valor: 'para', label: 'Ninguém quer assumir o boleto', desc: 'A troca não segue. Registrar e finalizar', next: 's46', resultado: 'Pedido concluído',
         checks: ['Cliente avisado de que a troca não segue com o boleto em aberto'] },
     ],
     camposTitulo: 'Dados do novo titular',
@@ -735,7 +733,8 @@ window.FLUXO = {
     opcoesTitulo: 'Resultado da consulta',
     opcoes: [
       { valor: 'aprovado', label: 'Aprovado', desc: 'Seguir para as condições do contrato novo', next: 's59', resultado: '' },
-      { valor: 'revisao', label: 'Reprovado ou precisa de revisão', desc: 'Confirmar com o supervisor antes de seguir', next: 's45', resultado: '' },
+      { valor: 'reprovado', label: 'Reprovado', desc: 'Seguir do mesmo jeito, sem cobrar taxa', next: 's59', resultado: '' },
+      { valor: 'revisao', label: 'Precisa de revisão', desc: 'Encaminhar ao responsável, sem julgar o cliente', next: 's45', resultado: '' },
       { valor: 'desistiu', label: 'O cliente não quer seguir', desc: 'Registrar e finalizar', next: 's46', resultado: 'Pedido concluído' },
     ],
     botao: 'Registrar resultado',
@@ -759,7 +758,7 @@ window.FLUXO = {
     aviso: 'Não cancele o contrato antigo agora. Ele é o último passo.',
     camposTitulo: 'Contrato novo',
     campos: [{ id: 'tt_contrato', label: 'Número do contrato novo', placeholder: 'Ex.: 23254', obrigatorio: true, digitos: [1, 15], falta: 'Confira o número do contrato: use só números.' }],
-    checks: ['Cadastro do novo titular conferido no IXC', 'Contrato novo criado e assinado', 'Login passado para o contrato novo', 'Boleto em aberto já está no nome do novo titular, ou não havia boleto'],
+    checks: ['Cadastro do novo titular conferido no IXC', 'Contrato novo criado e assinado', 'Login passado para o contrato novo', 'Boleto vencido já está no nome do novo titular, ou não havia'],
     botao: 'Continuar', next: (st) => (st.titularidade === 'outro' ? 's61' : 's62'),
   },
 
@@ -787,7 +786,7 @@ window.FLUXO = {
     num: '62', etapa: 4, area: 'Troca de titularidade', titulo: 'Cancelar o contrato antigo', tipo: 'titularFim',
     fala: 'O contrato novo está pronto. Vou encerrar o contrato antigo, sem multa pela troca de titularidade. A internet está funcionando normalmente?',
     aviso: 'Só cancele depois de conferir que o contrato novo está ativo e a internet está funcionando.',
-    checks: ['Internet funcionando no contrato novo', 'Contrato antigo cancelado no IXC com o motivo “Troca de titularidade”, sem multa', 'Atendimento “Troca de titularidade-login” registrado para os dois titulares', 'Os dois titulares foram avisados'],
+    checks: ['Internet funcionando no contrato novo', 'Contrato antigo cancelado no IXC com o motivo “Troca de titularidade”, sem multa', 'Boleto a vencer trocado pelo valor dos dias usados, no nome de quem vai pagar, ou não havia', 'Atendimento “Troca de titularidade-login” registrado para os dois titulares', 'Os dois titulares foram avisados'],
     opcoesTitulo: 'Falta alguma coisa?',
     opcoes: [
       { valor: 'fim', label: 'Troca concluída', desc: 'Finalizar o atendimento', next: 's46', resultado: 'Resolvido e confirmado' },
