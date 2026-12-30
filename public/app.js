@@ -246,6 +246,7 @@
   // As verificações podem ser da tela ou só da opção marcada
   const checksDe = (t) => t.checks || t.opcoes?.[st.selecao[st.tela]]?.checks;
   function checksObrigatorios(t) { return t.checksOpcionais ? [] : checksDe(t) || []; }
+  const opcaoDoProduto = (o) => !o?.so || o.so.includes(st.produto);
   const opcaoDisponivel = (opcao) => opcao?.next !== 's48' || modo.gravacaoAtendimento?.habilitada === true;
 
   function podeAvancar() {
@@ -268,9 +269,12 @@
       return [true, 'Identidade validada. Prossiga.'];
     }
     if (t.tipo === 'resumo' && !st.resumo) return [false, 'Aguarde a análise do contrato.'];
-    if (t.tipo === 'motivo') {
-      if (!st.relato.trim()) return [false, 'Descreva o relato do cliente.'];
+    if (t.tipo === 'produto') {
       if (!st.produto) return [false, 'Selecione o produto relacionado.'];
+      if (!st.relato.trim()) return [false, 'Descreva o relato do cliente.'];
+    }
+    if (t.tipo === 'motivo') {
+      if (!opcaoDoProduto(t.opcoes[st.selecao[st.tela]])) return [false, 'Escolha um motivo deste produto.'];
       if (!opcaoDisponivel(t.opcoes[st.selecao[st.tela]])) return [false, 'A instalação integrada está disponível apenas no modo simulado.'];
     }
     if (t.tipo === 'cancelamento') {
@@ -347,7 +351,7 @@
     if (t.opcoes && st.selecao[st.tela] != null) passo.escolha = t.opcoes[st.selecao[st.tela]].label;
     camposVisiveis(t).forEach((c) => { const v = st.campos[c.id]; if (v && c.resumo !== 'fora') passo.campos.push(`${c.label}: ${c.resumo === 'mascarado' ? mascararDoc(v) : v}`); });
     (checksDe(t) || []).forEach((c, i) => { if ((st.checks[st.tela] || [])[i]) passo.checks.push(c); });
-    if (t.tipo === 'motivo') passo.campos.push(`Produto: ${st.produto}`, `Relato: ${st.relato}`);
+    if (t.tipo === 'produto') passo.campos.push(`Produto: ${st.produto}`, `Relato: ${st.relato}`);
     if (t.tipo === 'cancelamento') {
       const x = contaCancelamento();
       const { canc_fidelidade: fid, canc_pago: pago } = st.campos;
@@ -448,8 +452,8 @@
       if (!certa || st !== pedido || tela() !== t || st.selecao[st.tela] !== escolha || !podeAvancar()[0]) return;
     }
     if (t.opcoes?.[st.selecao[st.tela]]?.agendar) return { compromisso: agendarCompromisso, acordo: agendarAcordo, desbloqueio: agendarDesbloqueio, mudancaVisita: agendarMudanca, titularVisita: agendarTitular, chipTroca: agendarChip, chipPortabilidade: agendarChip, chipTicket: agendarChip }[t.tipo]();
-    const doMotivo = t.opcoes?.[st.selecao.s04]?.next;
-    const categoria = st.tela === 's04' ? categoriasTicket[typeof doMotivo === 'function' ? doMotivo(st) : doMotivo] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
+    const doMotivo = t.opcoes?.[st.selecao.s70]?.next;
+    const categoria = st.tela === 's70' ? categoriasTicket[typeof doMotivo === 'function' ? doMotivo(st) : doMotivo] : st.tela === 's03' && ['cobranca', 'posvenda'].includes(st.ativo) ? st.ativo : null;
     if (categoria && !await registrarTicket(categoria)) return;
     registrarPasso();
     // Problema depois da mudança: a visita de reparo é outra OS, não a da mudança
@@ -718,7 +722,7 @@
   function opcoesHtml(t, chave = st.tela, sugerida = null) {
     if (!t.opcoes) return '';
     return `<div class="painel"><h3>${esc(t.opcoesTitulo || 'Opções')}</h3><div class="opcoes ${t.opcoes.length > 6 ? 'duas' : ''}">
-      ${t.opcoes.map((o, i) => ((o.quando && o.quando !== situacaoDesbloqueio()) || (o.cobertura && o.cobertura !== sugerida) ? '' : `
+      ${t.opcoes.map((o, i) => ((o.quando && o.quando !== situacaoDesbloqueio()) || (o.cobertura && o.cobertura !== sugerida) || !opcaoDoProduto(o) ? '' : `
         <button class="opcao ${st.selecao[chave] === i && opcaoDisponivel(o) ? 'sel' : ''}" data-acao="opcao" data-i="${i}" ${opcaoDisponivel(o) ? '' : 'disabled'}>
           <span class="radio"></span>
           <span><b>${esc(o.label)}</b>${sugerida === o.valor ? ' <em class="selo">Sugestão automática</em>' : ''}<small>${esc(opcaoDisponivel(o) ? o.desc || '' : 'Disponível no modo simulado · integração com o IXC real em validação')}</small></span>
@@ -2428,7 +2432,8 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     switch (t.tipo) {
       case 'identificacao': return corpoIdentificacao();
       case 'resumo': return `${avisosResumo()}<div class="grade">${painelContrato()}</div>${painelHistorico()}`;
-      case 'motivo': return corpoMotivo(t);
+      case 'produto': return corpoProduto(t);
+      case 'motivo': return `<div class="grade"><div class="painel"><h3>O que o cliente contou</h3>${linhas([['Produto', esc(st.produto || '—')], ['Relato', esc(st.relato || '—')]])}<p class="dica">Para corrigir, use “Voltar”.</p></div>${opcoesHtml(t)}</div>`;
       case 'assinaturaInstalacao': return corpoAssinaturaInstalacao();
       case 'diagnostico': return `${avisosResumo()}<div class="grade">${painelConsultas()}${opcoesHtml(t, st.tela, st.resumo.diagnostico.sugestao)}</div>`;
       case 'semConexao': return `<div class="grade">${painelUltimoEvento()}${opcoesHtml(t)}</div>`;
@@ -2521,15 +2526,13 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
     return html + '</div>';
   }
 
-  function corpoMotivo(t) {
-    return `<div class="grade"><div>
-        <div class="painel"><h3>Relato do cliente <small>obrigatório</small></h3>
-          <textarea data-acao="relato" rows="4" placeholder="Ex.: A internet fica lenta à noite.">${esc(st.relato)}</textarea>
-        </div>
-        <div class="painel"><h3>Produto relacionado</h3><div class="opcoes duas">
+  function corpoProduto(t) {
+    return `<div class="grade"><div class="painel"><h3>Produto relacionado <small>obrigatório</small></h3><div class="opcoes">
           ${t.produtos.map((p) => `<button class="opcao ${st.produto === p.label ? 'sel' : ''}" data-acao="produto" data-v="${esc(p.label)}"><span class="radio"></span><span><b>${esc(p.label)}</b><small>${esc(p.desc)}</small></span></button>`).join('')}
         </div></div>
-      </div>${opcoesHtml(t)}</div>`;
+        <div class="painel"><h3>Relato do cliente <small>obrigatório</small></h3>
+          <textarea data-acao="relato" rows="6" placeholder="Ex.: A internet fica lenta à noite.">${esc(st.relato)}</textarea>
+        </div></div>`;
   }
 
   // Digitado pelo atendente. Nada é consultado nem enviado ao Opa Suite
@@ -4506,7 +4509,9 @@ Se ainda não conseguiu pagar, posso verificar um acordo para você regularizar 
         st.campos.canc_pago = el.dataset.v;
         if (el.dataset.v === 'outro' && !st.campos.canc_pago_valor && opcoesInstalacao().sugerida === 'outro') st.campos.canc_pago_valor = String(st.resumo.contrato.taxaInstalacao).replace('.', ',');
         render(); break;
-      case 'produto': st.produto = el.dataset.v; render(); break;
+      case 'produto': // outro produto tem outros motivos
+        if (st.produto !== el.dataset.v) { delete st.selecao.s70; delete st.checks.s70; }
+        st.produto = el.dataset.v; render(); break;
       case 'atualizar': carregarResumo(true); break;
       case 'copiar-fala': copiar(falaDe(t), el); break;
       case 'copiar-cancelamento': copiar(mensagemCancelamento(contaCancelamento()), el); break;

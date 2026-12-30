@@ -184,10 +184,10 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await clicar('[data-acao="novo"]'); await opcao(0); await avancar('Identificação');
     await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
     await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
-    await avancar('Análise automática'); await avancar('Identifique a necessidade');
+    await avancar('Análise automática'); await avancar('Produto e relato');
     await campo('[data-acao="relato"]', 'Solicitacao financeira simulada');
-    await clicar('[data-acao="produto"][data-v="Internet"]');
-    assert.equal(await avaliar(`document.querySelector('[data-acao="opcao"][data-i="6"]').disabled`), false);
+    await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
+    assert.equal(await avaliar(`document.querySelector('[data-acao="opcao"][data-i="9"]').disabled`), false);
     await opcao(1); await avancar('Identificar a');
   }
   await iniciarFinanceiro(); await opcao(2); await avancar('Renegociar as faturas');
@@ -207,8 +207,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await opcao(0); await avancar('Identificação');
   await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
   await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
-  await avancar('Análise automática'); await avancar('Identifique a necessidade');
-  await campo('[data-acao="relato"]', 'Desbloqueio simulado'); await clicar('[data-acao="produto"][data-v="Internet"]');
+  await avancar('Análise automática'); await avancar('Produto e relato');
+  await campo('[data-acao="relato"]', 'Desbloqueio simulado'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
   await opcao(1); await avancar('Identificar a'); await opcao(3); await avancar('Desbloqueio de confiança');
   await clicar('[data-acao="des-uso"][data-v="mes"]');
   assert.equal(await avaliar(`Boolean(document.querySelector('[data-acao="opcao"][data-i="0"]'))`), false);
@@ -224,8 +224,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await opcao(0); await avancar('Identificação');
   await campo('#busca', '1234'); await clicar('form[data-acao="buscar"] button[type="submit"]');
   await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="1234"]');
-  await avancar('Análise automática'); await avancar('Identifique a necessidade');
-  await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]');
+  await avancar('Análise automática'); await avancar('Produto e relato');
+  await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
   await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(0); await avancar('Endereço novo');
   await clicar('[data-acao="cobertura-local"]');
   await cobertura('me_mapa', '-23.5000, -46.7000', /Sem caixa até 500 m/);
@@ -321,8 +321,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await opcao(0); await avancar('Identificação');
   await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
   await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
-  await avancar('Análise automática'); await avancar('Identifique a necessidade');
-  await campo('[data-acao="relato"]', 'Trocar a senha'); await clicar('[data-acao="produto"][data-v="Internet"]');
+  await avancar('Análise automática'); await avancar('Produto e relato');
+  await campo('[data-acao="relato"]', 'Trocar a senha'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
   await opcao(0); await avancar('Qual é o problema?'); await opcao(6); await avancar('Alterar nome ou senha');
   await marcar(1); await opcao(1); await avancar('Agendar visita');
   const campoOs = (id) => avaliar(`(()=>{const e=document.querySelector('[data-id="${id}"]');return [e.readOnly,e.value]})()`);
@@ -349,8 +349,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await opcao(0); await avancar('Identificação');
     await campo('#busca', contrato); await clicar('form[data-acao="buscar"] button[type="submit"]');
     await clicar('[data-acao="validar"]'); await clicar(`[data-acao="contrato"][data-id="${contrato}"]`);
-    await avancar('Análise automática'); await avancar('Identifique a necessidade');
-    await campo('[data-acao="relato"]', 'Passar para outra pessoa'); await clicar('[data-acao="produto"][data-v="Internet"]');
+    await avancar('Análise automática'); await avancar('Produto e relato');
+    await campo('[data-acao="relato"]', 'Passar para outra pessoa'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
     await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(1); await avancar('Quem fica com a internet');
     await marcar(1);
   };
@@ -407,8 +407,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await opcao(0); await avancar('Identificação');
   await campo('#busca', '1235'); await clicar('form[data-acao="buscar"] button[type="submit"]');
   await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="1235"]');
-  await avancar('Análise automática'); await avancar('Identifique a necessidade');
-  await campo('[data-acao="relato"]', 'Quer cancelar'); await clicar('[data-acao="produto"][data-v="Internet"]');
+  await avancar('Análise automática'); await avancar('Produto e relato');
+  await campo('[data-acao="relato"]', 'Quer cancelar'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
   await opcao(await avaliar(`[...document.querySelectorAll('[data-acao="opcao"]')].find(e=>/Cancel/.test(e.textContent)).dataset.i`)); await avancar('Entender o pedido');
   await opcao(3); await avancar('Registrar o cancelamento');
   await vd('canc_fidelidade', 'sim'); await vd('canc_inicio', await avaliar(`(()=>{const d=new Date();d.setMonth(d.getMonth()-2,1);return d.toLocaleDateString('sv')})()`));
@@ -423,8 +423,8 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
     await opcao(0); await avancar('Identificação');
     await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
     await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
-    await avancar('Análise automática'); await avancar('Identifique a necessidade');
-    await campo('[data-acao="relato"]', 'Chip sem internet'); await clicar('[data-acao="produto"][data-v="Telefonia móvel"]');
+    await avancar('Análise automática'); await avancar('Produto e relato');
+    await campo('[data-acao="relato"]', 'Chip sem internet'); await clicar('[data-acao="produto"][data-v="Telefonia móvel"]'); await avancar('Motivo do contato');
     await opcao(motivo); await avancar('O que está acontecendo com o chip');
   };
   await ateChip(0); await opcao(0); assert.equal(await travado(), true, 'exige o número da linha');
@@ -441,8 +441,20 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await opcao(2); await avancar('Trocar o chip'); assert.match(await texto('.fala'), /físico novo custa R\$ 10,00, e o virtual não tem custo/);
   await opcao(0); assert.equal(await travado(), true, 'exige a entrega'); await opcao(1); await marcar(3); await avancar('Conferir se o chip funcionou');
   await opcao(0); await marcar(1); await avancar('Encerrar o atendimento'); assert.match(await texto('.resumo-txt'), /Telefonia móvel[\s\S]*T-123/);
-  // Contratação com chip também vai para o roteiro do chip; internet de casa volta para o suporte certo
-  await ateChip(4); await opcao(6); await vd('ch_numero', '11900000000'); await avancar('Portabilidade'); assert.match(await texto('.fala'), /leva até 48 horas/); await clicar('[data-acao="voltar"]'); await titulo('O que está acontecendo com o chip');
+  // Trocar o produto troca os motivos, e o motivo do produto anterior não vale mais
+  await clicar('[data-acao="menu"]'); await clicar('[data-acao="tarefa"][data-t="atendimento"]');
+  await opcao(0); await avancar('Identificação');
+  await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
+  await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
+  await avancar('Análise automática'); await avancar('Produto e relato');
+  await clicar('[data-acao="produto"][data-v="Internet"]'); assert.equal(await travado(), true, 'exige o relato');
+  await campo('[data-acao="relato"]', 'Quer mudar'); await avancar('Motivo do contato');
+  assert.equal(await existe('[data-acao="opcao"][data-i="3"]'), false, 'motivo do chip não aparece na internet');
+  await opcao(2); assert.equal(await travado(), false); await clicar('[data-acao="voltar"]'); await titulo('Produto e relato');
+  await clicar('[data-acao="produto"][data-v="Telefonia móvel"]'); await avancar('Motivo do contato');
+  assert.equal(await travado(), true); assert.deepEqual([await existe('[data-acao="opcao"][data-i="2"]'), await existe('[data-acao="opcao"][data-i="3"]'), await existe('[data-acao="opcao"][data-i="9"]')], [false, true, false]);
+  // Portabilidade vai para o roteiro do chip; internet de casa volta para o suporte certo
+  await ateChip(3); await opcao(6); await vd('ch_numero', '11900000000'); await avancar('Portabilidade'); assert.match(await texto('.fala'), /leva até 48 horas/); await clicar('[data-acao="voltar"]'); await titulo('O que está acontecendo com o chip');
   await opcao(8); await avancar('Qual é o problema?'); await opcao(8); await avancar('O que está acontecendo com o chip');
 
   // A mesma interface, com a disponibilidade que o servidor informa em modo IXC.
@@ -464,13 +476,13 @@ test('navegador conclui venda, registra acordo e agenda desbloqueio', { skip: !c
   await opcao(0); await avancar('Identificação');
   await campo('#busca', '2001'); await clicar('form[data-acao="buscar"] button[type="submit"]');
   await clicar('[data-acao="validar"]'); await clicar('[data-acao="contrato"][data-id="2001"]');
-  await avancar('Análise automática'); await avancar('Identifique a necessidade');
-  const instalacao = await avaliar(`(()=>{ const e = document.querySelector('[data-acao="opcao"][data-i="6"]'); return { disabled: e.disabled, texto: e.textContent }; })()`);
+  await avancar('Análise automática'); await avancar('Produto e relato');
+  await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]'); await avancar('Motivo do contato');
+  const instalacao = await avaliar(`(()=>{ const e = document.querySelector('[data-acao="opcao"][data-i="9"]'); return { disabled: e.disabled, texto: e.textContent }; })()`);
   assert.equal(instalacao.disabled, true);
   assert.match(instalacao.texto, /Disponível no modo simulado/);
   assert.equal(await avaliar(`document.querySelector('[data-acao="opcao"][data-i="1"]').disabled`), false);
   // Sem a abertura liberada: texto pronto e número digitado
-  await campo('[data-acao="relato"]', 'Vai mudar de casa'); await clicar('[data-acao="produto"][data-v="Internet"]');
   await opcao(2); await avancar('O que o cliente quer mudar'); await opcao(0); await avancar('Endereço novo');
   await coberturaCep('me_cep', '06020-000', /Tem cobertura/);
   await vd('me_endereco', 'Rua Nova'); await vd('me_numero', '60'); await vd('me_bairro', 'Jardim'); await vd('me_cidade', 'Osasco');

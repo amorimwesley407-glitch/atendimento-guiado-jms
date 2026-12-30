@@ -258,7 +258,10 @@ suspensão ainda são registrados e encaminhados.
 
 ## Chip
 
-Com o produto **Telefonia móvel**, suporte e contratação abrem o roteiro do chip (telas 63 a 69), sem passar pelos testes da
+O atendimento pede primeiro o produto e o relato (tela 04) e depois o motivo (tela 70), que muda conforme o produto: no
+`public/flows.js`, a opção com `so: [...]` só aparece para os produtos da lista.
+
+Com o produto **Telefonia móvel**, suporte e portabilidade abrem o roteiro do chip (telas 63 a 69), sem passar pelos testes da
 fibra: situação, conferência (fatura, linha, franquia e instabilidade), testes no celular, troca do chip (físico ou eSIM),
 portabilidade e ticket na Tip Brasil. Se era a internet de casa, uma opção leva ao suporte certo, e vice-versa.
 

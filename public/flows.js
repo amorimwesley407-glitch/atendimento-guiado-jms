@@ -186,7 +186,7 @@ window.FLUXO = {
   },
 
   s04: {
-    num: '04', etapa: 3, area: 'Motivo', titulo: 'Identifique a necessidade', tipo: 'motivo',
+    num: '04', etapa: 3, area: 'Motivo', titulo: 'Produto e relato do cliente', tipo: 'produto',
     fala: 'Me conte o que está acontecendo ou o que você precisa. Vou acompanhar com você até encontrarmos uma solução.',
     produtos: [
       { label: 'Internet', desc: 'Serviço de banda larga' },
@@ -194,15 +194,25 @@ window.FLUXO = {
       { label: 'TV / Streaming', desc: 'Aplicativos e serviços' },
       { label: 'Outros', desc: 'Outro produto ou contrato' },
     ],
-    opcoesTitulo: 'Motivo do contato',
+    botao: 'Continuar', next: 's70',
+  },
+
+  // "so": a opção só aparece para esses produtos. Sem "so", aparece para todos
+  s70: {
+    num: '70', etapa: 3, area: 'Motivo', titulo: 'Motivo do contato', tipo: 'motivo',
+    fala: 'Entendi. Vou seguir com você no caminho certo para resolver isso.',
+    opcoesTitulo: 'O que o cliente precisa?',
     opcoes: [
       { label: 'Suporte técnico', desc: 'Diagnóstico', next: (st) => (st.produto === 'Telefonia móvel' ? 's63' : 's05') },
       { label: 'Financeiro', desc: 'Boleto, cobrança, pagamento', next: 's29' },
-      { label: 'Alteração / mudança', desc: 'Plano, endereço, suspensão', next: 'pendente_contratos' },
+      { label: 'Alteração / mudança', desc: 'Plano, endereço, titular ou suspensão', next: 'pendente_contratos', so: ['Internet', 'TV / Streaming', 'Outros'] },
+      { label: 'Portabilidade ou troca de chip', desc: 'Trazer o número, chip perdido ou com defeito', next: 's63', so: ['Telefonia móvel'] },
+      { label: 'Outra alteração do chip', desc: 'Titular ou plano da linha: registrar e encaminhar', next: 's45', so: ['Telefonia móvel'] },
       { label: 'Cancelamento', desc: 'Encerrar contrato', next: 's42' },
-      { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: (st) => (st.produto === 'Telefonia móvel' ? 's63' : 's25') },
+      { label: 'Contratação', desc: 'Plano maior, mais Wi-Fi ou outro endereço', next: 's25', so: ['Internet', 'TV / Streaming', 'Outros'] },
+      { label: 'Contratar um chip', desc: 'Linha nova: registrar e encaminhar', next: 's45', so: ['Telefonia móvel'] },
       { label: 'Informações / reclamação', desc: 'Central ou encaminhamento', next: 's45' },
-      { label: 'Instalação / verificação de assinatura', desc: 'Iniciar instalação do contrato selecionado', next: 's48' },
+      { label: 'Instalação / verificação de assinatura', desc: 'Iniciar instalação do contrato selecionado', next: 's48', so: ['Internet'] },
     ],
     botao: 'Iniciar procedimento',
   },

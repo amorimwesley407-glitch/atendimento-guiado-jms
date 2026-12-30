@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ARQUIVO = path.join(__dirname, '..', 'public', 'flows.js');
-const TELAS_FIXAS = ['s01', 's04', 's06', 's19', 's34', 's40', 's41', 's46', 's52', 's53', 's55', 's62', 's63', 's69']; // usadas diretamente pelo app.js
+const TELAS_FIXAS = ['s01', 's04', 's06', 's19', 's34', 's40', 's41', 's46', 's52', 's53', 's55', 's62', 's63', 's69', 's70']; // usadas diretamente pelo app.js
 // O programa depende destes passos: só os textos são livres
 const PASSOS_ONU = {
   instalacao: ['onu', 'login', 'dados', 'conferir', 'gravar', 'final'],
@@ -97,6 +97,9 @@ function validarFluxo(arquivo = ARQUIVO) {
 
   variaveis.produto = (fluxo.s04?.produtos || []).map((p) => p.label);
 
+  for (const p of variaveis.produto) if (!fluxo.s70?.opcoes?.some((o) => !o.so || o.so.includes(p))) erros.push(`Motivo do contato: nenhum motivo para o produto "${p}"`);
+  for (const o of fluxo.s70?.opcoes || []) for (const p of o.so || []) if (!variaveis.produto.includes(p)) erros.push(`Motivo "${o.label}": o produto "${p}" não existe na tela 04`);
+
   const destinos = (next) => {
     if (typeof next !== 'function') return [next];
     const estados = [{}];
@@ -160,7 +163,7 @@ function opcoesEstatisticas(arquivo = ARQUIVO) {
   const { FLUXO } = carregar(arquivo);
   const labels = (opcoes) => new Set((opcoes || []).map((o) => o.label));
   return {
-    motivo: labels(FLUXO.s04?.opcoes), produto: labels(FLUXO.s04?.produtos), ligacao: labels(FLUXO.s40?.opcoes),
+    motivo: labels(FLUXO.s70?.opcoes), produto: labels(FLUXO.s04?.produtos), ligacao: labels(FLUXO.s40?.opcoes),
     avaliacao: labels(FLUXO.s41?.opcoes), resultado: labels(FLUXO.s46?.opcoes?.filter((o) => o.next === null)),
   };
 }
